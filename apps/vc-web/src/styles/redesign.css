@@ -1,0 +1,326 @@
+/* ProofDeck redesign layer — loaded after app.css.
+   Principles: one accent (navy), surfaces separated by tone not shadow,
+   few type sizes with real contrast, one radius per layer. */
+
+h1, h2, h3, .page-title, .kpi-value, .bento-hero-num { font-feature-settings: "ss01", "tnum"; }
+
+/* ---------- Rail: sits on the canvas, content floats on white ---------- */
+.rail {
+  background: var(--bg-canvas);
+  border-right: 0;
+  padding: 24px 12px 18px;
+}
+.rail-brand { font-size: 16px; font-weight: 650; padding: 4px 10px 28px; letter-spacing: -0.02em; }
+.rail-mark { background: var(--navy-700); border-radius: var(--radius-sm); }
+.rail-item {
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  padding: 9px 12px;
+  color: var(--ink-secondary);
+}
+.rail-item:hover { background: rgba(14, 23, 38, 0.05); }
+.rail-item.is-active {
+  background: var(--bg-surface);
+  color: var(--navy-700);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--navy-700);
+}
+.rail-footer { border-top-color: rgba(14, 23, 38, 0.08); }
+.lang-btn { background: transparent; border-color: rgba(14, 23, 38, 0.1); border-radius: var(--radius-sm); }
+
+.main { padding: 32px 40px 64px; max-width: 1400px; }
+
+/* ---------- Buttons: squared-off, no glow ---------- */
+.btn-primary, .btn-secondary, .btn-danger {
+  border-radius: var(--radius-sm);
+  box-shadow: none !important;
+  font-size: 13px;
+  font-weight: 550;
+  padding: 8px 14px;
+}
+.btn-primary { background: var(--navy-700); border-color: var(--navy-700); }
+.btn-primary:hover:not(:disabled) { background: var(--navy-900); }
+.btn-secondary { border: 1px solid var(--border-rule); background: var(--bg-surface); }
+.btn-secondary:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-surface); }
+.btn-primary:active:not(:disabled), .btn-secondary:active:not(:disabled) { transform: translateY(1px); }
+
+/* ---------- Page head ---------- */
+.page-head { padding-bottom: 8px; }
+.page-title { font-size: var(--fs-xl); font-weight: 650; letter-spacing: -0.025em; }
+
+/* ---------- KPI: one ledger strip, not four identical cards ---------- */
+.kpi-strip {
+  gap: 0;
+  margin-top: 16px;
+  padding: 0;
+  background: var(--bg-surface);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.kpi-item {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 22px 28px 24px;
+  gap: 10px;
+}
+.kpi-item + .kpi-item { border-left: 1px solid var(--border-rule); }
+.kpi-label { font-size: 13px; color: var(--ink-secondary); }
+.kpi-value { font-size: var(--fs-display); font-weight: 600; letter-spacing: -0.04em; line-height: 1; }
+.kpi-value.is-alert { color: var(--reject-fg); }
+@media (max-width: 900px) {
+  .kpi-item:nth-child(3) { border-left: 0; }
+  .kpi-item:nth-child(n + 3) { border-top: 1px solid var(--border-rule); }
+}
+
+/* ---------- Surfaces ---------- */
+.viz-panel, .panel, .bento-card, .table-wrap {
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--radius-lg);
+}
+.viz-panel, .panel { padding: 24px 26px; }
+.bento-card { padding: 24px 26px; }
+.viz-head h3, .panel-head h2, .bento-title { font-size: var(--fs-md); font-weight: 600; letter-spacing: -0.01em; }
+.viz-head span, .panel-head span, .bento-meta { font-size: 12px; color: var(--ink-muted); }
+.bento-subtile, .bento-priority-tile { border-radius: var(--radius-md); }
+.bento-priority-tile:hover { background: var(--bg-hover); }
+.bento-hero-num { font-size: var(--fs-display); font-weight: 600; letter-spacing: -0.04em; }
+.bento-subtile-val { font-size: var(--fs-md); }
+.bento-pulse-fill { background: var(--navy-700); }
+.bento-circle-btn { border-radius: var(--radius-sm); box-shadow: none; border-color: var(--border-rule); }
+.bento-circle-btn:hover { background: var(--navy-700); border-color: var(--navy-700); }
+
+/* Upload strip: quieter, no dashed "drop here" look until dragging */
+.dropbar {
+  border: 1px solid transparent;
+  box-shadow: none;
+  border-radius: var(--radius-lg);
+}
+.dropbar.is-dragging { border: 1px dashed var(--navy-500); background: var(--navy-50); }
+.dropbar-icon { border-radius: var(--radius-sm); background: var(--navy-50); color: var(--navy-700); }
+
+/* ---------- Filters & tabs ---------- */
+.filter-tabs {
+  border-radius: var(--radius-sm);
+  border: 0;
+  box-shadow: none;
+  padding: 3px;
+}
+.filter-tab { border-radius: 6px; }
+.filter-tab.is-active { background: var(--navy-700); box-shadow: none; }
+
+/* Workspace tabs become an underline nav (documents, not a segmented toy) */
+.ws-tabs {
+  display: flex;
+  gap: 24px;
+  padding: 0;
+  margin: 8px 0 22px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-strong);
+  border-radius: 0;
+  box-shadow: none;
+}
+.ws-tab {
+  padding: 10px 0 11px;
+  margin-bottom: -1px;
+  border-radius: 0;
+  font-size: 14px;
+  border-bottom: 2px solid transparent;
+}
+.ws-tab:hover { background: transparent; color: var(--ink-primary); }
+.ws-tab.is-active {
+  background: transparent;
+  color: var(--navy-700);
+  font-weight: 600;
+  box-shadow: none;
+  border-bottom-color: var(--navy-700);
+}
+
+/* ---------- Table ---------- */
+.triage-table th {
+  background: var(--bg-surface);
+  font-size: 12px;
+  color: var(--ink-muted);
+  border-bottom: 1px solid var(--border-rule);
+  padding: 14px 16px 10px;
+}
+.triage-table td { padding-top: 14px; padding-bottom: 14px; }
+.triage-row:hover, .triage-table tbody tr:hover { background: var(--bg-subtle); }
+.company-name { font-weight: 600; }
+.rank-bar-fill { background: var(--navy-700); }
+
+/* ---------- Badges: plain tinted labels, no leading dot ---------- */
+.pill {
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  font-weight: 550;
+  padding: 2px 8px;
+}
+.pill-proceed::before, .pill-watch::before, .pill-reject::before { display: none; }
+.pill-proceed { color: var(--proceed-fg); background: var(--proceed-bg); }
+.pill-watch { color: var(--watch-fg); background: var(--watch-bg); }
+.pill-reject { color: var(--reject-fg); background: var(--reject-bg); }
+
+/* ---------- Deal workspace hero ---------- */
+.ws-title-row h1 { font-size: var(--fs-xl); font-weight: 650; letter-spacing: -0.025em; }
+.ws-sub { display: flex; flex-wrap: wrap; align-items: center; margin-top: 8px; color: var(--ink-secondary); }
+.ws-sub span + span::before {
+  content: "";
+  display: inline-block;
+  width: 1px;
+  height: 11px;
+  margin: 0 10px;
+  vertical-align: -1px;
+  background: var(--border-strong);
+}
+
+/* Score: a big number + one honest bar replaces the arc gauge */
+.score-hero { display: flex; flex-direction: column; gap: 12px; margin: 2px 0 14px; }
+.score-hero-num {
+  font-size: 64px;
+  font-weight: 600;
+  letter-spacing: -0.05em;
+  line-height: 0.95;
+  color: var(--ink-primary);
+}
+.score-hero-num span { font-size: 16px; font-weight: 500; letter-spacing: 0; color: var(--ink-muted); margin-left: 6px; }
+.score-hero-track { position: relative; height: 6px; border-radius: 3px; background: var(--bg-hover); }
+.score-hero-track i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--navy-700); }
+.score-hero.is-danger .score-hero-track i { background: var(--reject-fg); }
+.score-hero.is-warn .score-hero-track i { background: var(--watch-fg); }
+.score-hero-track b { position: absolute; top: -4px; width: 1px; height: 14px; background: var(--ink-muted); }
+.score-hero-meta { display: flex; justify-content: space-between; font-size: 13px; color: var(--ink-secondary); }
+
+/* Copilot & modals follow the same radius rules */
+.modal-panel, .drawer-panel { border-radius: var(--radius-lg); }
+.copilot-chip { border-radius: var(--radius-sm); }
+
+/* ---------- Company avatars in the triage table ---------- */
+.company-cell { display: flex; align-items: flex-start; gap: 12px; }
+.company-avatar {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 600;
+  margin-top: 1px;
+}
+.company-avatar.tone-0 { background: var(--navy-700); color: #fff; }
+.company-avatar.tone-1 { background: var(--navy-100); color: var(--navy-900); }
+.company-avatar.tone-2 { background: #E4E8EF; color: var(--ink-primary); }
+.company-avatar.tone-3 { background: var(--navy-500); color: #fff; }
+
+/* ---------- Long workspace pages (evidence / DD / IC) ---------- */
+.ws-hero-metrics { border: 0; box-shadow: none; background: var(--bg-surface); border-radius: var(--radius-md); }
+.mat-row, .ev-row, .risk-card, .conflict-card, .mem-card, .insight-item {
+  border-color: var(--border-rule);
+  border-radius: var(--radius-md);
+  box-shadow: none;
+}
+.ev-row:hover { border-color: var(--border-strong); }
+.risk-card.is-critical, .panel-alert { background: #FFFBFB; border-color: var(--reject-bd); }
+.ic-check-item { border-radius: var(--radius-sm); }
+.ic-check-item.is-partial { background: var(--watch-bg); }
+.ic-check-item.is-complete { background: var(--proceed-bg); }
+.cite-chip { border-radius: var(--radius-xs); }
+.banner-alert, .banner-error, .ic-blocker-callout { border-radius: var(--radius-md); }
+
+/* Form controls: one height, one radius */
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]), select, textarea {
+  border-radius: var(--radius-sm);
+  border-color: var(--border-rule);
+  padding: 7px 10px;
+  font-size: 13px;
+}
+input[type="range"] { accent-color: var(--navy-700); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--navy-700); }
+
+/* ---------- Utility classes used by the tool pages but never defined ---------- */
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 1080px) { .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); } }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 8px 14px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-rule); background: var(--bg-surface); color: var(--ink-primary);
+  font-size: 13px; font-weight: 550; white-space: nowrap;
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+.btn:hover:not(:disabled) { border-color: var(--border-strong); }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn.btn-primary { color: #fff; }
+.btn-sm { padding: 6px 11px; font-size: 12px; }
+
+.tag {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border-radius: var(--radius-xs);
+  background: var(--navy-50); color: var(--navy-700);
+  font-size: 12px; font-weight: 550; white-space: nowrap;
+}
+
+.data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.data-table th {
+  text-align: left; font-weight: 500; font-size: 12px; color: var(--ink-muted);
+  padding: 8px 10px; border-bottom: 1px solid var(--border-rule); white-space: nowrap;
+}
+.data-table td { padding: 8px 10px; border-bottom: 1px solid var(--border-rule); font-variant-numeric: tabular-nums; }
+.data-table tbody tr:last-child td { border-bottom: 0; }
+
+.banner-warn {
+  padding: 10px 14px; border-radius: var(--radius-md);
+  background: var(--watch-bg); color: #6E4408; font-size: 13px;
+}
+.modal-body { padding: 4px 0; }
+.input { width: 100%; }
+.field-label { font-size: 12px; color: var(--ink-secondary); }
+.btn.btn-primary { background: var(--navy-700); border-color: var(--navy-700); color: #fff; }
+.btn.btn-primary:hover:not(:disabled) { background: var(--navy-900); border-color: var(--navy-900); }
+
+/* Beta marker for areas outside the demo path */
+.beta-tag { margin-left: auto; font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; padding: 1px 6px; border-radius: var(--radius-xs); background: var(--bg-hover); color: var(--ink-muted); }
+.rail-item.is-active .beta-tag { background: var(--navy-50); color: var(--navy-700); }
+
+/* Narrow screens: constrain the grid track. Horizontal scrolling belongs to
+   individual tables, tabs and plots, never the whole workspace. */
+@media (max-width: 860px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .shell > .main { width:100%; min-width:0; padding: 18px 14px 40px; }
+  .shell > .rail { min-width:0; padding:12px 14px; gap:10px; flex-wrap:wrap; height:auto; }
+  .rail .rail-brand { padding:0; margin:0; }
+  .rail .rail-cmdk-btn { margin:0 0 0 auto; max-width:145px; white-space:nowrap; }
+  .rail .rail-nav { order:3; flex:1 1 100%; overflow-x:auto; min-width:0; padding:3px; }
+  .rail .rail-item { width:auto; white-space:nowrap; flex:none; padding:9px; }
+  .rail .rail-footer { flex-direction:row !important; align-items:center !important; flex:0 0 auto; margin:0; padding:0; border:0; }
+  .page-head, .ws-topbar, .ws-actions, .ws-hero, .overview-tray-head, .bento-head { flex-wrap:wrap; gap:10px; }
+  .page-head > div, .ws-hero > div { min-width:0; max-width:100%; }
+  .overview-tray { padding:12px; min-width:0; }
+  .overview-tray .viz-grid, .bento-grid, .workspace, .ws-actions { min-width:0; max-width:100%; }
+  .overview-tray .viz-grid { grid-template-columns:minmax(0,1fr); }
+  .overview-tray .viz-panel, .workspace .panel, .workspace .bento-card { padding:16px; min-width:0; }
+  .viz-head { flex-wrap:wrap; }
+  .viz-head > div { min-width:0; max-width:100%; }
+  .overview-tray .kpi-strip { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .overview-tray .kpi-item { padding:14px 12px; min-width:0; }
+  .overview-tray .kpi-value { font-size:28px; }
+  .table-wrap, .sliding-tabs, .ws-tabs, .filter-tabs { max-width:100%; overflow-x:auto; min-width:0; }
+  .sliding-tabs button, .filter-tabs button, .ws-tabs button { white-space:nowrap; flex:none; }
+  .table-wrap table { min-width:780px; }
+  .workspace .mrr-history { grid-template-columns:minmax(0,1fr); }
+  .workspace .bento-grid { grid-template-columns:minmax(0,1fr); }
+  .workspace .bento-card { grid-column:1/-1; overflow-wrap:anywhere; }
+  .workspace .ws-hero h1 { overflow-wrap:anywhere; }
+  .drawer-panel { max-width:100vw; }
+  .workspace .bento-grid > * { grid-column:1/-1; min-width:0; }
+  .workspace .bento-card.bento-span-12 { grid-template-columns:minmax(0,1fr) !important; gap:14px !important; }
+  .workspace .brief-metric-btn { grid-template-columns:minmax(0,1fr) auto auto; column-gap:6px; }
+  .workspace .brief-metric-btn > div:first-child > div { white-space:normal !important; }
+  .workspace .bento-subtiles { grid-template-columns:repeat(auto-fit,minmax(86px,1fr)); }
+  .workspace .bento-hero-num { font-size:24px; }
+}

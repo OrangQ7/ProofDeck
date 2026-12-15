@@ -1,0 +1,170 @@
+/* ProofDeck — Design Tokens & Reset */
+:root {
+  /* ProofDeck — Deep Navy Ledger. One accent (navy), everything else neutral. */
+  --navy-900: #0F2554;
+  --navy-700: #14306B;
+  --navy-500: #2B4C9B;
+  --navy-300: #9DB0D6;
+  --navy-100: #DCE3F1;
+  --navy-50:  #EEF2F9;
+
+  --bg-canvas: #EDF0F4;
+  --bg-surface: #ffffff;
+  --bg-subtle: #F4F6F9;
+  --bg-hover: #E8EBF0;
+  --border-rule: #E2E6EC;
+  --border-strong: #C9D0DA;
+  --ink-primary: #0E1726;
+  --ink-secondary: #4A5468;
+  --ink-muted: #7B8497;
+  --accent-cobalt: var(--navy-700);
+  --accent-cobalt-hover: var(--navy-900);
+  --accent-cobalt-soft: var(--navy-50);
+
+  /* Semantic status — muted, only for verdicts */
+  --proceed-fg: #1F7A5A;
+  --proceed-bg: #E7F3EE;
+  --proceed-bd: #C4E3D5;
+  --watch-fg: #A8670E;
+  --watch-bg: #FBF1E1;
+  --watch-bd: #F0D9AE;
+  --reject-fg: #B4322F;
+  --reject-bg: #FBEAEA;
+  --reject-bd: #F1C9C8;
+  --neutral-fg: #4A5468;
+  --neutral-bg: #F4F6F9;
+  --neutral-bd: #E2E6EC;
+
+  /* Type — Geist for Latin & numerals, Noto Sans SC for Chinese */
+  --font-sans: "Geist", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --font-serif: var(--font-sans);
+  --font-mono: "Geist Mono", ui-monospace, Consolas, monospace;
+
+  /* Type scale: 12 / 13 / 14 / 16 / 22 / 32 / 44 */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
+  --fs-md: 16px;
+  --fs-lg: 22px;
+  --fs-xl: 32px;
+  --fs-display: 44px;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Radius system: outer panel 20 / inner card 12 / control 8 / badge 5 */
+  --rail-width: 208px;
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  --ink: var(--ink-primary);
+  --muted: var(--ink-muted);
+  --border: var(--border-rule);
+  --surface-2: var(--bg-subtle);
+  --surface-sunken: var(--bg-subtle);
+  --danger: var(--reject-fg);
+  --success: var(--proceed-fg);
+  /* Layers are separated by tone + hairline, not by soft drop shadows */
+  --shadow-sm: none;
+  --shadow-card: none;
+  --shadow-modal: 0 24px 60px -16px rgba(14, 23, 38, 0.28);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  font-variant-numeric: tabular-nums;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button, input, select, textarea, a {
+  font: inherit;
+  color: inherit;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+button {
+  cursor: pointer;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+select,
+textarea {
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-rule);
+  border-radius: var(--radius-sm);
+  padding: 5px 9px;
+  transition: border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):hover:not(:disabled),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+button:focus-visible, a:focus-visible, tr:focus-visible {
+  outline: 2px solid var(--accent-cobalt);
+  outline-offset: 2px;
+}
+
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent-cobalt);
+  box-shadow: 0 0 0 3px rgba(20, 48, 107, 0.14);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 100;
+  padding: 8px 14px;
+  background: var(--ink-primary);
+  color: #ffffff;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  left: 12px;
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

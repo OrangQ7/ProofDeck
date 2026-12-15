@@ -1,0 +1,116 @@
+import { describe, it, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { buildServer } from "../apps/gateway/scripts/vc-web-server.ts";
+import { buildMarkdownMemo } from "../apps/vc-web/src/components/IcMemoModal.tsx";
+
+describe("Interactive case and personal pipeline", () => {
+  const client = { "x-proofdeck-client": "vc-web" };
+  const demo = "/v1/demo";
+  let dir, server;
+  async function call(url, payload, status = 200, headers = client, method = payload ? "POST" : "GET") {
+    const response = await server.inject({ url, method, headers, payload });
+    assert.equal(response.statusCode, status, url + " " + response.body.slice(0, 230));
+    return response.json();
+  }
+  const open = () => call(demo + "/open", {});
+  const reset = dealId => call(demo + "/reset", { dealId });
+  const base = id => demo + "/vc/deals/" + id;
+  const personal = () => call("/v1/vc/dashboard");
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), "proofdeck-integration-"));
+    server = await buildServer(dir);
+  });
+  after(async () => {
+    await server?.close();
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+  it("starts empty, rejects legacy batch seeding and requires an app request to open the case", async () => {
+    assert.deepEqual((await personal()).items, []);
+    await call("/v1/vc/seed", {}, 404);
+    await call(demo + "/open", {}, 403, {});
+    assert.deepEqual((await personal()).items, []);
+  });
+  it("opens one deal on simultaneous visits and indexes real PDF pages", async () => {
+    const [one, two] = await Promise.all([open(), open()]);
+    assert.equal(one.dealId, two.dealId);
+    const root = base(one.dealId);
+    const ws = await call(root + "/workspace");
+    assert.equal((await call(demo + "/vc/dashboard")).items.length, 1);
+    assert.match(ws.deal.companyName, /DEMO/);
+    assert.equal(ws.runs[0].status, "completed");
+    assert.equal(ws.deal.fundFit, "pass");
+    assert.deepEqual(ws.mrrHistory.map(p => [p.period, p.amount, p.currency]), [
+      ["2026-09", 80000, "USD"], ["2026-10", 90000, "USD"], ["2026-11", 100000, "USD"]
+    ]);
+    const page = await call(demo + "/vc/evidence/" + ws.mrrHistory[1].evidenceId + "/original-page");
+    assert.equal(page.pageNo, 2);
+    assert.equal(page.pageCount, 3);
+    assert.ok(page.png.length > 1000);
+    assert.ok(page.lines.some(l => /October 2026 MRR: USD 90,000/.test(l.text)));
+    assert.equal(ws.originalTransaction.pre.amount, 12000000);
+    assert.equal(ws.originalTransaction.round.amount, 3000000);
+    assert.equal(ws.deal.requestedCheckSize, 1500000);
+    const val = await call(root + "/valuation");
+    assert.equal(val.input.askingPreMoney / val.input.currentArr, 10);
+    assert.equal(val.input.investmentAmount / (val.input.askingPreMoney + val.input.roundRaiseAmount), 0.1);
+    for (const tool of ["decision-analysis", "waterfall", "forensics"]) await call(root + "/" + tool);
+    assert.deepEqual((await personal()).items, []);
+  });
+  it("keeps both disclosures, an open request and the risk gate in the memo", async () => {
+    const root = base((await open()).dealId);
+    await Promise.all([1, 2].map(() => call(root + "/demo-finance", {})));
+    assert.equal((await call(root + "/materials")).items.length, 2);
+    const ws = await call(root + "/workspace");
+    assert.deepEqual(ws.conflicts.map(c => [c.metricKey, c.periodLabel]), [["arr", "2026-11"]]);
+    assert.deepEqual(ws.conflicts[0].members.map(m => m.normalizedValueNumeric).sort((a,b) => a-b), [900000,1200000]);
+    const val = await call(root + "/valuation");
+    assert.equal(val.input.arrBasis.kind, "unverified_conflict");
+    const dd = await call(root + "/dd-workflow");
+    assert.equal(dd.riskGate.gate, "blocked");
+    assert.equal(dd.requests.filter(item => item.source === "conflict").length, 1);
+    const memo = buildMarkdownMemo("en", ws, ws.runs[0], val.output, null, dd);
+    assert.match(memo, /DEMO/);
+    assert.match(memo, /blocked/i);
+    assert.match(memo, /900,000|900K/i);
+    assert.match(memo, /1,200,000|1\.2M/i);
+    assert.doesNotMatch(memo, /vUSD\/|local-parser|ic_note|Rank.*50\.0/);
+  });
+  it("isolates even a namesake company and rejects importing renamed demo files into the personal workspace", async () => {
+    const {dealId} = await open();
+    const {companyName} = (await call(base(dealId)+"/workspace")).deal;
+    const real = await call("/v1/vc/companies", {name:companyName,stage:"Seed",actor:"Test"}, 201);
+    await call(base(real.dealId)+"/workspace", undefined, 404);
+    await call("/v1/vc/deals/"+dealId+"/workspace", undefined, 404);
+    for (const file of ["Chengchuan-Seed.pdf", "Chengchuan-Finance.pdf"]) {
+      const payload = { filename:"renamed.pdf", contentBase64:(await readFile(new URL("../examples/"+file, import.meta.url))).toString("base64") };
+      await call("/v1/vc/imports/profile-preview",payload,409);
+      await call("/v1/vc/deals/"+real.dealId+"/materials",{...payload, uploadedBy:"Test"},409);
+    }
+    await call("/v1/vc/deals/"+real.dealId+"/materials", {
+      filename:"subscription.txt",contentBase64:Buffer.from("October 2026 MRR: USD 42,000.").toString("base64"),uploadedBy:"Test"
+    }, 201);
+    await call("/v1/vc/deals/"+real.dealId+"/claims/analyze",{actor:"Test"},201);
+    const own = await personal();
+    assert.equal(own.items.length, 1);
+    const resetDeal = await reset(dealId);
+    assert.notEqual(resetDeal.dealId, dealId);
+    assert.deepEqual(await personal(), own);
+    assert.equal((await call("/v1/vc/deals/"+real.dealId+"/materials")).items[0].title, "subscription.txt");
+    assert.equal((await call(base(resetDeal.dealId)+"/materials")).items.length, 1);
+    assert.deepEqual((await call(base(resetDeal.dealId)+"/workspace")).conflicts, []);
+    await call(demo + "/reset",{dealId},409);
+    assert.equal((await open()).dealId, resetDeal.dealId);
+  });
+  it("keeps intake, external DD, credentials and extra companies out of the demo", async () => {
+    const root = base((await open()).dealId);
+    await call(demo+"/vc/companies",{name:"Extra",stage:"Seed",actor:"Test"},403);
+    await call(demo+"/vc/intake/wechat/files",undefined,403);
+    await call(root+"/external-dd",{},403);
+    await call(demo+"/vc/runtime-config",{provider:"local"},403,client,"PUT");
+    assert.equal((await call(demo+"/vc/runtime-config")).hasApiKey,false);
+  });
+});

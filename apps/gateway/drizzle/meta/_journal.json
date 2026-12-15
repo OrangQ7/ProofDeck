@@ -1,0 +1,377 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1786714543323,
+      "tag": "0000_lush_maverick",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1786721919374,
+      "tag": "0001_motionless_captain_marvel",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1786741538906,
+      "tag": "0002_massive_epoch",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1786797375393,
+      "tag": "0003_opposite_beast",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1786803180540,
+      "tag": "0004_tearful_madame_hydra",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1786868502397,
+      "tag": "0005_bitter_bromley",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1786868616404,
+      "tag": "0006_freezing_ozymandias",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1786876223933,
+      "tag": "0007_lethal_lizard",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1786899475818,
+      "tag": "0008_redundant_owl",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1786903278009,
+      "tag": "0009_lush_nicolaos",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1786953260462,
+      "tag": "0010_tricky_mongoose",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1786962501180,
+      "tag": "0011_flippant_killmonger",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1786964726011,
+      "tag": "0012_pending_agent_intents",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1786983226666,
+      "tag": "0013_dear_gorgon",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1787076106206,
+      "tag": "0014_knowledge_rooms_ingest",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1787147816317,
+      "tag": "0015_low_overlord",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1787150345690,
+      "tag": "0016_dazzling_silver_samurai",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1787158500761,
+      "tag": "0017_sour_madame_web",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1787208413203,
+      "tag": "0018_living_secret_warriors",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1787218875498,
+      "tag": "0019_free_charles_xavier",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1787258120105,
+      "tag": "0021_first_hulk",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1787312150457,
+      "tag": "0022_crazy_satana",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1787320000000,
+      "tag": "0023_runtime_config_store",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1787331723837,
+      "tag": "0023_wide_red_hulk",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1787408427345,
+      "tag": "0025_greedy_the_santerians",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1787552314033,
+      "tag": "0026_redundant_gertrude_yorkes",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1787560532778,
+      "tag": "0027_low_mockingbird",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1787561702156,
+      "tag": "0028_mighty_baron_strucker",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1787580711823,
+      "tag": "0029_long_ikaris",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1787644800000,
+      "tag": "0030_external_call_budgets",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1787647295707,
+      "tag": "0030_room_relations_and_scoring",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1787655840754,
+      "tag": "0031_room_duplicates",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1787808908878,
+      "tag": "0033_room_entity_facts",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1787817600000,
+      "tag": "0034_room_overviews_and_corrections",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1787834563870,
+      "tag": "0035_eager_hannibal_king",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1787835000000,
+      "tag": "0036_odd_cardiac",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1787835100000,
+      "tag": "0037_acoustic_doctor_spectrum",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1787835200000,
+      "tag": "0038_clipper_favorites",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1787835300000,
+      "tag": "0039_multi_agent_conversations",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1787835400000,
+      "tag": "0040_external_document_projections",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1787835500000,
+      "tag": "0041_data_migrations",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1787921039216,
+      "tag": "0042_friendly_lake",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1787921039217,
+      "tag": "0043_stale_vargas",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1788040000000,
+      "tag": "0044_vc_screening_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1788045600000,
+      "tag": "0045_vc_import_materials",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1788052800000,
+      "tag": "0046_vc_evidence_pipeline",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1788139200000,
+      "tag": "0047_vc_claim_intelligence",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1788225600000,
+      "tag": "0048_vc_rubric_engine",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1788312000000,
+      "tag": "0049_vc_screening_agent",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1788398400000,
+      "tag": "0050_vc_institutional_memory",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1788484800000,
+      "tag": "0051_vc_screening_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1788571200000,
+      "tag": "0052_vc_default_check_size",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1788657600000,
+      "tag": "0053_vc_fund_size",
+      "breakpoints": true
+    }
+  ]
+}

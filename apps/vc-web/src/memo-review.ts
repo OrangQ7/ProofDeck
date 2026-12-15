@@ -1,0 +1,129 @@
+import type { DdWorkflowDto, DealDecisionPayloadDto, DrlStatus, JudgmentSubjectDto, RiskDto, ValuationDraftDto } from "./api";
+import { newerFigures, noteSummary, subjectTitle } from "./judgment-display";
+
+export interface MemoSection { heading: string; lines: string[] }
+const requestStatus: Record<DrlStatus, [string, string]> = {
+  not_requested: ["未发送", "Not sent"], requested: ["已发送", "Sent"], received: ["已收到", "Received"],
+  verified: ["已核实", "Verified"], discrepancy: ["有出入", "Discrepancy"], not_applicable: ["不适用", "N/A"],
+};
+export const coverageHelp = (zh: boolean) => zh
+  ? "引用覆盖率按有证据的初筛项权重计算。上会完整性按九个上会议题的完成数计算。两者均不代表事实核实率。"
+  : "Coverage measures rubric weight with citations. Readiness counts completed IC sections out of nine. Neither measures verification.";
+
+export function reviewStatus(subject: JudgmentSubjectDto | undefined, zh: boolean): string {
+  if (subject && !subject.open) return zh ? "冲突已关闭" : "Conflict closed";
+  const note = subject?.latest;
+  if (!note || !subject) return zh ? "待人工分析" : "Awaiting review";
+  if (note.evidenceWithdrawn || newerFigures(subject).length) return zh ? "依据已变，待重新核实" : "Evidence changed, recheck";
+  if (note.status === "verified") return note.independent ? (zh ? "已独立核实" : "Independently verified")
+    : (zh ? "已对账，待独立核实" : "Reconciled, unverified");
+  return note.finding.trim() ? (zh ? "已有分析，待核实" : "Finding recorded, verification pending") : zh ? "待人工分析" : "Awaiting review";
+}
+
+export function riskReview(r: RiskDto, dd: DdWorkflowDto, zh: boolean) {
+  const key = r.sourceKey?.replace(/^sanity:sanity-impossible-conflict-/, "conflict:");
+  const subject = dd.judgment?.find(s => s.key === key);
+  const mitigation = r.mitigations.length
+    ? zh ? `缓释生效 ${r.mitigations.filter(m => m.effective).length}/${r.mitigations.length}` : `${r.mitigations.filter(m => m.effective).length}/${r.mitigations.length} mitigations effective`
+    : zh ? "尚无缓释措施" : "No mitigations";
+  return [subject || key?.startsWith("conflict:") ? reviewStatus(subject, zh) : "", mitigation].filter(Boolean).join(" · ");
+}
+
+export function reviewRecord(s: JudgmentSubjectDto, zh: boolean) {
+  const stale = s.open && (newerFigures(s).length > 0 || (s.latest?.status !== "verified" && s.latest?.evidenceWithdrawn));
+  const note = noteSummary(s.latest, zh) + (s.latest?.createdAt.endsWith("Z") ? " UTC" : "");
+  const by = s.latest && /^(分析师|analyst|gp|local-user)$/i.test(s.latest.author.trim())
+    ? (zh ? "（仅记录角色，个人署名缺失）" : " (role only, no individual name)") : "";
+  return (stale ? (zh ? "依据已变，以下为历史记录，需重新核实。 " : "Evidence changed. Recheck this prior record. ") : "") + note + by;
+}
+
+function requests(dd: DdWorkflowDto, zh: boolean) {
+  const links = new Map<string, string[]>();
+  for (const subject of dd.judgment ?? []) {
+    const id = subject.latest?.drlItemId;
+    if (id) links.set(id, [...(links.get(id) ?? []), subjectTitle(subject, zh)]);
+  }
+  const lines = [...dd.requests]
+    .sort((a, b) => Number(links.has(b.id)) - Number(links.has(a.id)) || a.priority.localeCompare(b.priority))
+    .map(r => {
+      const linked = links.get(r.id)?.join(" / ");
+      return [r.priority, requestStatus[r.status][zh ? 0 : 1], (zh ? r.titleZh : r.titleEn) || r.titleZh || r.titleEn,
+        linked && (zh ? "关联判断 " : "Linked to ") + linked, r.materialTitle].filter(Boolean).join(" · ");
+    });
+  for (const [id, labels] of links) {
+    if (!dd.requests.some(r => r.id === id)) lines.push(labels.join(" / ") + (zh ? " · 关联补件已不可用，请重新关联" : " · Linked request unavailable"));
+  }
+  return lines;
+}
+
+const amount = (n: number, c: string) => c + " " + n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+export function ratioNotes(draft: ValuationDraftDto, zh: boolean, comparisonOnly = false) {
+  const ask = draft.fields.find(f => f.key === "preMoney")?.effective;
+  if (!ask?.currency || !(ask.amount > 0) || !Number.isFinite(ask.amount)) return [];
+  const rows = [...(draft.askRatios ?? [])].filter(r => r.amount > 0 && Number.isFinite(r.ratio) && Number.isFinite(r.amount))
+    .sort((a, b) => a.currency.localeCompare(b.currency) || b.amount - a.amount);
+  if (!rows.length) return [];
+  const price = amount(ask.amount, ask.currency);
+  const lines = [zh ? `固定投前股权报价 ${price}，只比较不同 ARR 口径。以下为敏感性试算，不构成估值结论。`
+    : `Fixed pre-money equity ask ${price}. ARR sensitivity only, not a valuation.`];
+  if (ask.kind === "assumption") lines.push(zh ? "投前报价为假设值。" : "The pre-money ask is assumed.");
+  else if (ask.kind !== "verified") lines.push(zh ? "投前报价尚未独立核实。" : "The pre-money ask has not been independently verified.");
+  if (rows.some(r => r.currency !== ask.currency) && draft.fxRate) {
+    lines.push(`1 USD = ${draft.fxRate.amount} ${draft.fxRate.currency}` + (zh ? "（假设汇率）" : " (assumed FX)"));
+  }
+  for (const r of rows) {
+    const period = r.period && r.period !== "unspecified" ? r.period : zh ? "期间未注明" : "Period unknown";
+    lines.push(`${period} · ARR ${amount(r.amount, r.currency)} · ${r.ratio === 0 ? "<0.05" : r.ratio.toFixed(1)}× · ${r.citations.map(c => c.label).join(" / ") || (zh ? "草稿输入" : "Draft input")}`);
+  }
+  if (comparisonOnly) lines.length = 0;
+  const [high, low] = rows;
+  // No cross-period, cross-currency or unsupported comparison. Never multiply the rounded display ratio.
+  if (rows.length === 2 && high && low && high.amount > low.amount && high.currency === ask.currency && low.currency === ask.currency
+    && high.period && high.period !== "unspecified" && high.period === low.period && high.citations.length && low.citations.length) {
+    const implied = ask.amount * (low.amount / high.amount);
+    const output = amount(implied, ask.currency), delta = amount(ask.amount - implied, ask.currency);
+    lines.push(zh ? `若维持较高 ARR 对应的未舍入倍数，按较低 ARR 反推的投前股权报价为 ${output}，比原报价低 ${delta}。请先核对统计时点、有效订阅和一次性费用。`
+      : `Holding the unrounded multiple on the higher ARR constant, the lower ARR implies ${output}, down ${delta}. Check dates, active subscriptions and one-off fees.`);
+  }
+  return lines;
+}
+
+export function decisionNotes(d: DealDecisionPayloadDto, zh: boolean): string[] {
+  if (d.invalidSavedModel) return [zh ? "已保存情景异常，未引用任何示例值。" : "Invalid saved scenario. Illustrative values excluded."];
+  if (!d.persisted) return [];
+  const { tree, previous } = d;
+  const pct = (v: number) => Number((v * 100).toFixed(2)) + "%";
+  const mult = (v: number) => v > 0 && v < 0.01 ? "<0.01×" : v.toFixed(2) + "×";
+  const before = previous ? (previous.initial ? (zh ? "初始试算 " : "Initial ") : (zh ? "上次保存 " : "Prior ")) + mult(previous.pwMoi) + " → " : "";
+  const lines = [
+    [zh ? "已保存的独立情景，未联动估值与条款" : "Saved scenario, separate from valuation and terms", d.savedBy, d.savedAt && d.savedAt.slice(0,16).replace("T", " ") + " UTC"].filter(Boolean).join(" · "),
+    (zh ? "概率加权毛回报 " : "Gross expected multiple ") + before + mult(tree.pwMoi)
+      + (tree.passesHurdle ? (zh ? "，达到门槛 " : ", meets hurdle ") : (zh ? "，低于门槛 " : ", below hurdle ")) + tree.hurdlePwMoi + "×",
+  ];
+  if (tree.pwMoi < 1) lines.push(zh ? "此情景下预期毛回收额低于投入本金，需复核参数及是否继续推进。" : "Expected gross proceeds below cost. Reassess inputs and whether to proceed.");
+  lines.push(zh ? "阶段内四项条件按相互独立假设连乘。相关风险可能重复计入，实际发生概率待验证。" : "Four factors are multiplied assuming conditional independence. Correlated risks may overlap.");
+  const dims = zh ? ["市场", "产品", "团队", "财务/融资"] : ["Market", "Product", "Team", "Financing"];
+  const stages = zh ? ["早期验证", "跨越鸿沟", "大众规模化"] : ["Early stage", "Crossing the chasm", "Mass market"];
+  (["earlyStage", "crossChasm", "massMarket"] as const).forEach((stage, i) => {
+    const prev = previous?.tree.stages[stage];
+    const parts = (["market", "product", "team", "financial"] as const).map((dim, j) => {
+      const node = d.input.tree.stages[stage][dim];
+      const changed = prev && prev[dim].probability !== node.probability;
+      const label = dims[j] + " " + (changed ? pct(prev[dim].probability) + " → " : "") + pct(node.probability);
+      const reason = node.rationale?.trim() || (changed ? zh ? "变动依据待补" : "Rationale missing" : "");
+      return label + (reason ? " (" + reason + ")" : "");
+    });
+    lines.push(stages[i] + " " + pct(tree.stageProbabilities[stage]) + " · " + parts.join(" / "));
+  });
+  lines.push(tree.outcomes.map(o => (zh ? o.labelZh : o.labelEn) + " " + pct(o.probability) + " × " + mult(o.multiple)).join(" · "));
+  return lines;
+}
+
+export function memoSections(dd: DdWorkflowDto | null | undefined, draft: ValuationDraftDto | null | undefined,
+  decision: DealDecisionPayloadDto | null | undefined, zh: boolean): MemoSection[] {
+  return [
+    { heading: zh ? "报价敏感性 · 待核对" : "Ask sensitivity · for review", lines: draft ? ratioNotes(draft, zh) : [] },
+    { heading: zh ? "决策树压力测试" : "Decision stress test", lines: decision ? decisionNotes(decision, zh) : [] },
+    { heading: zh ? "补件与关联判断" : "Requests and linked judgments", lines: dd ? requests(dd, zh) : [] },
+  ].filter(s => s.lines.length);
+}

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="308" viewBox="0 0 1120 308" role="img" aria-labelledby="name desc">
+<title id="name">Chengchuan Cloud — November 2026</title>
+<desc id="desc">September through November MRR rose from 80 to 100 thousand dollars. The deck reports 1.2 million dollars of ARR. Finance matches 900 thousand dollars to contracts. The outstanding 300 thousand dollars needs review.</desc>
+<rect width="1120" height="308" rx="16" fill="#122e45"/>
+<g font-family="Arial,Helvetica,sans-serif" fill="#f4fafc">
+<g font-size="14" fill="#a9eadc" font-weight="bold" letter-spacing="1.5"><text x="40" y="42">PROOFDECK   /   CASE FILE</text><text x="1080" y="42" text-anchor="end">FICTIONAL DEAL   ·   NOV 2026</text></g>
+<text x="40" y="88" font-size="32" font-weight="bold">Chengchuan Cloud</text>
+<path d="M40 110H1080 M395 134V273 M765 134V273" stroke="#395466"/>
+<g font-size="15" fill="#bcd0dc"><text x="40" y="155">Monthly recurring revenue</text><text x="432" y="155">Annual recurring revenue</text><text x="803" y="155">Pending reconciliation</text></g>
+<g fill="none" stroke="#8bddc8" stroke-width="3"><path d="M60 227 L196 210 L332 193"/></g>
+<g fill="#a9eadc"><circle cx="60" cy="227" r="5"/><circle cx="196" cy="210" r="5"/><circle cx="332" cy="193" r="5"/></g>
+<g font-size="16" text-anchor="middle" font-weight="bold"><text x="60" y="211">$80k</text><text x="196" y="194">$90k</text><text x="332" y="177">$100k</text></g>
+<g font-size="14" fill="#bcd0dc" text-anchor="middle"><text x="60" y="264">SEP</text><text x="196" y="264">OCT</text><text x="332" y="264">NOV</text></g>
+<rect x="432" y="183" width="195" height="12" rx="3" fill="#a9eadc"/><rect x="432" y="231" width="146.25" height="12" rx="3" fill="#77a9ce"/>
+<g font-size="18" font-weight="bold"><text x="723" y="196" text-anchor="end">$1.2M</text><text x="723" y="244" text-anchor="end">$900k</text></g>
+<g fill="#bcd0dc" font-size="14"><text x="432" y="213">Founder deck</text><text x="432" y="264">Matched to contracts</text></g>
+<text x="802" y="217" fill="#f6d296" font-size="46" font-weight="bold">$300k</text>
+<text x="803" y="254" font-size="16" fill="#f1f5f8">Request the account list</text><text x="803" y="275" font-size="16" fill="#f1f5f8">and signed contracts.</text>
+</g></svg>

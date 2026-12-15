@@ -1,0 +1,1029 @@
+import { createHash, randomUUID } from "node:crypto";
+import type Database from "better-sqlite3";
+
+import { isPublicLead } from "./evidence-service.js";
+import { VcImportError } from "./import-service.js";
+import type { VcClaimConflict, VcClaimItem, VcEvidenceItem, VcMissingInformation } from "./types.js";
+
+type ClaimType = VcClaimItem["claimType"];
+type EvidenceType = VcEvidenceItem["evidenceType"];
+interface ExtractedFields { dimensionKey: string | null; criterionKey: string | null; metricKey: string | null; valueType: string | null; normalizedValueNumeric: number | null; normalizedValueText: string | null; normalizedUnit: string | null; periodLabel: string; }
+interface EvidenceRow { block_index: number; location_value: string; id: string; deal_id: string; quoted_text: string; evidence_type: EvidenceType; source_kind: string; source_version_id: string; }
+
+const DIMENSIONS: Array<[string, RegExp]> = [
+  ["team", /founder|cofounder|team|hiring|创始人|联合创始人|团队|招聘/i],
+  ["problem", /problem|pain point|workflow|痛点|问题|工作流/i],
+  ["market", /\b(?:tam|sam|som|market)\b|市场|赛道/i],
+  ["product", /product|platform|technology|deployment|产品|平台|技术|部署/i],
+  ["traction", /\b(?:arr|mrr|nrr|revenue|retention|churn|customer|client|growth)\b|收入|营收|留存|流失|客户|增长/i],
+  ["business_gtm", /\b(?:gtm|sales|channel|pricing|pipeline)\b|go.to.market|渠道|销售|定价/i],
+  ["competition_moat", /competitor|competition|moat|patent|竞争|壁垒|专利/i],
+  ["financing_deal", /funding|fundraise|raised|valuation|financing|round|融资|募资|估值/i],
+];
+
+function hash(value: string): string { return createHash("sha256").update(value, "utf8").digest("hex"); }
+function claimTypeForEvidence(type: EvidenceType): ClaimType { return type === "external_evidence" ? "verified_fact" : type; }
+function baseState(type: ClaimType): VcClaimItem["verificationState"] { return type === "verified_fact" ? "confirmed" : type === "founder_claim" ? "plausible" : "unknown"; }
+function confidence(type: ClaimType): number | null { return type === "verified_fact" ? 0.95 : type === "founder_claim" ? 0.8 : type === "analyst_note" ? 0.7 : null; }
+function parseNumber(raw: string, suffix?: string): number {
+  const number = Number(raw.replace(/,/g, "")); const token = (suffix ?? "").toLowerCase();
+  const multiplier = token === "k" || token === "thousand" || token === "千" ? 1_000 : token === "m" || token === "million" || token === "百万" ? 1_000_000 : token === "千万" ? 10_000_000 : token === "b" || token === "bn" || token === "billion" || token === "十亿" ? 1_000_000_000 : token === "万" ? 10_000 : token === "亿" ? 100_000_000 : 1;
+  const scaled = number * multiplier;
+  return Math.abs(scaled) > 1e9 ? Number(scaled.toFixed(4)) : Math.round(scaled * 1e6) / 1e6;
+}
+// Derive the displayed precision from the quotation, not trailing zeros in
+// the normalized value. 97.41 亿 is rounded to millions, 97.410 亿 to 100,000.
+export function reportedStep(quote: string, value: number): number {
+  let best = Infinity;
+  for (const m of quote.matchAll(/(-?\d[\d,]*(?:\.\d+)?)\s*(千万|百万|十亿|千|万|亿|thousand|million|billion|bn|[kmb])?(?![a-z])/gi)) {
+    if (parseNumber(m[1]!, m[2]) !== value) continue;
+    const decimals = m[1]!.split(".")[1]?.length ?? 0;
+    best = Math.min(best, parseNumber("1", m[2]) / 10 ** decimals);
+  }
+  return Number.isFinite(best) ? best : 0;
+}
+function normalizePdfText(raw: string): string {
+  // Chrome/macOS Chinese PDFs often emit Kangxi/CJK compatibility radicals (e.g. ⼊ U+2F0A, ⽑ U+2F51, ⺟ U+2E9F, ⼈ U+2F08).
+  // Normalize only radical codepoints so full-width CJK punctuation (，：（）) is preserved.
+  return raw.replace(/[\u2E80-\u2FDF]/g, (ch) => ch.normalize("NFKC"));
+}
+/** Currency written right after (万元人民币, million USD) or right before ($, ¥, USD) the number itself. */
+function adjacentCurrency(text: string, start: number, end: number): string {
+  const after = text.slice(end, end + 8); const before = text.slice(Math.max(0, start - 5), start);
+  const tail = currency(after.split(/[，,（(；;。]/)[0] ?? "");
+  if (tail !== "currency_unspecified") return tail;
+  const head = currency(before);
+  return head;
+}
+// Chinese names are checked before the bare 元 so 美元 and 新加坡元 are not read as CNY.
+function currency(text: string): string { if (/\bSGD(?=\b|\d)|新加坡元|新币/i.test(text)) return "SGD"; if (/\bGBP(?=\b|\d)|£|英镑/i.test(text)) return "GBP"; if (/\bEUR(?=\b|\d)|€|欧元/i.test(text)) return "EUR"; if (/\b(?:CNY|RMB)(?=\b|\d)|[¥￥]|人民币/i.test(text)) return "CNY"; if (/\bUSD(?=\b|\d)|US\$|\$|美元|美金/i.test(text)) return "USD"; if (/元/i.test(text)) return "CNY"; return "currency_unspecified"; }
+const MONTH_MAP: Record<string, string> = {
+  jan: "01", january: "01", feb: "02", february: "02", mar: "03", march: "03",
+  apr: "04", april: "04", may: "05", jun: "06", june: "06",
+  jul: "07", july: "07", aug: "08", august: "08", sep: "09", sept: "09", september: "09",
+  oct: "10", october: "10", nov: "11", november: "11", dec: "12", december: "12",
+};
+function period(text: string): string {
+  // Year-to-date figures ("2025 年 1—9 月", "2025 年前三季度", "9M 2025") are not full-year figures.
+  const ytd = /(20\d{2})\s*年\s*1\s*[—–\-~至到]\s*(1[0-2]|[2-9])\s*月/.exec(text) ?? null;
+  if (ytd) return `${ytd[1]}-YTD${ytd[2]!.padStart(2, "0")}`;
+  const ytdQ = /(20\d{2})\s*年\s*前\s*(三|二|一)\s*季度/.exec(text);
+  if (ytdQ) return `${ytdQ[1]}-YTD${({ 一: "03", 二: "06", 三: "09" } as Record<string, string>)[ytdQ[2]!]}`;
+  const quarterCn = /(20\d{2})\s*年\s*第([一二三四1-4])季度/.exec(text);
+  if (quarterCn) return quarterCn[1] + "-Q" + quarterNumber(quarterCn[2]!);
+  const ended = /\b(nine|six|three) months ended ([A-Za-z]+) \d{1,2},? (20\d{2})/i.exec(text);
+  if (ended) {
+    const months = ({ three: 3, six: 6, nine: 9 } as Record<string, number>)[ended[1]!.toLowerCase()];
+    const mon = MONTH_MAP[ended[2]!.toLowerCase()];
+    if (mon && months) return ended[3] + "-" + mon + "-" + months + "M";
+  }
+  const ytdEn = /\b(9|6|3)M\s*['’]?(20\d{2}|\d{2})\b/i.exec(text);
+  if (ytdEn) return (ytdEn[2]!.length === 2 ? "20" : "") + ytdEn[2] + "-YTD0" + ytdEn[1];
+  // Month-level snapshots must stay distinct (e.g. Jan 2025 vs Dec 2025 / end of 2025) so sequential growth is never flagged as a conflict.
+  const zhMonth = /(20\d{2})\s*年\s*(1[0-2]|0?[1-9])\s*月/.exec(text);
+  if (zhMonth) return `${zhMonth[1]}-${zhMonth[2]!.padStart(2, "0")}`;
+  const enMonth = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s*,?\s*(20\d{2})\b/i.exec(text);
+  if (enMonth) return `${enMonth[2]}-${MONTH_MAP[enMonth[1]!.toLowerCase()]!}`;
+  const isoMonth = /\b(20\d{2})-(0[1-9]|1[0-2])\b/.exec(text);
+  if (isoMonth) return `${isoMonth[1]}-${isoMonth[2]}`;
+  const endOfYear = /\bend\s+of\s+(20\d{2})\b|(20\d{2})\s*年底/i.exec(text);
+  if (endOfYear) return `${endOfYear[1] ?? endOfYear[2]}-12`;
+  const quarter = /\b(Q[1-4])\s*[-/]?\s*(20\d{2})\b/i.exec(text); if (quarter) return `${quarter[2]}-${quarter[1]!.toUpperCase()}`;
+  const enQuarter = /\b(first|second|third|fourth)\s+quarter\s+(?:of\s+)?(20\d{2})\b/i.exec(text);
+  if (enQuarter) {
+    const qMap: Record<string, string> = { first: "Q1", second: "Q2", third: "Q3", fourth: "Q4" };
+    return `${enQuarter[2]}-${qMap[enQuarter[1]!.toLowerCase()]!}`;
+  }
+  const fiscal = /\bFY\s*['’]?(\d{2,4})\b/i.exec(text); if (fiscal) return `FY${fiscal[1]!.length === 2 ? `20${fiscal[1]}` : fiscal[1]}`;
+  const year = /\b(20\d{2})\b/.exec(text); return year?.[1] ?? "unspecified";
+}
+function numericMatch(text: string, metricPattern: string, allowNegative = false): { raw: string; suffix?: string; index: number; end: number; matched: string } | null {
+  // Latin magnitude letters must end the word, otherwise "12 months" would read as 12 million.
+  // Never match a percentage (e.g. "58%" or "115%") or backtrack into a prefix digit ("5" from "58%").
+  const sign = allowNegative ? "-?" : "";
+  const number = `(?<!\\d)(${sign}\\d[\\d,]*(?:\\.\\d+)?)(?![\\d,]|\\.\\d|\\s*%)\\s*((?:k|m|b|bn|thousand|million|billion)(?![a-z])|千万|百万|十亿|千|万|亿)?`;
+  const currencyToken = "(?:USD|SGD|GBP|EUR|CNY|RMB|US\\$|[$£€¥￥])?";
+  const result = (match: RegExpExecArray | null) => match ? { raw: match[1]!, ...(match[2] ? { suffix: match[2] } : {}), index: match.index, end: match.index + match[0].length, matched: match[0] } : null;
+  // When negatives are allowed, the gap after a label must not swallow the minus sign ("净利润 -3,200 万元").
+  const gap = allowNegative ? "[^\\d。.;；\\n\\-−]" : "[^\\d。.;；\\n]";
+  // "grew from X to Y" / "从 X 增长到 Y": the latest value is the one the claim asserts.
+  const growth = new RegExp(`${metricPattern}(?:[^。.;；\\n]|\\.(?=\\d)){0,40}?(?:\\bto\\b|增长到|提升到|达到|到)[ \\t]*${currencyToken}[ \\t]*${number}`, "i").exec(text);
+  if (growth) return result(growth);
+  const before = new RegExp(`${number}[ \\t]*(?:USD|SGD|GBP|EUR|CNY|RMB|美元|英镑|欧元|人民币|元|家(?:年度|企业|付费|活跃|标杆)*|个|名)?[ \\t]*(?:(?:in|of)[ \\t]+)?${metricPattern}`, "i").exec(text);
+  if (before) return result(before);
+  // Never cross sentence boundaries (. / 。 / ; / ；) when scanning after a metric label.
+  return result(new RegExp(`${metricPattern}(?:${gap}|\\.(?=\\d)){0,30}${currencyToken}[ \\t]*${number}`, "i").exec(text));
+}
+/**
+ * The round being raised, never a valuation: "$900 million Series C brings the valuation to $9.9 billion"
+ * must give 900M. An amount right after "valuation (of|to|at)" / "valued at" / 估值, or right before "valuation", is skipped.
+ */
+function fundingMatch(text: string): { raw: string; suffix?: string; index: number; end: number } | null {
+  const amount = /(?:[$£€¥￥]|\b(?:USD|GBP|EUR|CNY|RMB|SGD)\s*)?(?<!\d)(\d[\d,]*(?:\.\d+)?)(?![\d,]|\.\d|\s*%)\s*((?:k|m|b|bn|thousand|million|billion)(?![a-z])|千万|百万|十亿|千|万|亿)?\s*(?:美元|人民币|元|英镑|欧元)?/gi;
+  const funding = /\b(?:raise[sd]?|raising|funding|financing|round|series\s+[a-h]|seed)\b|融资|募资|领投|(?<![a-z])[a-h]?\+?\s*轮/i;
+  for (const m of text.matchAll(amount)) {
+    if (!m[2] && !/[$£€¥￥]|USD|GBP|EUR|CNY|RMB|SGD|美元|人民币|元|英镑|欧元/i.test(m[0])) continue;
+    const start = m.index ?? 0; const end = start + m[0].length;
+    const before = text.slice(Math.max(0, start - 40), start); const after = text.slice(end, end + 30);
+    if (/(?:valu(?:ation|ed|es)\b[^$\d]{0,25}|估值[^\d]{0,8})$/i.test(before) || /^\s*(?:(?:pre|post)[- ]?money\s+)?valuation|^\s*估值/i.test(after)) continue;
+    if (/\b(?:in total|total of|to date|since inception|cumulative)\b|累计|合计|共计/i.test(before + after)) continue;
+    // A cheque within a round is not the size of that round, even when the
+    // second clause mentions the round again.
+    if (/(?:拟投(?:入)?|认购(?:额|金额)?|单家机构(?:投资)?|本基金出资|(?:our |fund )?(?:cheque|check)(?: size)?|we (?:will |plan to )?invest)\s*(?:为|约|of|is|[:：])?\s*(?:人民币|美元|USD|RMB|CNY)?\s*$/i.test(before)
+      || /^\s*(?:[,，、]\s*)?(?:包含在本轮|计入本轮|included in (?:this|the) round|(?:cheque|check)\b)/i.test(after)) continue;
+    if (funding.test(before) || funding.test(after)) return { raw: m[1]!, ...(m[2] ? { suffix: m[2] } : {}), index: start, end };
+  }
+  return null;
+}
+function headcountMatch(text: string): { raw: string; suffix?: string } | null {
+  const num = "(?<!\\d)(\\d[\\d,]*(?:\\.\\d+)?)(?![\\d,]|\\.\\d|\\s*%)\\+?\\s*((?:k|thousand)(?![a-z])|千|万)?";
+  const result = (match: RegExpExecArray | null) => match ? { raw: match[1]!, ...(match[2] ? { suffix: match[2] } : {}) } : null;
+  const enBefore = new RegExp(`${num}\\s+(?:full[- ]time\\s+|total\\s+|active\\s+|current\\s+)?(?:employees?|staff|team\\s+members?|people|headcount)\\b`, "i").exec(text);
+  if (enBefore) return result(enBefore);
+  const zhBefore = new RegExp(`${num}\\s*(?:名|位|余名|余人|人)\\s*(?:全职|在职|正式|研发)?(?:员工|团队成员)`).exec(text);
+  if (zhBefore) return result(zhBefore);
+  const zhLabelFirst = new RegExp(`(?:^|[，,。；;\\s])(?:现有|目前|公司|共有|拥有|现)?(?:全职|在职|正式)?(?:团队|员工)\\s*(?:共|约|超过|达到?|有)?\\s*${num}\\s*(?:名|位|余?人)`).exec(text);
+  if (zhLabelFirst) return result(zhLabelFirst);
+  const enTeamOf = new RegExp(`\\bteam\\s+of\\s+${num}\\b`, "i").exec(text);
+  if (enTeamOf) return result(enTeamOf);
+  const labeled = new RegExp(`(?:员工(?:总?数|人数|规模)|团队(?:人数|规模)|在职人数|headcount|employee\\s+count|employees?|staff\\s+size)\\s*(?:达到|为|约|超过|共|有|:|：|is|are|of|~)?\\s*${num}\\s*(?:名|位|人|employees?|staff)?(?![次天周月年%倍万元亿])`, "i").exec(text);
+  return result(labeled);
+}
+/** What earlier passages of the same document tell us about the next one (table header years, units, series years). */
+export interface ExtractionContext {
+  yearColumns?: string[]; seriesYears?: string[]; unitHint?: string;
+  tableSpanHints?: string[]; statement?: "group" | "standalone"; parentProfitLabel?: boolean;
+  filingYear?: string; quarter?: number; section?: "summary" | "ytd" | "quarters" | "other";
+  trailingLabel?: string; partialHeader?: string[]; pendingMonth?: string;
+  dates?: string[]; suppressTable?: boolean;
+}
+
+const quarterNumber = (n: string) => Number(n) || "一二三四".indexOf(n) + 1;
+const closePeriod = (year: string, q: number) => year + "-YTD" + String(q * 3).padStart(2, "0");
+const summaryMetric = /^(?:营业总?收入|归属于上市公司股东的(?:扣除非经常性损益后?的)?净利润|扣除非经常性损益后?的净利润|净利润|归母净利润)$/;
+const profitPrefix = /^(?:归属于上市公司股东的|扣除非经常性损益)/;
+function headerContext(ctx: ExtractionContext, text: string, next: ExtractionContext) {
+  const heading = /(20\d\d)\s*年\s*(年度|第[一二三四1-4]季度)报告(?:摘要)?$/.exec(text);
+  if (heading && !ctx.filingYear) {
+    next.filingYear = heading[1]!;
+    if (heading[2]!.startsWith("第")) next.quarter = quarterNumber(heading[2]![1]!);
+  }
+  if (/^(?:CONDENSED )?CONSOLIDATED (?:BALANCE SHEETS?|STATEMENTS? OF )/i.test(text) ||
+      /^RECONCILIATION OF .*NON-GAAP/i.test(text)) {
+    delete next.yearColumns;
+    delete next.tableSpanHints;
+    delete next.dates;
+    delete next.unitHint;
+    next.suppressTable = /RECONCILIATION|CASH FLOWS|BALANCE SHEETS?/i.test(text);
+  }
+  // Deduplication can leave a single pair of date labels for parallel quarter and year columns.
+  if (ctx.tableSpanHints?.length === 2 && !ctx.suppressTable) {
+    const month = /^([A-Za-z]+)\.?\s+\d{1,2},?$/.exec(text);
+    if (month && MONTH_MAP[month[1]!.toLowerCase()]) next.pendingMonth = MONTH_MAP[month[1]!.toLowerCase()]!;
+    else if (ctx.pendingMonth && /^20\d\d$/.test(text)) {
+      const dates = [...(ctx.dates ?? []), text + "-" + ctx.pendingMonth];
+      next.dates = dates;
+      delete next.pendingMonth;
+      if (dates.length === 2 && dates[0]!.slice(0,4) !== dates[1]!.slice(0,4)) {
+        next.yearColumns = ctx.tableSpanHints.flatMap(span => dates.map(d =>
+          span === "FY" ? d.slice(0,4) : d + "-" + span));
+        delete next.tableSpanHints;
+        delete next.dates;
+      }
+    }
+  }
+  if (!ctx.filingYear) return;
+  const year = ctx.filingYear;
+  const compact = text.replace(/\s/g, "");
+  delete next.trailingLabel;
+  if (ctx.quarter && /年初至报告期末/.test(compact) && /增减|报告期末比/.test(compact)) next.section = "summary";
+  if (/^(?:\d+、)?合并年初(?:至|到)报告期末利润表$/.test(compact)) {
+    next.section = "ytd";
+    next.statement = "group";
+    delete next.yearColumns;
+  }
+  if (ctx.section === "ytd" && ctx.quarter && /^项目本期发生额上期发生额/.test(compact)) {
+    next.yearColumns = [closePeriod(year,ctx.quarter), closePeriod(String(Number(year)-1),ctx.quarter)];
+  }
+  if (/^(?:\d+、)?合并年初(?:至|到)报告期末现金流量表/.test(compact)) {
+    next.section = "other";
+    delete next.statement;
+    delete next.yearColumns;
+  }
+  if (/^分?第一季度(?:第二季度第三季度第四季度)?$/.test(compact) && !ctx.quarter) {
+    next.section = "quarters";
+    next.yearColumns = [1,2,3,4].map(q => year + "-Q" + q);
+  }
+  if (/^(?:主要会计数据)?20\d\d年20\d\d年本[年期]比上年/.test(compact)) {
+    next.section = "summary";
+    next.partialHeader = [...compact.matchAll(/20\d\d/g)].map(m => m[0]);
+  } else if (ctx.partialHeader?.length === 2 && /增减.*20\d\d年$/.test(compact)) {
+    next.partialHeader = [...ctx.partialHeader, compact.slice(-5,-1)];
+  }
+  if (/^(?:基本每股收益|稀释每股收益|加权平均净资产收益率|20\d\d年末|非经常性损益项目)/.test(compact)) {
+    next.section = "other";
+    delete next.partialHeader;
+    delete next.yearColumns;
+  }
+  if (ctx.section === "summary" || ctx.section === "quarters") {
+    const candidate = (ctx.trailingLabel ?? "") + compact;
+    if (candidate.length < 45 && !/\d/.test(candidate) && (profitPrefix.test(candidate) || /^归属/.test(candidate))) {
+      next.trailingLabel = candidate;
+    }
+  }
+}
+
+// The sign convention is boilerplate, not evidence of a loss. Leave the actual number's sign intact.
+const signInstruction = /[（(]\s*(?:净)?亏损以\s*[“"‘']?\s*[-－−–—]\s*[”"’']?\s*号?填列\s*[）)]/g;
+const cleanStatementText = (text: string) => text.replace(signInstruction, "").replace(/[－−](?=\d)/g, "-");
+function profitMetric(label: string): string {
+  if (/扣非净利润|(?:扣除)?非经常性损益后?的?净利润/.test(label)) return "net_income_adjusted";
+  if (/(?:公司)?所有者的净利润|归母净利润|归属于(?:母公司|上市公司)(?:所有者|股东)的?净利润/.test(label)) return "net_income_parent";
+  return "net_income";
+}
+const parentProfit = /^(?:\d+[.、]\s*)?归属于(?:母公司|上市公司)(?:所有者|股东)的?净利润$/;
+
+
+const YEAR_TOKEN = /(?:FY\s*['’]?)?20\d{2}(?:\s*年)?/gi;
+function yearsIn(fragment: string): string[] {
+  const range = /(20\d{2})\s*年?\s*(?:至|到|~|—|-)\s*(20\d{2})\s*年?/.exec(fragment);
+  if (range) {
+    const start = Number(range[1]); const end = Number(range[2]);
+    if (end >= start && end - start <= 8) return Array.from({ length: end - start + 1 }, (_, i) => String(start + i));
+  }
+  return [...fragment.matchAll(/\b(20\d{2})\b/g)].map((m) => m[1]!);
+}
+
+/** Carry header years, the stated unit and series years from one passage to the next passage of the same document. */
+export function updateExtractionContext(ctx: ExtractionContext, rawText: string): ExtractionContext {
+  const text = normalizePdfText(rawText).trim();
+  const next: ExtractionContext = { ...ctx };
+  headerContext(ctx, text, next);
+  const statement = /^(合并|母公司)?(利润表|资产负债表|现金流量表|所有者权益变动表)$/.exec(text);
+  if (statement) return statement[2] === "利润表" ? { statement: statement[1] === "母公司" ? "standalone" : "group" } : {};
+  if (/^(?:[一二三四五六七八九十]+、)?(?:财务报表附注|公司基本情况|公司基本信息)$/.test(text)) return {};
+  delete next.parentProfitLabel;
+  if (ctx.statement === "group" && ctx.yearColumns && parentProfit.test(text)) next.parentProfitLabel = true;
+  const header = /^(?:指标|项目(?:\s*附注)?|科目|年份|年度|metric|item|year|单位[:：]?\S{0,4})?\s*((?:(?:FY\s*['’]?)?20\d{2}\s*(?:年度?)?(?:\s+|$)){2,8})$/i.exec(text);
+  const spanHits = [...text.matchAll(/\b(three|six|nine|twelve)\s+months\s+ended(?:\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?)?|\b(quarter|year)\s+ended(?:\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?)?/gi)].map((m) => {
+    const w = (m[1] ?? m[3] ?? "").toLowerCase();
+    const monRaw = (m[2] ?? m[4] ?? "").replace(/\.$/, "").toLowerCase();
+    const mon = monRaw ? MONTH_MAP[monRaw] : undefined;
+    const span = w === "three" || w === "quarter" ? "3M" : w === "six" ? "6M" : w === "nine" ? "9M" : "FY";
+    return mon && span !== "FY" ? `${mon}-${span}` : span;
+  });
+  if (spanHits.length >= 2) { next.tableSpanHints = spanHits; delete next.dates; delete next.yearColumns; }
+  if (header) {
+    const rawCols = [...header[1]!.matchAll(YEAR_TOKEN)].map((m) => m[0].replace(/\s|年/g, "").toUpperCase().replace(/^FY['’]?/, "FY"));
+    if (new Set(rawCols).size < rawCols.length) {
+      const spans = next.tableSpanHints && next.tableSpanHints.length >= 2 ? next.tableSpanHints : ["3M", "9M"];
+      const groupSize = Math.max(1, Math.ceil(rawCols.length / spans.length));
+      next.yearColumns = rawCols.map((yr, idx) => `${yr}-${spans[Math.min(spans.length - 1, Math.floor(idx / groupSize))]}`);
+    } else {
+      next.yearColumns = rawCols;
+    }
+    delete next.tableSpanHints;
+  }
+  const unit = /单位\s*[:：]\s*(亿元|万元|千元|百万元|元|万美元|百万美元|千美元|美元|USD\s*M|\$M|USD\s*K|\$K)/i.exec(text);
+  if (unit) {
+    next.unitHint = unit[1]!;
+    if (!header && /^单位/.test(text)) delete next.yearColumns;
+  }
+  const enUnit = /\(\s*(?:amounts?\s+)?(?:in\s+)?(thousands|millions|billions)\b/i.exec(text);
+  if (enUnit) {
+    const curPrefix = /\b(?:RMB|CNY)\b/i.test(text) ? "CNY" : "USD";
+    const s = enUnit[1]!.toLowerCase();
+    next.unitHint = `${curPrefix} ${s === "billions" ? "B" : s === "millions" ? "M" : "K"}`;
+  }
+  const seriesYears = /分别为|分别是|respectively/i.test(text) ? yearsIn(text.split(/分别为|分别是|respectively/i)[0] ?? "") : yearsIn(text.slice(0, 40));
+  if (seriesYears.length >= 2) next.seriesYears = seriesYears;
+  return next;
+}
+
+/** Monetary multiplier and currency implied by a unit label such as 亿元, 万元, USD M. */
+function unitMeaning(label: string | undefined): { suffix?: string; currency?: string } {
+  if (!label) return {};
+  const l = label.replace(/\s/g, "").toUpperCase();
+  const cur = /美元|USD|\$/.test(l) ? "USD" : /CNY|RMB|元/.test(l) ? "CNY" : undefined;
+  const withCur = (suffix?: string) => ({ ...(suffix ? { suffix } : {}), ...(cur ? { currency: cur } : {}) });
+  if (/USDB|CNYB|\$B/.test(l)) return withCur("b");
+  if (/百万/.test(l) || /USDM|CNYM|\$M/.test(l)) return withCur("m");
+  if (/亿/.test(l)) return withCur("亿");
+  if (/万/.test(l)) return withCur("万");
+  if (/千|USDK|CNYK|\$K/.test(l)) return withCur("k");
+  return withCur();
+}
+
+const ROW_METRICS: Array<[string, RegExp, string]> = [
+  ["gross_margin", /^(?:主营业务)?(?:综合)?毛利率$|^gross\s*margin$/i, "percent"],
+  ["revenue", /^(?:营业总?收入|营业收入|总营收|营收|总收入|收入|total\s+net\s+sales|(?:total\s+|net\s+|total\s+net\s+)?revenues?)$/i, "money"],
+  ["net_income_adjusted", /^(?:扣非净利润|扣除非经常性损益后?的?净利润)$/, "money"],
+  ["net_income_parent", /^(?:归母净利润|归属于(?:母公司|上市公司)(?:所有者|股东)的?净利润)$/, "money"],
+  ["net_income", /^(?:净利润|净亏损|net\s+income|net\s+profit|net\s+loss)$/i, "money"],
+  ["customer_count", /^(?:付费客户(?:数)?|客户数(?:量)?|paying\s+customers|customers)$/i, "count"],
+  ["headcount", /^(?:员工(?:人数|总数)?|团队人数|headcount|employees)$/i, "count"],
+  ["arr", /^(?:ARR|年经常性收入)$/i, "money"],
+];
+
+/** A table row like "营业收入（万元） 1,860 4,250 9,730" or "Revenue $ 782,513 $ 562,027 $ 2,118,329 $ 1,553,430" read against the header years seen earlier in the document. */
+function extractTableRow(text: string, ctx: ExtractionContext): ExtractedFields[] | null {
+  const years = ctx.yearColumns;
+  if (!years || years.length < 2) return null;
+  const cleaned = cleanStatementText(text).trim().replace(/^(Total net sales|Revenues?|Net income)\s+\(\d{1,2}\)(?=\s)/i,"$1");
+  // A PDF can split the parent attribution and its values into adjacent lines. Only join
+  // the exact label + sign-note continuation inside a consolidated income statement.
+  const continued = ctx.parentProfitLabel && /^[（(]净亏损以/.test(text.trim()) && /^-?\d/.test(cleaned);
+  const cellToken = "(?:(?:[$£€¥￥]\\s*)?(?:\\([\\d,]+(?:\\.\\d+)?\\)|[-−]?[\\d,]+(?:\\.\\d+)?%?))";
+  const row = new RegExp(`^(.{1,40}?)\\s*(?:[（(]\\s*([^()（）]{1,8})\\s*[)）])?\\s+((?:${cellToken}\\s+){1,7}${cellToken})\\s*$`).exec(continued ? "归母净利润 " + cleaned : cleaned);
+  if (!row) return null;
+  const label = row[1]!.trim().replace(/^(?:[一二三四五六七八九十]+、|\d+[.、]|其中[:：]|加[:：]|减[:：])\s*/, "").replace(/[:：]$/, "");
+  // Extract individual value cells (merging "$ 782,513" into "$782,513")
+  const rawCells = [...row[3]!.matchAll(/(?:[$£€¥￥]\s*)?(?:\([\d,]+(?:\.\d+)?\)|[-−]?[\d,]+(?:\.\d+)?%?)/g)].map((m) => m[0].replace(/\s+/g, ""));
+  if (rawCells.length !== years.length || /\d/.test(label)) {
+    return ctx.section === "summary" || ctx.section === "quarters" || ctx.statement || ctx.dates ? [] : null;
+  }
+  const spec = ROW_METRICS.find(([, re]) => re.test(label));
+  // A row we do not track (segment revenue such as "四足机器人收入", R&D spend) must not fall through to the free-text rules.
+  if (!spec) return [];
+  const [, , kind] = spec;
+  const metricKey = ctx.statement === "standalone" && (spec[0] === "revenue" || spec[0] === "net_income")
+    ? spec[0] + "_standalone" : spec[0];
+  // A wrapped continuation line starting with lowercase "revenue" / "revenues" (e.g. from "Cost of revenue") is never top-line revenue.
+  if (metricKey === "revenue" && /^[a-z]/.test(label)) return [];
+  // A table row whose cells are percentages ("revenue 2% 3% 2% 3%") is a % of revenue line, never a dollar amount.
+  if (kind === "percent" && /^gross margin$/i.test(label) && !rawCells.every(v => v.endsWith("%"))) return [];
+  if (kind !== "percent" && rawCells.some((v) => v.endsWith("%"))) return [];
+  const unit = unitMeaning(row[2] ?? ctx.unitHint);
+  const loss = /亏损|loss/i.test(label);
+  return rawCells.map((raw, i) => {
+    const isParenNeg = /^\(.*\)$/.test(raw.replace(/^[$£€¥￥]/, ""));
+    const clean = raw.replace(/^[$£€¥￥]/, "").replace(/[()]/g, "").replace("−", "-").replace(/%$/, "");
+    let numeric = kind === "money" ? parseNumber(clean, unit.suffix) : Number(clean.replace(/,/g, ""));
+    if ((loss || isParenNeg) && numeric > 0) numeric = -numeric;
+    const dimensionKey = metricKey === "headcount" ? "team" : "traction";
+    const defaultCur = /[\u4e00-\u9fa5]/.test(text) ? "CNY" : "USD";
+    const normalizedUnit = kind === "percent" ? "percent" : kind === "count" ? "count" : `${unit.currency ?? (currency(text) !== "currency_unspecified" ? currency(text) : defaultCur)}${metricKey === "arr" ? "/year" : ""}`;
+    return { dimensionKey, criterionKey: `${dimensionKey}.overall`, metricKey, valueType: "number", normalizedValueNumeric: numeric, normalizedValueText: null, normalizedUnit, periodLabel: years[i]! };
+  });
+}
+
+function extractParallelSeries(text: string, inheritedYears?: string[]): ExtractedFields[] {
+  // Handles Chinese prospectus/BP parallel series:
+  // "2023 年、2024 年及 2025 年，公司营业收入分别为 1.59 亿元、3.93 亿元及 16.99 亿元"
+  // "2022 年至 2025 年营收分别为 1.23 亿元、1.59 亿元、3.92 亿元、17.08 亿元"
+  if (!/分别为/.test(text)) return [];
+  const [before, after] = text.split("分别为", 2);
+  if (!before || !after) return [];
+  const metricSpec: Array<[string, RegExp, string, boolean]> = [
+    ["net_income", /归母净利润|扣非净利润|净利润/, "traction", true],
+    ["revenue", /营业总?收入|年营收|总营收|营收|收入/, "traction", false],
+    ["gross_margin", /毛利率?/, "traction", false],
+  ];
+  const spec = metricSpec.find(([, re]) => re.test(before));
+  if (!spec) return [];
+  const [, , dimensionKey, allowNeg] = spec;
+  const metricKey = spec[0] === "net_income" ? profitMetric(before) : spec[0];
+  if (metricKey === "revenue" && /(?:利息|营业外|手续费及佣金|非应税)收入/.test(before)) return [];
+  let years: string[] = [];
+  const rangeMatch = /(20\d{2})\s*年?\s*(?:至|到|-|~|—)\s*(20\d{2})\s*年?/.exec(before);
+  if (rangeMatch) {
+    const start = Number(rangeMatch[1]); const end = Number(rangeMatch[2]);
+    if (end >= start && end - start <= 8) {
+      for (let y = start; y <= end; y += 1) years.push(String(y));
+    }
+  } else {
+    years = [...before.matchAll(/\b(20\d{2})\b/g)].map((m) => m[1]!);
+  }
+  if (years.length < 2 && inheritedYears && inheritedYears.length >= 2) years = inheritedYears;
+  if (years.length < 2) return [];
+  const valueSlice = after.split(/[。;；\n]/)[0] ?? after;
+  const valRe = metricKey === "gross_margin"
+    ? /(-?\d[\d,]*(?:\.\d+)?)\s*%/g
+    : new RegExp(`(${allowNeg ? "-?" : ""}\\d[\\d,]*(?:\\.\\d+)?)\\s*(千万|百万|十亿|千|万|亿)?\\s*(?:美元|人民币|元)?`, "g");
+  const values = [...valueSlice.matchAll(valRe)].filter((m) => m[1] !== undefined);
+  if (values.length !== years.length) return [];
+  return years.map((yr, idx) => {
+    const m = values[idx]!;
+    if (metricKey === "gross_margin") {
+      return { dimensionKey, criterionKey: `${dimensionKey}.overall`, metricKey, valueType: "number", normalizedValueNumeric: Number(m[1]!.replace(/,/g, "")), normalizedValueText: null, normalizedUnit: "percent", periodLabel: yr };
+    }
+    const unitCur = currency(m[0]) !== "currency_unspecified" ? currency(m[0]) : currency(valueSlice);
+    return { dimensionKey, criterionKey: `${dimensionKey}.overall`, metricKey, valueType: "number", normalizedValueNumeric: parseNumber(m[1]!, m[2]), normalizedValueText: null, normalizedUnit: unitCur, periodLabel: yr };
+  });
+}
+function customerCountMatch(text: string): { raw: string; suffix?: string } | null {
+  // A top-N list and investor relations attendance are not a count of paying customers.
+  text = text.replace(/(?:前|排名前|top\s*)\s*\d[\d,]*\s*(?:家|名|位|个|大)?\s*(?:客户|customers?|clients?)/gi, " ")
+    .replace(/[\d,]+\s*家\s*机构投资者/g, " ");
+  // Grounded customer_count extraction: requires an explicit customer-count unit or structured table row
+  // so percentages ("58%"), durations ("2 周"), or usage counts ("180 次") are never misread as customer counts.
+  const num = "(?<!\\d)(\\d[\\d,]*(?:\\.\\d+)?)(?![\\d,]|\\.\\d|\\s*%)\\s*((?:k|m|b|thousand|million|billion)(?![a-z])|千万|百万|十亿|千|万|亿)?";
+  const result = (match: RegExpExecArray | null) => match ? { raw: match[1]!, ...(match[2] ? { suffix: match[2] } : {}) } : null;
+  // 1. Structured spreadsheet row: "Metric: Paying Customers | FY2025 18" or "Unit: count"
+  const sheet = new RegExp(`(?:paying\\s+)?(?:customers?|clients?|客户数?)\\s*\\|[^\\d]{0,20}${num}`, "i").exec(text);
+  if (sheet) return result(sheet);
+  // 2. Chinese count + unit before 客户: "18 家年度付费客户", "60 家企业客户"
+  const zhBefore = new RegExp(`${num}\\s*(?:家|个|名|位)\\s*(?:年度|企业|付费|活跃|标杆|核心|签约|B2B|SaaS|大型|头部)*\\s*(?:客户|customers?|clients?)`, "i").exec(text);
+  if (zhBefore) return result(zhBefore);
+  // 2b. Chinese count of institutional customers: "覆盖 300 家医院", "服务 85 家银行"
+  const zhInstitutions = new RegExp(`${num}\\s*家\\s*[\\u4e00-\\u9fa5]{0,4}?(?:医院|学校|高校|门店|工厂|银行|车企|机构|企业|品牌|商户|诊所)`, "i").exec(text);
+  if (zhInstitutions) return result(zhInstitutions);
+  // 2c. English count + a few qualifying words + customers: "41 NHS and private clinic customers"
+  const enQualified = new RegExp(`${num}\\s+(?:[A-Za-z&-]+\\s+){1,4}(?:customers?|clients?)\\b`, "i").exec(text);
+  if (enQualified && !/\b(?:users?|downloads?|calls?|visits?)\b/i.test(enQualified[0])) return result(enQualified);
+  // 3. English count + customer noun: "18 paying customers", "120 enterprise clients"
+  const enBefore = new RegExp(`${num}\\s+(?:paying|active|enterprise|annual|subscribed|b2b|core)?\\s*(?:customers?|clients?|logos)\\b`, "i").exec(text);
+  if (enBefore) return result(enBefore);
+  // 4. Explicit customer-count label followed by number (+ optional 家/个/名, never 次/天/周/月/年/%)
+  const labeled = new RegExp(`(?:客户数(?:量)?|付费客户(?:数)?|企业客户(?:数)?|customer\\s+count|paying\\s+customers?|active\\s+customers?|number\\s+of\\s+customers?)(?:\\s+(?:at|as\\s+of|in))?\\s*(?:达到|为|约|超过|共|有|:|：|is|are|of|reached|to)?\\s*${num}\\s*(?:家|个|名|位)?(?![次天周月年%倍])`, "i").exec(text);
+  return result(labeled);
+}
+function percentMatch(text: string, metricPattern: string): number | null {
+  const before = new RegExp(`([\\d,.]+)\\s*%\\s*(?:${metricPattern})`, "i").exec(text);
+  const after = new RegExp(`(?:${metricPattern})[^\\d]{0,30}([\\d,.]+)\\s*%`, "i").exec(text);
+  const match = before ?? after; return match ? Number(match[1]!.replace(/,/g, "")) : null;
+}
+
+function extractMetricsFromText(rawText: string, fallbackPeriod?: string, ctx: ExtractionContext = {}): ExtractedFields[] {
+  // Normalize Kangxi/CJK compatibility radicals and strip URLs & ranking idioms ("Fortune 500", "世界500强").
+  const text = cleanStatementText(normalizePdfText(rawText))
+    .replace(/(?:营业外|主营业务|利息|手续费及佣金|投资|其他业务|租赁|补贴|政府补助|非应税|(?:境内|境外|海外|内销|外销)(?:主营业务)?)收入/g, " ")
+    .replace(/https?:\/\/\S+|www\.\S+/gi, " ")
+    .replace(/\b(?:Fortune|Forbes|Global|Inc\.?)\s+\d+\b|世界\s*500\s*强|中国\s*500\s*强/gi, " ");
+  const series = extractParallelSeries(text, ctx.seriesYears);
+  if (series.length > 0) return series;
+  const fromTo = /\b(ARR|MRR|revenue|sales)\b[^.;]{0,30}?\b(?:grew|increased|rose|went)\s+(?:to\s+)?([$£€]|USD\s*|GBP\s*|EUR\s*)?(\d[\d,]*(?:\.\d+)?)\s*(k|m|b|bn|thousand|million|billion)?\s+in\s+(?:FY\s*)?(20\d{2})\s+from\s+(?:[$£€]|USD\s*|GBP\s*|EUR\s*)?(\d[\d,]*(?:\.\d+)?)\s*(k|m|b|bn|thousand|million|billion)?\s+in\s+(?:FY\s*)?(20\d{2})/i.exec(text);
+  if (fromTo) {
+    const metricKey = /arr/i.test(fromTo[1]!) ? "arr" : /mrr/i.test(fromTo[1]!) ? "mrr" : "revenue";
+    const cur = currency(fromTo[2] ?? text) === "currency_unspecified" ? currency(text) : currency(fromTo[2] ?? text);
+    const unit = `${cur}${metricKey === "arr" ? "/year" : metricKey === "mrr" ? "/month" : ""}`;
+    const pair: ExtractedFields[] = [
+      { dimensionKey: "traction", criterionKey: "traction.overall", metricKey, valueType: "number", normalizedValueNumeric: parseNumber(fromTo[3]!, fromTo[4]), normalizedValueText: null, normalizedUnit: unit, periodLabel: fromTo[5]! },
+      { dimensionKey: "traction", criterionKey: "traction.overall", metricKey, valueType: "number", normalizedValueNumeric: parseNumber(fromTo[6]!, fromTo[7]), normalizedValueText: null, normalizedUnit: unit, periodLabel: fromTo[8]! },
+    ];
+    const rest = text.replace(fromTo[0], " ");
+    return [...pair, ...extractMetricsFromText(rest, fallbackPeriod, ctx).filter((item) => item.metricKey !== null && item.metricKey !== metricKey)];
+  }
+  const dimensionKey = DIMENSIONS.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
+  // Split off comparative prior-period tails ("compared to $85.9M in Q3 2025", "up from 462 a year ago", "from the same period of 2025")
+  // so neither the prior-period number nor the prior-period date hijacks the current-period claim.
+  const primaryClause = text.split(/(?:,\s*|\s+)(?:compared\s+(?:to|with)\b|up\s+from\b|down\s+from\b|versus\b|\bvs\.?\s+(?:a\s+year|prior|Q[1-4]|FY|20\d{2}|the\s+(?:first|second|third|fourth)\s+quarter)|representing\s+an?\s+(?:increase|decrease)\s+of\b|from\s+the\s+same\s+(?:period|quarter)\s+of\b|(?:increased|decreased)\s+by\s+[\d,.]+%\s+(?:year[- ]over[- ]year\s+)?from\b)/i)[0] ?? text;
+  const detectedPeriod = period(primaryClause);
+  const periodLabel = detectedPeriod !== "unspecified" ? detectedPeriod : (fallbackPeriod ?? "unspecified");
+  // Period tokens are context, not metric values (for example FY25 must not become ARR=25).
+  // Bare years are dropped too ("2025 ARR 120 万" or "... in 2025." must not become ARR=2025), unless a magnitude or currency follows ("收入 2025 万元").
+  // Durations ("18 months", "6 个月") are never metric values.
+  // Multiples ("10x ARR", "估值倍数 7.5") are ratios, never an ARR or a valuation amount.
+  const withoutMultiples = primaryClause
+    .replace(/(?:估值倍数|(?:EV\s*\/\s*)?ARR\s*(?:估值)?倍数|(?:ARR|revenue|valuation)\s+multiple)[^\d|\n]{0,12}\d+(?:\.\d+)?\s*(?:x|×|倍)?/gi, " ")
+    .replace(/\d+(?:\.\d+)?\s*(?:x(?![a-z])|×|倍)\s*(?:EV\s*\/\s*)?(?:ARR|MRR|revenue|EBITDA)?/gi, " ")
+    .replace(/\bEV\s*\/\s*(?:ARR|revenue|EBITDA)\b/gi, " ");
+  const measurementText = withoutMultiples
+    .replace(/(20\d{2})\s*年\s*(?:1[0-2]|0?[1-9])\s*月/g, " ")
+    .replace(/\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s*,?\s*20\d{2}\b/gi, " ")
+    .replace(/\b20\d{2}-(?:0[1-9]|1[0-2])\b/g, " ")
+    .replace(/\d+(?:\.\d+)?\s*(?:months?|years?|weeks?|days?|个月|周|天)(?![a-z])/gi, " ")
+    .replace(/\bFY\s*['’]?\d{2,4}\b/gi, "")
+    .replace(/\bQ[1-4]\s*[-/]?\s*20\d{2}\b/gi, "")
+    .replace(/(?<![\d.,])(?:19|20)\d{2}(?![\d,]|(?:\.\d))\s*年?(?!\s*(?:千万|百万|十亿|千|万|亿|k\b|m\b|b\b|bn\b|%|美元|元))/gi, " ");
+  const labelUnitHint = /[（(]\s*(亿元|万元|千元|百万元|千万|百万|十亿|亿|万|USD\s*M|\$M)\s*[）)]/i.exec(text)?.[1];
+  const isSingleColStatementRow =
+    /^(?:total\s+|net\s+)?(?:revenues?|net\s+(?:income|loss)|gross\s+profit|operating\s+(?:income|loss))\b/i.test(text.trim())
+    && !/\b(?:thousand|million|billion)\b|[万亿千]/i.test(text)
+    && text.trim().length <= 120;
+  const ctxUnitSuffix = isSingleColStatementRow && ctx?.unitHint ? unitMeaning(ctx.unitHint).suffix : undefined;
+  const labelSuffix = labelUnitHint
+    ? (unitMeaning(labelUnitHint).suffix ?? labelUnitHint)
+    : ctxUnitSuffix;
+  const results: ExtractedFields[] = [];
+  const percentageMetrics: Array<[string, string]> = [["net_revenue_retention", "(?:net (?:revenue|dollar) retention|\\bNRR\\b|\\bNDR\\b|净收入留存|净美元留存)"], ["gross_margin", "(?:gross margin|毛利率?)"], ["retention", "(?:retention|留存率?|续费率|续约率)"], ["churn", "(?:churn|流失率?)"]];
+  let matchedNrr = false;
+  for (const [metricKey, pattern] of percentageMetrics) {
+    if (metricKey === "retention" && matchedNrr) continue;
+    const value = percentMatch(measurementText, pattern);
+    if (value !== null) {
+      if (metricKey === "net_revenue_retention") matchedNrr = true;
+      results.push({ dimensionKey: "traction", criterionKey: "traction.overall", metricKey, valueType: "number", normalizedValueNumeric: value, normalizedValueText: null, normalizedUnit: "percent", periodLabel });
+    }
+  }
+  const currencyMetrics: Array<[string, string, string]> = [
+    ["arr", "(?:\\bARR\\b|annual recurring revenue|年经常性收入)", "traction"],
+    ["mrr", "(?:\\bMRR\\b|monthly recurring revenue|月经常性收入)", "traction"],
+    ["revenue", "(?:营业总?收入|年营收|总营收|营收|收入|(?:annual|total|net|total\\s+net)\\s+revenues?|revenues?)", "traction"],
+    ["net_income", "(?:归母净利润|扣非净利润|净利润|净亏损|net income|net profit|net loss)", "traction"],
+    ["funding_raised", "(?:funding|fundraise|raised|raising|series\\s+[a-f](?:\\s+round)?|round\\s+of|融资额?|募资)", "financing_deal"],
+    ["valuation", "(?:valuation|valued at|values (?:[\\w']+ ){0,4}at(?: about| around| roughly)?|估值)", "financing_deal"],
+  ];
+  let matchedRecurring = false;
+  // "AI startups on our platform reached $1M in annualized revenue": a customer's milestone, not this company's revenue.
+  const thirdPartyMilestone = /\b(?:companies|startups|customers|clients|businesses|merchants|users|sellers|developers|cohorts?|portfolio companies)\b[^.;。；]{0,80}?\b(?:reach(?:ed|es)?|hit|hits|surpass(?:ed|es)?|achiev(?:e|ed|es)|cross(?:ed|es)?)\b|(?:客户|企业们|商户|开发者)[^。；]{0,30}(?:达到|突破|实现)/i.test(text);
+  // "Our revenue and finance automation suite … passed a $500 million revenue run rate": one product line, not the company.
+  const segmentOnly = /分(?:区域|产线)来看|(?:国际业务|国内业务|产线)(?:前|第)[一二三四]季度实现收入/.test(text) || /分(?:区域|产线)来看|国际业务|国内业务|产线(?:前|第)|\b(?:suite|product line|business line|segment|division|business unit)\b|产品线|业务线|板块|事业部|分部/i.test(text) && !/\b(?:total|company-wide|overall|consolidated)\b|公司整体|合并|总收入|营业总收入/i.test(text);
+  const isCustomerArrTierLine =
+    /\bcustomers?\s+with\s+(?:more\s+than|over|at\s+least|>|≥)\s*\$?[\d,.]+\s*(?:k|m|b|million|thousand)?\s*(?:of|in)?\s*ARR\b|\bcustomers?\s+with\s+(?:an?\s+)?ARR\s+of\s+(?:at\s+least\s+|more\s+than\s+|over\s+)?\$?[\d,.]+\s*(?:k|m|b|million|thousand)?(?:\+|\s+or\s+more)?|\$?[\d,.]+\s*(?:k|m|b|million|thousand)?\+?\s+ARR\s+customers?\b/i.test(text);
+  // Forward guidance ("expects net revenues to be between...", "Total revenue of $845.0 to $846.0 million") is not actual performance.
+  // Note: do NOT put \b before non-word currency symbols like $, £, €, ¥.
+  const isGuidanceLine = (/\b(?:expects?|expected|expecting|guidance|outlook|projects?|projected|forecast(?:ed|ing)?|targets?|targeting|anticipates?)\b/i.test(primaryClause)
+    || /(?:^|[\s(])(?:between\s+)?(?:USD|US\$|\$|RMB|CNY|¥|£|€)\s*[\d,.]+\s*(?:k|m|b|million|billion)?\s*(?:and|-|–|—|to)\s*(?:USD|US\$|\$|RMB|CNY|¥|£|€)?\s*[\d,.]+\s*(?:k|m|b|million|billion)?/i.test(primaryClause))
+    && !/\b(?:surpass(?:ed|ing)?|exceed(?:ed|ing)?|beat)\s+(?:our\s+)?(?:original\s+|prior\s+)?(?:guidance|target|expectations?)/i.test(primaryClause)
+    && !/\b(?:grew|increased|rose|expanded|climbed|jumped)\s+from\b/i.test(primaryClause);
+  // A wrapped PDF continuation line starting with lowercase "revenue"/"revenues"/"revenues)" (e.g. from "Cost of revenues" or "% of revenue")
+  // or a multi-column "% of revenue" breakdown row ("revenue $ 591,674 34% $ 390,873 32% ...") is never top-line total revenue.
+  const isWrappedOrPctRevenueRow = /^revenues?\b|^revenues?\)/i.test(text.trim()) && (
+    /^[a-z]/.test(text.trim())
+    || (text.match(/\d+(?:\.\d+)?%/g) ?? []).length >= 2
+    || /^revenues?\s+\([\d,]+\)/i.test(text.trim())
+  );
+  // Strip non-revenue phrases ("revenue growth", "% of revenue", "driver of total net revenues", "cost of revenues", "deferred revenue", sub-line "product/service revenues", "revenues from <segment>") so they never collide with total/net revenue.
+  const revenueMeasurementText = isWrappedOrPctRevenueRow
+    ? ""
+    : measurementText
+      .replace(/\d+(?:\.\d+)?%\s+of\s+(?:total\s+|net\s+)?revenues?\b/gi, " ")
+      .replace(/\bas\s+a\s+(?:%|percentage)\s+of\s+(?:total\s+|net\s+)?revenues?\b/gi, " ")
+      .replace(/\b(?:key\s+|major\s+|main\s+|primary\s+)?(?:driver|drivers|component|portion|share|part|percentage|contributor|contributors)\s+of\s+(?:total\s+|net\s+|total\s+net\s+)?revenues?\b/gi, " ")
+      .replace(/\b(?:annual\s+|total\s+|quarterly\s+)?revenue\s+growth(?:\s+rate)?\b/gi, " ")
+      .replace(/\b(?:cost\s+of\s+(?:net\s+)?|deferred\s+|unearned\s+)revenues?\b/gi, " ")
+      .replace(/\brevenues?\s+from\s+(?!the\s+company\b|operations\b|continuing\s+operations\b)[a-z0-9&/-]+(?:\s+[a-z0-9&/-]+){0,3}\b/gi, " ")
+      .replace(/\b(?:product|service|services|subscription|hardware|software|license|professional\s+services?|commercial|government|u\.?s\.?\s+commercial|u\.?s\.?\s+government|advertising|other|sgi|value-added\s+services?|mobile\s+games?|ip\s+derivatives?|vehicle\s+sales?|cloud)\s+revenues?\b/gi, " ");
+  // Strip per-share / per-ADS EPS figures so "Diluted net loss per ADS4 ... was RMB0.32" never becomes company-wide net_income.
+  const netIncomeMeasurementText = measurementText
+    .replace(/\b(?:basic\s+and\s+)?(?:diluted\s+|basic\s+)?net\s+(?:income|loss|profit|earnings)\s+per\s+(?:common\s+|ordinary\s+|class\s+[ab]\s+)?(?:share|ads|adr)\w*/gi, " ")
+    .replace(/每股(?:基本|稀释|摊薄)?(?:净利|收益|亏损)/g, " ");
+  const arrMeasurementText = measurementText.replace(/\b(?:net\s+new|incremental|new)\s+ARR\b/gi, " ");
+  for (const [metricKey, pattern, dimension] of currencyMetrics) {
+    if (metricKey === "revenue" && matchedRecurring) continue;
+    if ((metricKey === "revenue" || metricKey === "arr" || metricKey === "mrr") && (thirdPartyMilestone || segmentOnly)) continue;
+    if ((metricKey === "revenue" || metricKey === "arr" || metricKey === "mrr" || metricKey === "net_income") && isGuidanceLine) continue;
+    if (metricKey === "arr" && isCustomerArrTierLine) continue;
+    // Pre- and post-money differ by the round itself; filing both as one "valuation" would report a false conflict.
+    const namesPre = /投前|pre-?\s?money/i.test(text);
+    if (metricKey === "valuation" && !namesPre && /投后|post-?\s?money/i.test(text)) continue;
+    const allowNeg = metricKey === "net_income";
+    // "raised $48M in total" / "累计融资 2 亿元" is history, not the round being raised now.
+    if (metricKey === "funding_raised" && /IPO\s*募资|回购股份|\b(?:in total|total of|to date|since inception|cumulative(?:ly)?|all-time|across (?:\w+ )?rounds)\b|累计|合计|共计|历史融资|过往融资/i.test(text)) continue;
+    const metricSourceText = metricKey === "revenue"
+      ? revenueMeasurementText
+      : metricKey === "arr"
+        ? arrMeasurementText
+        : metricKey === "net_income"
+          ? netIncomeMeasurementText
+          : measurementText;
+    const match = metricKey === "funding_raised"
+      ? (new RegExp(pattern, "i").test(metricSourceText) ? fundingMatch(metricSourceText) : null)
+      : (metricKey === "valuation" && namesPre ? numericMatch(metricSourceText, "(?:投前估值|pre-?\\s?money(?: valuation)?)", false) : null) ?? numericMatch(metricSourceText, pattern, allowNeg);
+    if (match) {
+      const matchedCur = "matched" in match && typeof match.matched === "string" ? currency(match.matched) : "currency_unspecified";
+      const localWindow = metricSourceText.slice(Math.max(0, match.index - 24), Math.min(metricSourceText.length, match.index + 48));
+      const adjacent = adjacentCurrency(metricSourceText, match.index, match.end);
+      const localCur = matchedCur !== "currency_unspecified" ? matchedCur : adjacent !== "currency_unspecified" ? adjacent : currency(localWindow);
+      const unitCurrency = localCur !== "currency_unspecified" ? localCur : currency(text);
+      const effectiveSuffix = match.suffix ?? labelSuffix;
+      // Reject bare unitless small counts ("500 customers") mistakenly caught as monetary values.
+      if (unitCurrency === "currency_unspecified" && !effectiveSuffix && Math.abs(Number(match.raw.replace(/,/g, ""))) < 10_000) continue;
+      if (metricKey === "arr" || metricKey === "mrr") matchedRecurring = true;
+      let numeric = parseNumber(match.raw.replace("−", "-"), effectiveSuffix);
+      // Reject implausibly tiny monetary values (e.g. a day-of-month "10" near "Series F", EPS "0.32", footnote "4", or customer count "123").
+      if ((metricKey === "funding_raised" || metricKey === "valuation") && Math.abs(numeric) < 10_000) continue;
+      if ((metricKey === "arr" || metricKey === "revenue" || metricKey === "net_income") && Math.abs(numeric) < 1_000) continue;
+      if (metricKey === "net_income" && numeric > 0 && /净亏损|亏损|net loss/i.test(metricSourceText.slice(Math.max(0, match.index - 12), match.end))) numeric = -numeric;
+      const key = metricKey === "net_income" ? profitMetric(metricSourceText.slice(Math.max(0, match.index - 16), match.end)) : metricKey;
+      results.push({ dimensionKey: dimension, criterionKey: `${dimension}.overall`, metricKey: key, valueType: "number", normalizedValueNumeric: numeric, normalizedValueText: null, normalizedUnit: `${unitCurrency}${metricKey === "arr" ? "/year" : metricKey === "mrr" ? "/month" : ""}`, periodLabel });
+    }
+  }
+  const customers = customerCountMatch(measurementText);
+  if (customers) results.push({ dimensionKey: "traction", criterionKey: "traction.overall", metricKey: "customer_count", valueType: "number", normalizedValueNumeric: parseNumber(customers.raw, customers.suffix), normalizedValueText: null, normalizedUnit: "count", periodLabel });
+  const headcount = /志愿者|参与义诊|volunteered/i.test(measurementText) ? null : headcountMatch(measurementText);
+  if (headcount) results.push({ dimensionKey: "team", criterionKey: "team.overall", metricKey: "headcount", valueType: "number", normalizedValueNumeric: parseNumber(headcount.raw, headcount.suffix), normalizedValueText: null, normalizedUnit: "count", periodLabel });
+  if (results.length > 0) return results;
+  return [{ dimensionKey, criterionKey: dimensionKey ? `${dimensionKey}.overall` : null, metricKey: null, valueType: "text", normalizedValueNumeric: null, normalizedValueText: text.trim(), normalizedUnit: null, periodLabel }];
+}
+
+const PERIOD_COLUMN_PATTERN = /^(FY\s*['’]?\d{2,4}|Q[1-4]\s*[-/]?\s*20\d{2}|20\d{2}\s*年?)\s*:\s*(.+)$/i;
+const NOTES_COLUMN_PATTERN = /^(?:notes?|remarks?|comment|comments|备注|说明|审计\/财务备注)\s*:/i;
+
+/** A Markdown table "| 指标 | 2024 | 2025 |" read row by row against its year columns. */
+function extractMarkdownTable(text: string, ctx: ExtractionContext): ExtractedFields[] | null {
+  const rows = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^\|.*\|$/.test(line) && !/^\|[\s:|-]+\|$/.test(line));
+  if (rows.length < 2) return null;
+  const cells = rows.map((line) => line.slice(1, -1).split("|").map((cell) => cell.trim()));
+  const header = cells[0]!;
+  const yearIdx = header.map((cell, i) => (/^(?:FY\s*['’]?)?20\d{2}\s*年?$/i.test(cell) ? i : -1)).filter((i) => i > 0);
+  if (yearIdx.length < 2) return null;
+  const years = yearIdx.map((i) => header[i]!.replace(/\s|年/g, "").toUpperCase());
+  const local: ExtractionContext = { ...ctx, yearColumns: years };
+  const found = cells.slice(1).flatMap((row) => {
+    const label = row[0] ?? ""; const values = yearIdx.map((i) => (row[i] ?? "").replace(/\s/g, ""));
+    if (!label || values.some((v) => !/^[-−]?[\d,]+(?:\.\d+)?%?$/.test(v))) return [];
+    return extractTableRow(`${label} ${values.join(" ")}`, local) ?? [];
+  });
+  return found;
+}
+
+export function extractAllClaimFields(rawText: string, ctx: ExtractionContext = {}): ExtractedFields[] {
+  const text = normalizePdfText(rawText);
+  const unclassified = (): ExtractedFields[] => [{ dimensionKey: null, criterionKey: null, metricKey: null, valueType: "text", normalizedValueNumeric: null, normalizedValueText: text.trim(), normalizedUnit: null, periodLabel: "unspecified" }];
+  if (ctx.suppressTable && /^(?:net income|total net sales|revenues?)\s+[$(0-9]/i.test(text)) return unclassified();
+  // Keep the original evidence row. Reassemble only tightly matching financial labels.
+  if ((ctx.section === "summary" || ctx.section === "quarters") && ctx.filingYear) {
+    const combined = (ctx.trailingLabel ?? "") + text.trim();
+    const match = /^([一-龥\s]+?)(?:[（(](元|千元|万元|百万元|亿元)[）)])?\s*([-−\d][\d,.\s%−-]*)$/.exec(combined);
+    if (match) {
+      const label = match[1]!.replace(/\s/g,"");
+      if (summaryMetric.test(label)) {
+        const raw = match[3]!.trim().split(/\s+/);
+        const unit = match[2] ?? ctx.unitHint;
+        const key = /^营业/.test(label) ? "营业收入" : /非经常/.test(label) ? "扣非净利润" : /归属|归母/.test(label) ? "归母净利润" : "净利润";
+        const cols = ctx.section === "quarters" ? ctx.yearColumns : ctx.quarter
+          ? [ctx.filingYear + "-Q" + ctx.quarter, closePeriod(ctx.filingYear,ctx.quarter)] : ctx.partialHeader;
+        // Growth rates in adjacent columns are not monetary figures.
+        const values = ctx.section === "quarters" ? raw : raw.length !== 4 ? [] :
+          ctx.quarter ? [raw[0]!,raw[2]!] : [raw[0]!,raw[1]!,raw[3]!];
+        if (!cols || !unit || values.length !== cols.length || values.some(v=>v.endsWith("%"))) return unclassified();
+        const found = extractTableRow(key+" "+values.join(" "),{yearColumns:cols,unitHint:unit});
+        return found?.length ? found : unclassified();
+      }
+    }
+  }
+  const markdownTable = extractMarkdownTable(text, ctx);
+  if (markdownTable && markdownTable.length > 0) return markdownTable;
+  // Notes on pre-combination results belong to the acquiree, not to the reporting group.
+  const acquireeNote = ctx.statement && (/被合并方.*净利润/.test(text) || /^净利润为[:：]\s*0\s*元。$/.test(text));
+  const tableRow = acquireeNote ? [] : extractTableRow(text, ctx);
+  if (tableRow && tableRow.length > 0) return tableRow;
+  if (tableRow) return [{ dimensionKey: null, criterionKey: null, metricKey: null, valueType: "text", normalizedValueNumeric: null, normalizedValueText: text.trim(), normalizedUnit: null, periodLabel: "unspecified" }];
+  // Several "……分别为……" series in one passage: read each sentence, letting "同期" reuse the years named just before.
+  if ((text.match(/分别为|分别是/g) ?? []).length >= 1 && /[。\n]/.test(text)) {
+    let local: ExtractionContext = { ...ctx };
+    const found: ExtractedFields[] = [];
+    for (const sentence of text.split(/(?<=。)|\n/).map((part) => part.replace(/^[\s\-•·]+/, "").trim()).filter(Boolean)) {
+      const own = /分别为|分别是/.test(sentence) ? extractParallelSeries(sentence, local.seriesYears) : [];
+      if (own.length > 0) found.push(...own);
+      local = updateExtractionContext(local, sentence);
+    }
+    if (found.length > 0) {
+      const rest = text.split(/(?<=。)|\n/).filter((sentence) => !/分别为|分别是/.test(sentence)).join("\n");
+      const others = rest.trim() ? extractAllClaimFields(rest, local).filter((item) => item.metricKey !== null) : [];
+      return [...found, ...others];
+    }
+  }
+  const segments = text.split(/\s*\|\s*/).map((part) => part.trim()).filter(Boolean);
+  if (segments.length >= 2) {
+    const periodCols = segments.map((part) => PERIOD_COLUMN_PATTERN.exec(part)).filter((match): match is RegExpExecArray => Boolean(match));
+    if (periodCols.length >= 2) {
+      const baseContext = segments.filter((part) => !PERIOD_COLUMN_PATTERN.test(part) && !NOTES_COLUMN_PATTERN.test(part)).join(" | ");
+      const expanded = periodCols.flatMap((match) => {
+        const synthesized = `${baseContext} | ${match[1]!} ${match[2]!}`;
+        return extractMetricsFromText(synthesized).filter((item) => item.metricKey !== null);
+      });
+      if (expanded.length > 0) return expanded;
+    }
+    const withoutNotes = segments.filter((part) => !NOTES_COLUMN_PATTERN.test(part));
+    if (withoutNotes.length > 0 && withoutNotes.length < segments.length) {
+      return extractMetricsFromText(withoutNotes.join(" | "));
+    }
+  }
+  const clauses = text
+    .split(/\r?\n|[;；]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (clauses.length >= 2) {
+    const distinctPeriods = new Set(clauses.map((part) => period(part)).filter((p) => p !== "unspecified"));
+    const fallbackPeriod = distinctPeriods.size === 1 ? [...distinctPeriods][0] : undefined;
+    const seen = new Set<string>();
+    const expanded = clauses
+      .flatMap((part) => extractMetricsFromText(part, fallbackPeriod, ctx).filter((item) => item.metricKey !== null))
+      .filter((item) => {
+        const key = `${item.metricKey}|${item.periodLabel}|${item.normalizedUnit}|${item.normalizedValueNumeric}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    if (expanded.length > 0) return expanded;
+  }
+  return extractMetricsFromText(text, undefined, ctx);
+}
+
+export function extractClaimFields(text: string): ExtractedFields {
+  return extractAllClaimFields(text)[0]!;
+}
+
+/** Bump whenever extraction rules change, so stored claims are re-derived once on the next start. */
+export const CLAIM_EXTRACTOR_VERSION = "2026-12-15-filing-scope-2";
+
+/** Plain Chinese names for metric keys in text a person reads (summaries, requests, exports). */
+export const METRIC_LABEL_ZH: Record<string, string> = {
+  arr: "ARR（年度经常性收入）", mrr: "MRR（月经常性收入）", revenue: "营业收入", net_income: "净利润", gross_margin: "毛利率",
+  net_revenue_retention: "净收入留存率", retention: "留存率", churn: "流失率", customer_count: "客户数", headcount: "员工人数",
+  funding_raised: "本轮融资额", valuation: "估值",
+};
+
+/** For queries over `claims c`: a claim counts only while some passage it quotes is still in use. */
+export const CLAIM_STANDS = "c.deleted_at IS NULL AND c.disabled_at IS NULL AND EXISTS (SELECT 1 FROM claim_evidence_links cel JOIN evidence_items ei ON ei.id=cel.evidence_item_id WHERE cel.claim_id=c.id AND cel.deleted_at IS NULL AND ei.disabled_at IS NULL)";
+
+export class VcClaimService {
+  constructor(private readonly sqlite: Database.Database) {}
+
+  analyzeDeal(dealId: string, actor: string): { created: number; updated: number; claims: number; conflicts: number; missing: number } {
+    this.assertDeal(dealId); const evidence = this.sqlite.prepare(`SELECT ei.id,dm.deal_id,ei.quoted_text,ei.evidence_type,dm.source_kind,ei.source_version_id,ei.location_value,ei.block_index FROM evidence_items ei JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE dm.deal_id=? AND dm.deleted_at IS NULL AND ei.disabled_at IS NULL ORDER BY dm.created_at,dm.id,sv.version,ei.block_index,ei.created_at,ei.rowid`).all(dealId) as EvidenceRow[];
+    let created = 0; let updated = 0; const now = Date.now();
+    const contexts = new Map<string, ExtractionContext>();
+    const snapshotPeriods = new Map<string, Set<string>>();
+    for (const item of evidence) {
+      const quarter = /\bQ([1-4])\s+(20\d\d)\s+Financial Results\b/i.exec(item.quoted_text);
+      if (!quarter) continue;
+      const labels = snapshotPeriods.get(item.source_version_id) ?? new Set<string>();
+      labels.add(quarter[2] + "-Q" + quarter[1]);
+      snapshotPeriods.set(item.source_version_id,labels);
+    }
+    // The active link index starts with claim_id. Looking up evidence_id once per
+    // paragraph would otherwise rescan the links table thousands of times per filing.
+    type Link = { claim_type: string; evidence_id: string; id: string; source_fingerprint: string | null; extraction_method: string };
+    const linksByEvidence = new Map<string, Link[]>();
+    const links = this.sqlite.prepare(`SELECT cel.evidence_item_id evidence_id,c.claim_type,c.id,c.source_fingerprint,c.extraction_method
+      FROM claims c JOIN claim_evidence_links cel ON cel.claim_id=c.id
+      WHERE c.deal_id=? AND cel.deleted_at IS NULL AND c.deleted_at IS NULL AND c.disabled_at IS NULL
+      ORDER BY c.created_at`);
+    const retire = this.sqlite.prepare("UPDATE claims SET disabled_at=?,disabled_reason=?,updated_at=? WHERE id=?");
+    const insertClaim = this.sqlite.prepare(`INSERT INTO claims(id,deal_id,claim_text,claim_type,verification_state,confidence,entity_key,dimension_key,criterion_key,metric_key,value_type,normalized_value_numeric,normalized_value_text,normalized_unit,period_label,source_fingerprint,extraction_method,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    const insertLink = this.sqlite.prepare("INSERT INTO claim_evidence_links(id,claim_id,evidence_item_id,relationship,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)");
+    this.sqlite.transaction(() => {
+      for (const link of links.iterate(dealId) as Iterable<Link>) {
+        const group = linksByEvidence.get(link.evidence_id);
+        if (group) group.push(link);
+        else linksByEvidence.set(link.evidence_id, [link]);
+      }
+      for (const [idx,item] of evidence.entries()) {
+        const ctx = contexts.get(item.source_version_id) ?? {};
+        contexts.set(item.source_version_id, updateExtractionContext(ctx, item.quoted_text));
+        const publicLead = isPublicLead(item.source_kind, item.evidence_type);
+        // A web search hit may describe another company, so its claims stay unverified inferences.
+        if (publicLead) this.sqlite.prepare("UPDATE claims SET disabled_at=?,disabled_reason=?,updated_at=? WHERE disabled_at IS NULL AND deleted_at IS NULL AND claim_type<>'inference' AND id IN (SELECT claim_id FROM claim_evidence_links WHERE evidence_item_id=? AND deleted_at IS NULL)").run(now, "public_lead_not_verification", now, item.id);
+        // Some one-page investor sheets split a KPI into three adjacent PDF blocks.
+        // Anchor the claim to the value; only join an exact label on the same page.
+        const periods = snapshotPeriods.get(item.source_version_id);
+        let extracted = extractAllClaimFields(item.quoted_text, ctx);
+        if (periods?.size === 1 && /^(?:\$\d[\d,.]*|\d{1,2}(?:\.\d+)?%)$/.test(item.quoted_text.trim())) {
+          const suffix = [evidence[idx+1],evidence[idx+2]].map((e,j) =>
+            e && e.source_version_id === item.source_version_id && item.location_value === e.location_value &&
+            e.block_index === item.block_index + j + 1 ? e.quoted_text.trim() : "").join(" ");
+          const q = [...periods][0]!;
+          if (/^(?:Million|Billion|Thousand) Revenue$/i.test(suffix) && item.quoted_text.startsWith("$")) {
+            extracted = extractMetricsFromText("Revenue " + item.quoted_text + " " + suffix.split(" ")[0],q);
+          } else if (/^GAAP Gross Margin$/i.test(suffix) && item.quoted_text.endsWith("%")) {
+            extracted = extractMetricsFromText("Gross margin " + item.quoted_text,q);
+          }
+        }
+        const type: ClaimType = publicLead ? "inference" : claimTypeForEvidence(item.evidence_type);
+        const linked = linksByEvidence.get(item.id) ?? [];
+        const existingLinks = publicLead ? linked.filter(l => l.claim_type === "inference") : linked;
+        const existingByFingerprint = new Set(existingLinks.map((row) => row.source_fingerprint).filter(Boolean));
+        const freshFingerprints = new Set(extracted.map((fields) => hash(`${item.id}\n${type}\n${JSON.stringify(fields)}`)));
+        // Retire stale deterministic claims whose extraction was invalidated by stricter grounding rules (never touch manual claims).
+        for (const old of existingLinks) {
+          if (old.extraction_method.startsWith("deterministic") && old.source_fingerprint && !freshFingerprints.has(old.source_fingerprint)) {
+            retire.run(now, "superseded_by_extractor_upgrade", now, old.id);
+            existingByFingerprint.delete(old.source_fingerprint);
+          }
+        }
+        const legacyUnfingerprinted = existingLinks.find((row) => !row.source_fingerprint);
+        for (const fields of extracted) {
+          const fingerprint = hash(`${item.id}\n${type}\n${JSON.stringify(fields)}`);
+          if (existingByFingerprint.has(fingerprint)) continue;
+          if (legacyUnfingerprinted && extracted.indexOf(fields) === 0) {
+            this.sqlite.prepare(`UPDATE claims SET entity_key=?,dimension_key=?,criterion_key=?,metric_key=?,value_type=?,normalized_value_numeric=?,normalized_value_text=?,normalized_unit=?,period_label=?,source_fingerprint=?,extraction_method='deterministic-v2',updated_at=? WHERE id=?`).run(`deal:${dealId}`, fields.dimensionKey, fields.criterionKey, fields.metricKey, fields.valueType, fields.normalizedValueNumeric, fields.normalizedValueText, fields.normalizedUnit, fields.periodLabel, fingerprint, now, legacyUnfingerprinted.id);
+            existingByFingerprint.add(fingerprint); updated += 1; continue;
+          }
+          const id = randomUUID();
+          insertClaim.run(id, dealId, item.quoted_text.trim(), type, baseState(type), confidence(type), `deal:${dealId}`, fields.dimensionKey, fields.criterionKey, fields.metricKey, fields.valueType, fields.normalizedValueNumeric, fields.normalizedValueText, fields.normalizedUnit, fields.periodLabel, fingerprint, "deterministic-v2", actor, now, now);
+          insertLink.run(randomUUID(), id, item.id, "supports", actor, now, now);
+          existingByFingerprint.add(fingerprint); created += 1;
+        }
+      }
+      this.audit(dealId, actor, "claims.extracted", "deal", dealId, { evidence: evidence.length, created, updated }, now);
+    })();
+    this.rebuildDerived(dealId);
+    const { count } = this.sqlite.prepare(`SELECT count(*) count FROM claims c WHERE c.deal_id=? AND ${CLAIM_STANDS}`).get(dealId) as { count: number };
+    return { created, updated, claims: count, conflicts: this.listConflicts(dealId).filter((item) => item.status === "open").length, missing: this.listMissing(dealId).filter((item) => item.status === "unknown").length };
+  }
+
+  /** Withdrawing or rewording a passage changes which figures stand, so conflicts and gaps are rebuilt at once, not at the next screening. */
+  evidenceChanged(evidenceId: string, actor: string): void {
+    const row = this.sqlite.prepare("SELECT dm.deal_id id FROM evidence_items ei JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE ei.id=?").get(evidenceId) as { id: string } | undefined;
+    if (row) this.analyzeDeal(row.id, actor);
+  }
+
+  createClaim(input: { dealId: string; claimText: string; claimType: ClaimType; evidenceIds: string[]; actor: string; relationship?: "supports" | "refutes" | "context" }): VcClaimItem {
+    this.assertDeal(input.dealId); if (!input.claimText.trim()) throw new VcImportError("vc_claim_text_required");
+    const ids = [...new Set(input.evidenceIds)]; if (!ids.length) throw new VcImportError("vc_claim_evidence_required", 422);
+    const placeholders = ids.map(() => "?").join(",");
+    const rows = this.sqlite.prepare(`SELECT ei.id FROM evidence_items ei JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE dm.deal_id=? AND ei.disabled_at IS NULL AND ei.id IN (${placeholders})`).all(input.dealId, ...ids) as Array<{ id: string }>;
+    if (rows.length !== ids.length) throw new VcImportError("vc_claim_evidence_invalid", 422);
+    const now = Date.now(); const id = randomUUID(); const fields = extractClaimFields(input.claimText); const relationship = input.relationship ?? "supports";
+    this.sqlite.transaction(() => {
+      this.sqlite.prepare(`INSERT INTO claims(id,deal_id,claim_text,claim_type,verification_state,confidence,entity_key,dimension_key,criterion_key,metric_key,value_type,normalized_value_numeric,normalized_value_text,normalized_unit,period_label,source_fingerprint,extraction_method,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, input.dealId, input.claimText.trim(), input.claimType, baseState(input.claimType), confidence(input.claimType), `deal:${input.dealId}`, fields.dimensionKey, fields.criterionKey, fields.metricKey, fields.valueType, fields.normalizedValueNumeric, fields.normalizedValueText, fields.normalizedUnit, fields.periodLabel, `manual:${id}`, "manual", input.actor, now, now);
+      const insert = this.sqlite.prepare("INSERT INTO claim_evidence_links(id,claim_id,evidence_item_id,relationship,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)"); ids.forEach((evidenceId) => insert.run(randomUUID(), id, evidenceId, relationship, input.actor, now, now));
+      this.audit(input.dealId, input.actor, "claim.created", "claim", id, { evidenceIds: ids, claimType: input.claimType }, now);
+    })();
+    this.rebuildDerived(input.dealId); return this.claim(id);
+  }
+
+  snapshot(dealId: string): { claims: VcClaimItem[]; conflicts: VcClaimConflict[]; missing: VcMissingInformation[]; unknownCount: number } {
+    this.assertDeal(dealId); this.rebuildDerived(dealId); const claims = this.listClaims(dealId); const conflicts = this.listConflicts(dealId); const missing = this.listMissing(dealId); return { claims, conflicts, missing, unknownCount: missing.filter((item) => item.status === "unknown").length };
+  }
+
+  listClaims(dealId: string): VcClaimItem[] {
+    const passages = new Map<string, Array<Record<string, unknown>>>();
+    const query = this.sqlite.prepare(`SELECT cel.claim_id,ei.id,cel.relationship,ei.quoted_text,dm.title material_title,
+      sv.version source_version,ei.location_type,ei.location_value
+      FROM claims c JOIN claim_evidence_links cel ON cel.claim_id=c.id JOIN evidence_items ei ON ei.id=cel.evidence_item_id
+      JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id
+      WHERE c.deal_id=? AND c.disabled_at IS NULL AND c.deleted_at IS NULL AND cel.deleted_at IS NULL AND ei.disabled_at IS NULL
+      ORDER BY cel.created_at,cel.rowid`);
+    for (const row of query.iterate(dealId) as Iterable<Record<string, unknown>>) {
+      const id = String(row.claim_id);
+      const group = passages.get(id);
+      if (group) group.push(row);
+      else passages.set(id, [row]);
+    }
+    const claims = this.sqlite.prepare(`SELECT c.* FROM claims c WHERE c.deal_id=? AND ${CLAIM_STANDS} ORDER BY c.created_at,c.id`);
+    return (claims.all(dealId) as Array<Record<string, unknown>>).map(row => this.toClaim(row, passages.get(String(row.id)) ?? []));
+  }
+  listMissing(dealId: string): VcMissingInformation[] { return (this.sqlite.prepare("SELECT * FROM missing_information WHERE deal_id=? ORDER BY dimension_key,criterion_key").all(dealId) as Array<Record<string, unknown>>).map((row) => ({ id: String(row.id), dealId: String(row.deal_id), rubricVersionId: String(row.rubric_version_id), dimensionKey: String(row.dimension_key), criterionKey: String(row.criterion_key), criterionLabel: String(row.criterion_label), status: row.status as VcMissingInformation["status"], reason: String(row.reason), resolutionClaimId: row.resolution_claim_id === null ? null : String(row.resolution_claim_id) })); }
+  listConflicts(dealId: string): VcClaimConflict[] { return (this.sqlite.prepare("SELECT * FROM claim_conflicts WHERE deal_id=? ORDER BY created_at,id").all(dealId) as Array<Record<string, unknown>>).map((row) => { const members = (this.sqlite.prepare(`SELECT c.* FROM claims c JOIN claim_conflict_members ccm ON ccm.claim_id=c.id WHERE ccm.conflict_id=? ORDER BY c.created_at,c.id`).all(row.id) as Array<Record<string, unknown>>).map((claim) => this.toClaim(claim)); return { id: String(row.id), dealId: String(row.deal_id), entityKey: String(row.entity_key), metricKey: String(row.metric_key), periodLabel: String(row.period_label), normalizedUnit: row.normalized_unit === null ? null : String(row.normalized_unit), status: row.status as VcClaimConflict["status"], conflictKind: row.conflict_kind as VcClaimConflict["conflictKind"], summary: String(row.summary), members, resolvedBy: row.resolved_by == null ? null : String(row.resolved_by), resolutionNote: row.resolution_note == null ? null : String(row.resolution_note), resolvedAt: row.resolved_at == null ? null : new Date(Number(row.resolved_at)).toISOString() }; }); }
+
+  /**
+   * An analyst rules a conflict a false positive (for example "58%" read as a customer count). A reason is
+   * required and audited; later rebuilds keep the decision. Members drop back to their normal state.
+   */
+  dismissConflict(conflictId: string, input: { actor: string; reason: string }): VcClaimConflict {
+    const row = this.sqlite.prepare("SELECT deal_id,status FROM claim_conflicts WHERE id=?").get(conflictId) as { deal_id: string; status: string } | undefined;
+    if (!row) throw new VcImportError("vc_conflict_not_found", 404);
+    const actor = input.actor?.trim(); const reason = input.reason?.trim();
+    if (!actor || !reason || reason.length > 1000) throw new VcImportError("vc_conflict_reason_required", 422);
+    if (row.status !== "open") throw new VcImportError("vc_conflict_not_open", 409);
+    const now = Date.now();
+    this.sqlite.transaction(() => {
+      this.sqlite.prepare("UPDATE claim_conflicts SET status='dismissed',resolved_by=?,resolution_note=?,resolved_at=?,updated_at=? WHERE id=?").run(actor, `false_positive: ${reason}`, now, now, conflictId);
+      this.sqlite.prepare("UPDATE claims SET verification_state=CASE claim_type WHEN 'verified_fact' THEN 'confirmed' WHEN 'founder_claim' THEN 'plausible' ELSE 'unknown' END,updated_at=? WHERE verification_state='conflict' AND id IN (SELECT claim_id FROM claim_conflict_members WHERE conflict_id=?) AND id NOT IN (SELECT ccm.claim_id FROM claim_conflict_members ccm JOIN claim_conflicts cc ON cc.id=ccm.conflict_id WHERE cc.status='open' AND cc.id<>?)").run(now, conflictId, conflictId);
+      this.audit(row.deal_id, actor, "conflict.dismissed_false_positive", "claim_conflict", conflictId, { reason }, now);
+    })();
+    return this.listConflicts(row.deal_id).find((c) => c.id === conflictId)!;
+  }
+
+  /** Undo a false-positive ruling: the conflict is open again and blocks as before. */
+  reopenConflict(conflictId: string, input: { actor: string; reason: string }): VcClaimConflict {
+    const row = this.sqlite.prepare("SELECT deal_id,status,resolved_by FROM claim_conflicts WHERE id=?").get(conflictId) as { deal_id: string; status: string; resolved_by: string | null } | undefined;
+    if (!row) throw new VcImportError("vc_conflict_not_found", 404);
+    const actor = input.actor?.trim(); const reason = input.reason?.trim();
+    if (!actor || !reason) throw new VcImportError("vc_conflict_reason_required", 422);
+    if (row.status === "open" || row.resolved_by == null) throw new VcImportError("vc_conflict_not_reopenable", 409);
+    const now = Date.now();
+    this.sqlite.transaction(() => {
+      this.sqlite.prepare("UPDATE claim_conflicts SET status='open',resolved_by=NULL,resolution_note=NULL,resolved_at=NULL,updated_at=? WHERE id=?").run(now, conflictId);
+      this.audit(row.deal_id, actor, "conflict.reopened", "claim_conflict", conflictId, { reason }, now);
+    })();
+    this.rebuildDerived(row.deal_id);
+    return this.listConflicts(row.deal_id).find((c) => c.id === conflictId)!;
+  }
+
+  /**
+   * Claims stored before an extractor fix keep their old (wrong) values until the deal is re-analysed.
+   * Re-analyse every deal once per extractor version so fixes such as "58% is not a customer count" reach saved data.
+   */
+  reextractIfStale(actor: string): { version: string; deals: number } | null {
+    this.sqlite.exec("CREATE TABLE IF NOT EXISTS vc_runtime_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)");
+    const current = this.sqlite.prepare("SELECT value FROM vc_runtime_meta WHERE key='claims_extractor_version'").get() as { value: string } | undefined;
+    if (current?.value === CLAIM_EXTRACTOR_VERSION) return null;
+    const deals = this.sqlite.prepare("SELECT id FROM deals WHERE deleted_at IS NULL").all() as Array<{ id: string }>;
+    for (const deal of deals) this.analyzeDeal(deal.id, actor);
+    this.sqlite.prepare("INSERT INTO vc_runtime_meta (key,value,updated_at) VALUES ('claims_extractor_version',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").run(CLAIM_EXTRACTOR_VERSION, Date.now());
+    return { version: CLAIM_EXTRACTOR_VERSION, deals: deals.length };
+  }
+
+  /**
+   * Distinct figures after allowing for rounding inside one document: a table's "-0.11 亿" and the same filing's "-1114.51 万" are one number.
+   * Across different documents every difference counts ($200M vs $208M is a real discrepancy).
+   */
+  private distinctValues(members: Array<Record<string, unknown>>): Set<string> {
+    const sourceOf = (claimId: string) => (this.sqlite.prepare("SELECT ei.source_version_id s FROM claim_evidence_links cel JOIN evidence_items ei ON ei.id=cel.evidence_item_id WHERE cel.claim_id=? AND cel.deleted_at IS NULL ORDER BY cel.created_at LIMIT 1").get(claimId) as { s: string } | undefined)?.s ?? claimId;
+    const clusters: Array<{ unit: string; value: number; source: string; step: number }> = [];
+    for (const item of members) {
+      const unit = String(item.normalized_unit); const value = Number(item.normalized_value_numeric); const source = sourceOf(String(item.id));
+      const step = unit === "count" ? 0 : reportedStep(String(item.claim_text), value);
+      const same = clusters.find(c => c.unit === unit && (c.value === value || (c.source === source && c.step !== step &&
+        Math.abs(c.value - value) <= Math.max(c.step, step) / 2)));
+      if (!same) clusters.push({ unit, value, source, step });
+      else if (same.source === source && step < same.step) { same.value = value; same.step = step; }
+    }
+    return new Set(clusters.map((c) => `${c.unit}:${c.value}`));
+  }
+  private rebuildDerived(dealId: string): void { this.rebuildConflicts(dealId); this.rebuildMissing(dealId); }
+  private rebuildConflicts(dealId: string): void {
+    const claims = this.sqlite.prepare(`SELECT c.* FROM claims c WHERE c.deal_id=? AND c.deleted_at IS NULL AND c.disabled_at IS NULL AND c.metric_key IS NOT NULL AND c.normalized_value_numeric IS NOT NULL AND EXISTS (SELECT 1 FROM claim_evidence_links cel JOIN evidence_items ei ON ei.id=cel.evidence_item_id WHERE cel.claim_id=c.id AND cel.deleted_at IS NULL AND ei.disabled_at IS NULL) ORDER BY c.created_at,c.id`).all(dealId) as Array<Record<string, unknown>>;
+    // GAAP vs Non-GAAP / Adjusted figures (e.g. GAAP gross margin 79% vs Non-GAAP 82%) are different accounting bases, never contradictions.
+    const accountingBasis = (metricKey: string, text: string): string => {
+      if (metricKey !== "gross_margin" && metricKey !== "net_income") return "";
+      if (/\bnon-?\s?gaap\b|\bnon-?\s?ifrs\b|\badjusted\b|经调整|扣非/i.test(text)) return "|non_gaap";
+      if (/\bgaap\b|\bifrs\b/i.test(text)) return "|gaap";
+      return "";
+    };
+    const groups = new Map<string, Array<Record<string, unknown>>>();
+    for (const claim of claims) {
+      const canonicalPeriod = String(claim.period_label ?? "").replace(/^FY(20\d{2})$/i, "$1");
+      const basis = accountingBasis(String(claim.metric_key ?? ""), String(claim.claim_text ?? ""));
+      const key = `${claim.entity_key}|${claim.metric_key}|${canonicalPeriod}${basis}`;
+      groups.set(key, [...(groups.get(key) ?? []), claim]);
+    }
+    // Headcount is a point-in-time snapshot: if multiple sources report current headcount differing by >=2x
+    // within 1 year (or unspecified), consolidate them so large discrepancies (e.g. 224 vs 1,000) are not missed.
+    const headcountClaims = claims.filter((c) => String(c.metric_key) === "headcount" && Number(c.normalized_value_numeric) > 0);
+    if (headcountClaims.length >= 2) {
+      const hasExactHeadcountConflict = [...groups.entries()].some(([k, list]) => k.includes("|headcount|") && this.distinctValues(list).size >= 2);
+      if (!hasExactHeadcountConflict) {
+        const vals = headcountClaims.map((c) => Number(c.normalized_value_numeric));
+        const years = headcountClaims
+          .map((c) => /\b(20\d{2})\b/.exec(String(c.period_label ?? ""))?.[1])
+          .filter((y): y is string => Boolean(y))
+          .map(Number);
+        const yearSpan = years.length >= 2 ? Math.max(...years) - Math.min(...years) : 0;
+        if (Math.max(...vals) / Math.min(...vals) >= 2 && yearSpan <= 1) {
+          for (const k of [...groups.keys()]) {
+            if (k.includes("|headcount|")) groups.delete(k);
+          }
+          const latestPeriod = headcountClaims.map((c) => String(c.period_label ?? "")).find((p) => p && p !== "unspecified") ?? "current";
+          groups.set(`${headcountClaims[0]!.entity_key}|headcount|${latestPeriod}`, headcountClaims.map((c) => ({ ...c, period_label: latestPeriod })));
+        }
+      }
+    }
+    const active = new Set<string>(); const now = Date.now();
+    this.sqlite.transaction(() => {
+      this.sqlite.prepare("UPDATE claims SET verification_state=CASE claim_type WHEN 'verified_fact' THEN 'confirmed' WHEN 'founder_claim' THEN 'plausible' ELSE 'unknown' END,updated_at=? WHERE deal_id=? AND deleted_at IS NULL AND disabled_at IS NULL AND metric_key IS NOT NULL").run(now, dealId);
+      for (const members of groups.values()) {
+        const distinct = this.distinctValues(members); if (distinct.size < 2) continue;
+        const first = members[0]!;
+        // Valuations are only comparable on the same basis (pre vs post money) and for the same round.
+        const basisOf = (text: string) => /投后|post-?\s?money|including the new (?:capital|money|funding)|含本轮/i.test(text) ? "post" : /投前|pre-?\s?money/i.test(text) ? "pre" : "unknown";
+        const roundOf = (text: string) => (/\bseries\s+([a-h])\b|(?<![a-z])([a-h])\s*\+?\s*轮/i.exec(text)?.slice(1).find(Boolean) ?? "").toUpperCase();
+        const valuationBasisUnclear = String(first.metric_key) === "valuation" && (() => {
+          const bases = new Set(members.map((item) => basisOf(String(item.claim_text ?? ""))));
+          const rounds = new Set(members.map((item) => roundOf(String(item.claim_text ?? ""))).filter(Boolean));
+          return bases.has("unknown") || bases.size > 1 || rounds.size > 1;
+        })();
+        const periodUnclear = String(first.period_label ?? "").toLowerCase() === "unspecified" || valuationBasisUnclear;
+        const unitUnclear = members.some((item) => String(item.normalized_unit ?? "").includes("currency_unspecified"));
+        const units = new Set(members.map((item) => String(item.normalized_unit))); const kind = units.size > 1 ? "unit_mismatch" : "value_mismatch"; const ids = members.map((item) => String(item.id)).sort(); const fingerprint = hash(`${dealId}\n${ids.join("\n")}`);
+        if (periodUnclear || unitUnclear) {
+          // Unclear period or currency basis: record as basis-check-needed (dismissed from hard open conflicts) so it never blocks Risk Gate.
+          let existing = this.sqlite.prepare("SELECT id FROM claim_conflicts WHERE fingerprint=?").get(fingerprint) as { id: string } | undefined;
+          const note = valuationBasisUnclear
+            ? "待核对口径：估值是投前还是投后、属于哪一轮没有写清，不直接判为硬冲突"
+            : "待核对口径：期间或单位口径不明确，不直接判为硬冲突";
+          if (!existing) {
+            existing = { id: randomUUID() };
+            this.sqlite.prepare("INSERT INTO claim_conflicts(id,deal_id,entity_key,metric_key,period_label,normalized_unit,status,conflict_kind,summary,fingerprint,resolution_note,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run(existing.id, dealId, first.entity_key, first.metric_key, first.period_label, units.size === 1 ? first.normalized_unit : null, "dismissed", kind, `待核对口径：${METRIC_LABEL_ZH[String(first.metric_key)] ?? String(first.metric_key)} 有 ${distinct.size} 个口径不明的数值`, fingerprint, note, now, now);
+          } else {
+            // Touch the row only when something changes: risk reviews are bound to the conflict's updated_at.
+            this.sqlite.prepare("UPDATE claim_conflicts SET status='dismissed',resolution_note=?,updated_at=? WHERE id=? AND resolved_by IS NULL AND (status<>'dismissed' OR resolution_note IS NOT ?)").run(note, now, existing.id, note);
+          }
+          const insertMember = this.sqlite.prepare("INSERT OR IGNORE INTO claim_conflict_members(id,conflict_id,claim_id,created_at,updated_at) VALUES(?,?,?,?,?)");
+          ids.forEach((claimId) => insertMember.run(randomUUID(), existing!.id, claimId, now, now));
+          continue;
+        }
+        active.add(fingerprint);
+        let conflict = this.sqlite.prepare("SELECT id FROM claim_conflicts WHERE fingerprint=?").get(fingerprint) as { id: string } | undefined;
+        if (!conflict) {
+          // New material on a question already open is the same question: keep its id so the judgment, request and risk stay attached.
+          // A conflict an analyst closed is not reused; fresh evidence there opens a new one.
+          conflict = this.sqlite.prepare(`SELECT id FROM claim_conflicts WHERE deal_id=? AND status='open' AND metric_key=? AND entity_key IS ? AND id IN (SELECT conflict_id FROM claim_conflict_members WHERE claim_id IN (${ids.map(() => "?").join(",")})) ORDER BY created_at LIMIT 1`)
+            .get(dealId, first.metric_key, first.entity_key, ...ids) as { id: string } | undefined;
+          if (conflict) {
+            this.sqlite.prepare("UPDATE claim_conflicts SET fingerprint=?,conflict_kind=?,normalized_unit=?,summary=?,updated_at=? WHERE id=?")
+              .run(fingerprint, kind, units.size === 1 ? first.normalized_unit : null, `${METRIC_LABEL_ZH[String(first.metric_key)] ?? String(first.metric_key)}在材料里有 ${distinct.size} 个不同数值，系统不替你选，请对照原文核实`, now, conflict.id);
+            this.sqlite.prepare(`DELETE FROM claim_conflict_members WHERE conflict_id=? AND claim_id NOT IN (${ids.map(() => "?").join(",")})`).run(conflict.id, ...ids);
+          }
+        }
+        if (!conflict) { conflict = { id: randomUUID() }; this.sqlite.prepare("INSERT INTO claim_conflicts(id,deal_id,entity_key,metric_key,period_label,normalized_unit,status,conflict_kind,summary,fingerprint,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(conflict.id, dealId, first.entity_key, first.metric_key, first.period_label, units.size === 1 ? first.normalized_unit : null, "open", kind, `${METRIC_LABEL_ZH[String(first.metric_key)] ?? String(first.metric_key)}在材料里有 ${distinct.size} 个不同数值，系统不替你选，请对照原文核实`, fingerprint, now, now); }
+        // Reopen only conflicts the system parked; one an analyst closed stays closed until they reopen it.
+        else this.sqlite.prepare("UPDATE claim_conflicts SET status='open',resolution_note=NULL,updated_at=? WHERE id=? AND status='dismissed' AND resolved_by IS NULL").run(now, conflict.id);
+        const insertMember = this.sqlite.prepare("INSERT OR IGNORE INTO claim_conflict_members(id,conflict_id,claim_id,created_at,updated_at) VALUES(?,?,?,?,?)"); ids.forEach((claimId) => insertMember.run(randomUUID(), conflict!.id, claimId, now, now));
+        const stillOpen = (this.sqlite.prepare("SELECT status FROM claim_conflicts WHERE id=?").get(conflict.id) as { status: string }).status === "open";
+        if (stillOpen) this.sqlite.prepare(`UPDATE claims SET verification_state='conflict',updated_at=? WHERE id IN (${ids.map(() => "?").join(",")})`).run(now, ...ids);
+      }
+      const open = this.sqlite.prepare("SELECT id,fingerprint FROM claim_conflicts WHERE deal_id=? AND status='open'").all(dealId) as Array<{ id: string; fingerprint: string }>; open.filter((item) => !active.has(item.fingerprint)).forEach((item) => this.sqlite.prepare("UPDATE claim_conflicts SET status='dismissed',resolution_note='No longer present in active claims',updated_at=? WHERE id=?").run(now, item.id));
+    })();
+  }
+  private rebuildMissing(dealId: string): void {
+    const deal = this.sqlite.prepare("SELECT fund_id,stage FROM deals WHERE id=?").get(dealId) as { fund_id: string; stage: string };
+    const rubric = (this.sqlite.prepare("SELECT id FROM rubric_versions WHERE fund_id=? AND status='published' AND deleted_at IS NULL AND lower(stage)=lower(?) ORDER BY version DESC LIMIT 1").get(deal.fund_id, deal.stage) ?? this.sqlite.prepare("SELECT id FROM rubric_versions WHERE fund_id=? AND status='published' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1").get(deal.fund_id)) as { id: string } | undefined; if (!rubric) return;
+    const criteria = this.sqlite.prepare("SELECT dimension_key,criterion_key,label FROM rubric_dimensions WHERE rubric_version_id=? AND deleted_at IS NULL ORDER BY ordinal").all(rubric.id) as Array<{ dimension_key: string; criterion_key: string; label: string }>; const now = Date.now();
+    const upsert = this.sqlite.prepare(`INSERT INTO missing_information(id,deal_id,rubric_version_id,dimension_key,criterion_key,criterion_label,status,reason,resolution_claim_id,generated_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(deal_id,rubric_version_id,criterion_key) DO UPDATE SET status=excluded.status,reason=excluded.reason,resolution_claim_id=excluded.resolution_claim_id,generated_at=excluded.generated_at,updated_at=excluded.updated_at`);
+    this.sqlite.transaction(() => { for (const criterion of criteria) { const claim = this.sqlite.prepare(`SELECT c.id FROM claims c WHERE c.deal_id=? AND c.dimension_key=? AND c.deleted_at IS NULL AND c.disabled_at IS NULL AND EXISTS (SELECT 1 FROM claim_evidence_links cel JOIN evidence_items ei ON ei.id=cel.evidence_item_id WHERE cel.claim_id=c.id AND cel.deleted_at IS NULL AND ei.disabled_at IS NULL) ORDER BY c.created_at LIMIT 1`).get(dealId, criterion.dimension_key) as { id: string } | undefined; const status = claim ? "resolved" : "unknown"; upsert.run(randomUUID(), dealId, rubric.id, criterion.dimension_key, criterion.criterion_key, criterion.label, status, claim ? "Cited claim available." : "No cited claim found; remains Unknown and is not treated as a negative fact.", claim?.id ?? null, now, now, now); } })();
+  }
+  private claim(id: string): VcClaimItem { const row = this.sqlite.prepare("SELECT * FROM claims WHERE id=?").get(id) as Record<string, unknown> | undefined; if (!row) throw new VcImportError("vc_claim_not_found", 404); return this.toClaim(row); }
+  private toClaim(row: Record<string, unknown>, passages?: Array<Record<string, unknown>>): VcClaimItem {
+    const evidence = passages ?? this.sqlite.prepare(`SELECT ei.id,cel.relationship,ei.quoted_text,dm.title material_title,sv.version source_version,ei.location_type,ei.location_value FROM claim_evidence_links cel JOIN evidence_items ei ON ei.id=cel.evidence_item_id JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE cel.claim_id=? AND cel.deleted_at IS NULL AND ei.disabled_at IS NULL ORDER BY cel.created_at`).all(row.id) as Array<Record<string, unknown>>;
+    return { id: String(row.id), dealId: String(row.deal_id), claimText: String(row.claim_text), claimType: row.claim_type as ClaimType, verificationState: row.verification_state as VcClaimItem["verificationState"], confidence: row.confidence === null ? null : Number(row.confidence), entityKey: row.entity_key === null ? null : String(row.entity_key), dimensionKey: row.dimension_key === null ? null : String(row.dimension_key), criterionKey: row.criterion_key === null ? null : String(row.criterion_key), metricKey: row.metric_key === null ? null : String(row.metric_key), valueType: row.value_type === null ? null : String(row.value_type), normalizedValueNumeric: row.normalized_value_numeric === null ? null : Number(row.normalized_value_numeric), normalizedValueText: row.normalized_value_text === null ? null : String(row.normalized_value_text), normalizedUnit: row.normalized_unit === null ? null : String(row.normalized_unit), periodLabel: row.period_label === null ? null : String(row.period_label), extractionMethod: String(row.extraction_method), sourceFingerprint: row.source_fingerprint === null ? null : String(row.source_fingerprint), createdBy: String(row.created_by), evidence: evidence.map((item) => ({ id: String(item.id), relationship: item.relationship as "supports" | "refutes" | "context", quotedText: String(item.quoted_text), materialTitle: String(item.material_title), sourceVersion: Number(item.source_version), locationType: item.location_type as VcEvidenceItem["locationType"], locationValue: String(item.location_value) })) };
+  }
+  private assertDeal(dealId: string): void { if (!this.sqlite.prepare("SELECT 1 FROM deals WHERE id=? AND deleted_at IS NULL").get(dealId)) throw new VcImportError("vc_deal_not_found", 404); }
+  private audit(dealId: string, actor: string, action: string, entityType: string, entityId: string, value: unknown, now: number): void { this.sqlite.prepare("INSERT INTO audit_events(id,deal_id,actor,action,entity_type,entity_id,after_value,occurred_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run(randomUUID(), dealId, actor, action, entityType, entityId, JSON.stringify(value), now, now, now); }
+}
