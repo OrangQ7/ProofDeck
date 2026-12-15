@@ -53,6 +53,16 @@ Chengchuan Cloud sells subscription software to field service teams. The simulat
 - **Review the round.** Keep the pre-money ask, total primary raise and fund cheque separate. Review dilution, waterfall and financial assumptions before including a scenario in a memo.
 - **Compare deals.** The overview and comparison controls appear once your personal pipeline contains two deals. Select up to four. The score chart requires assessed deals with both coverage and scores.
 
+## Inbox and integrations
+
+Open **WeChat / Feishu Intake** in your personal workspace. Drag in a document or choose a local folder without installing either messenger. Quick triage accepts files up to 80 MB. Unconfirmed rounds and public filings can be reviewed without assigning a Seed rating.
+
+- **WeChat** looks for downloaded attachments in common Windows 3.x and 4.x layouts and common macOS container layouts. No wx-cli installation is needed. Multiple accounts can appear together. If nothing appears, download the attachment and check local access permissions or specify a folder.
+- **Choose folder** accepts a local absolute path such as `D:\Deals` or `~/Documents/BP`. You can add multiple folders. They replace auto-detection and are saved in `data/intake-config.json`. The visible Local files tab refreshes every 15 seconds, lists up to 100 files and searches up to four levels deep. Select a file to import it. **Use WeChat folders** clears the preference and preserves the files and projects.
+- **Feishu group webhooks** support manual outbound summaries without a CLI. They cannot receive files. The URL is stored locally in plain text. Keep the settings file private.
+- **Feishu live intake** requires an installed lark-cli executable, an authorized bot with message events, file access and reply permissions. When enabled, the bot imports files and attempts to reply in the originating chat. Verify the audience before starting. Without a bot, download attachments and use Local files.
+- **Updating**. Stop the server and back up `data/` privately. For a Git clone, run `git pull --ff-only`, then `npm ci` and `npm start`. If using a ZIP, extract a fresh copy and restore your private data folder before first launch.
+
 ## Data, limits and setup
 
 - **Local by default.** The built-in case uses local rules. No paid model is required. Coverage is the share of rubric weight with supporting evidence. An investment decision requires human review.

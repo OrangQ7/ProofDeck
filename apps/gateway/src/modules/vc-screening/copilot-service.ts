@@ -671,26 +671,25 @@ Only emit proposals that directly match the user's request. Never invent fake de
       });
     }
 
-    // 5. Default / Insight intent: add compare insight or partner note
-    if (!proposals.length || /洞察|结论|总结|早会|汇报|备注|insight|note/i.test(instruction)) {
-      if (dealsCtx.length > 1) {
-        proposals.push({
-          id: randomUUID(),
-          type: "update_compare_insight",
-          title: locale === "zh" ? "追加横向对比早会洞察" : "Add Comparison Insight",
-          detail: instruction,
-          impact: locale === "zh" ? "将显示在 PK 页顶部「合伙人早会洞察卡」并写入导出的汇报报告" : "Added to comparison insight card & exported report",
-          payload: { mode: "append", insights: [instruction] },
-        });
-      } else {
-        if (!matchedDeal) return askTarget;
-        proposals.push({
-          id: randomUUID(),
-          type: "add_partner_note",
-          title: "", detail: instruction, impact: "",
-          payload: { dealId: matchedDeal.dealId, tag: "ic_note", text: instruction },
-        });
-      }
+    // Only an explicit instruction can propose a write. Questions stay read-only.
+    const insight = instruction.match(/^(?:(?:请|帮我)?(?:添加|新增|记录|写入)(?:一条)?(?:对比|早会)?洞察|add (?:an? )?(?:comparison )?insight)\s*[:：]\s*(.+)$/iu);
+    if (insight && dealsCtx.length > 1) {
+      const text = insight[1]!.trim();
+      proposals.push({
+        id: randomUUID(), type: "update_compare_insight",
+        title: locale === "zh" ? "追加横向对比早会洞察" : "Add Comparison Insight",
+        detail: text,
+        impact: locale === "zh" ? "确认后写入项目对比和导出报告。" : "Added to the comparison and report after confirmation.",
+        payload: { mode: "append", insights: [text] },
+      });
+    }
+    if (!proposals.length) {
+      return {
+        reply: locale === "zh"
+          ? "本地模式可以执行明确操作，例如「添加项目备注：核对合同」。开放式分析需在基金设置中连接模型。本次没有修改项目。"
+          : "Local mode supports commands such as “Add note: Check contracts”. For open-ended analysis, connect a model in Fund settings. Nothing was changed.",
+        engine: "local-parser", proposals: [],
+      };
     }
 
     return {

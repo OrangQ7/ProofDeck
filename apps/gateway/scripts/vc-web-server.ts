@@ -8,7 +8,7 @@ import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import { createDatabase } from "../src/infrastructure/database/client.js";
 import { FilesService } from "../src/modules/files/service.js";
 import { VcScreeningRepository } from "../src/modules/vc-screening/repository.js";
-import { VcImportService } from "../src/modules/vc-screening/import-service.js";
+import { VcImportError, VcImportService } from "../src/modules/vc-screening/import-service.js";
 import { VcEvidenceService } from "../src/modules/vc-screening/evidence-service.js";
 import { VcClaimService } from "../src/modules/vc-screening/claim-service.js";
 import { VcRubricService } from "../src/modules/vc-screening/rubric-service.js";
@@ -280,18 +280,18 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
   });
   app.post("/v1/vc/intake/wechat/import", async (req, reply) => {
     const body = req.body as { fullPath?: string; autoScreen?: boolean; actor?: string };
-    if (!body.fullPath) return reply.code(400).send({ error: "fullPath_required" });
+    if (typeof body?.fullPath !== "string" || !body.fullPath) return reply.code(400).send({ error: "fullPath_required" });
     try { return reply.code(201).send(await intake.importFromWeChatFile({ fullPath: body.fullPath, autoScreen: body.autoScreen ?? true, ...(body.actor ? { actor: body.actor } : {}) })); }
-    catch (e) { return reply.code(400).send({ error: e instanceof Error ? e.message : String(e) }); }
+    catch (e) { return reply.code(e instanceof VcImportError ? e.statusCode : 400).send({ error: e instanceof VcImportError ? e.code : "vc_intake_read_failed", message: e instanceof VcImportError ? e.details?.message : undefined }); }
   });
-  app.post("/v1/vc/intake/quick-triage", async (req, reply) => {
+  app.post("/v1/vc/intake/quick-triage", { bodyLimit: 112 * 1024 * 1024 }, async (req, reply) => {
     const body = req.body as { filename?: string; contentBase64?: string; actor?: string };
-    if (!body.filename || !body.contentBase64) return reply.code(400).send({ error: "file_required" });
+    if (typeof body?.filename !== "string" || typeof body.contentBase64 !== "string") return reply.code(400).send({ error: "file_required" });
     try {
       const buffer = Buffer.from(body.contentBase64, "base64");
       return reply.code(201).send(await intake.ingestUploadWithDigest({ filename: body.filename, buffer, ...(body.actor ? { actor: body.actor } : {}) }));
     } catch (e) {
-      return reply.code(400).send({ error: e instanceof Error ? e.message : String(e) });
+      return reply.code(e instanceof VcImportError ? e.statusCode : 400).send({ error: e instanceof VcImportError ? e.code : "vc_intake_read_failed", message: e instanceof VcImportError ? e.details?.message : undefined });
     }
   });
   app.get("/v1/vc/intake/feishu/status", async () => intake.feishuStatus());
@@ -299,14 +299,15 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
   app.post("/v1/vc/intake/feishu/stop", async () => intake.stopFeishuListener());
   app.post("/v1/vc/intake/feishu/webhook", async (req, reply) => {
     const body = (req.body ?? {}) as { webhookUrl?: string | null };
+    if (body.webhookUrl !== null && typeof body.webhookUrl !== "string") return reply.code(400).send({ error: "webhook_required" });
     try { return await intake.setFeishuWebhook(body.webhookUrl ?? null); }
-    catch (e) { return reply.code(400).send({ error: e instanceof Error ? e.message : String(e) }); }
+    catch (e) { return reply.code(e instanceof VcImportError ? e.statusCode : 400).send({ error: "vc_webhook_failed" }); }
   });
   app.post("/v1/vc/intake/feishu/push-digest", async (req, reply) => {
     const body = (req.body ?? {}) as { dealId?: string };
     if (!body.dealId) return reply.code(400).send({ error: "dealId_required" });
     try { return await intake.pushDigestToFeishuWebhook(body.dealId); }
-    catch (e) { return reply.code(400).send({ error: e instanceof Error ? e.message : String(e) }); }
+    catch (e) { return reply.code(e instanceof VcImportError ? e.statusCode : 400).send({ error: "vc_webhook_failed" }); }
   });
   app.post("/v1/vc/copilot/propose", async (req, reply) => {
     const body = req.body as {
@@ -516,7 +517,7 @@ export async function buildServer(directory = DATA_DIR) {
     if (apiToken && req.headers["x-proofdeck-token"] !== apiToken) {
       return reply.code(401).send({ error: "vc_unauthorized" });
     }
-    if (req.url.startsWith("/v1/demo/") && req.headers["x-proofdeck-client"] !== "vc-web") {
+    if ((req.url.startsWith("/v1/demo/") || req.url.startsWith("/v1/vc/intake/")) && req.headers["x-proofdeck-client"] !== "vc-web") {
       return reply.code(403).send({ error: "vc_client_header_required" });
     }
     if (req.method === "GET" || req.method === "HEAD") return;

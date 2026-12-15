@@ -529,7 +529,7 @@ export const vcApi = {
       body: JSON.stringify(input),
     }),
   wechatFiles: (limit = 30) =>
-    request<{ roots: string[]; customRoots?: string[]; items: WeChatFileItem[] }>(`/v1/vc/intake/wechat/files?limit=${limit}`),
+    request<{ roots: string[]; customRoots: string[]; unavailable: boolean; truncated: boolean; items: WeChatFileItem[] }>(`/v1/vc/intake/wechat/files?limit=${limit}`),
   setWeChatRoots: (customRoots: string[]) =>
     request<{ roots: string[]; customRoots: string[] }>("/v1/vc/intake/wechat/roots", {
       method: "POST",
@@ -693,7 +693,7 @@ export interface ScreeningDigestDto {
   companyName: string;
   tier: string;
   score: number | null;
-  coverage: number;
+  coverage: number | null;
   verdict: string | null;
   verdictLabelZh: string;
   verdictLabelEn: string;

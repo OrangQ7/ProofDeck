@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node --import tsx start.mjs",
-    "test": "node --import tsx --test tests/demo.test.mjs tests/workspace.test.mjs"
+    "test": "node --import tsx --test tests/demo.test.mjs tests/workspace.test.mjs tests/intake.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.91.1",

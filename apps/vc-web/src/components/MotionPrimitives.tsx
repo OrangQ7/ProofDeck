@@ -24,7 +24,7 @@ export function AnimatedNumber({
   const fromRef = useRef<number>(animateOnMount && !prefersReducedMotion() ? 0 : value);
 
   useEffect(() => {
-    if (!Number.isFinite(value) || prefersReducedMotion()) {
+    if (!Number.isFinite(value) || !Number.isFinite(duration) || duration <= 0 || prefersReducedMotion()) {
       fromRef.current = value;
       setDisplay(value);
       return;
@@ -38,7 +38,8 @@ export function AnimatedNumber({
     let rafId = 0;
     const t0 = performance.now();
     const tick = (now: number) => {
-      const elapsed = now - t0;
+      // The first frame timestamp can precede effect setup within the same paint.
+      const elapsed = Math.max(0, now - t0);
       const p = Math.min(1, elapsed / duration);
       const eased = 1 - Math.pow(1 - p, 3);
       const current = startVal + delta * eased;

@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, relative, resolve } from "node:path";
-import { homedir } from "node:os";
+import { mkdir, readFile, rm } from "node:fs/promises";
+import { basename, delimiter, extname, isAbsolute, join } from "node:path";
+import { accessSync, constants, statSync } from "node:fs";
 import { promisify } from "node:util";
+import { ALLOWED_EXTS, LocalInbox, MAX_BYTES } from "./local-inbox.js";
+export type { WeChatFileEntry } from "./local-inbox.js";
 
 import { VcImportError, type VcImportService } from "./import-service.js";
 import type { VcClaimService } from "./claim-service.js";
@@ -11,15 +13,23 @@ import type { VcScreeningAgentService } from "./screening-agent-service.js";
 import type { VcCompanyWorkspaceService } from "./workspace-service.js";
 
 const execFileAsync = promisify(execFile);
-const ALLOWED_EXTS = new Set([".pdf", ".pptx", ".docx", ".xlsx", ".csv", ".md", ".txt"]);
 
-export interface WeChatFileEntry {
-  name: string;
-  folder: string;
-  ext: string;
-  sizeBytes: number;
-  receivedAt: string;
-  fullPath: string;
+// Use a native executable. Never pass document content or message IDs through a shell.
+export function findLarkCli(path = process.env.PATH ?? "", win = process.platform === "win32") {
+  for (const raw of path.split(delimiter)) {
+    const dir = raw.replace(/^"|"$/g, "");
+    if (!isAbsolute(dir)) continue;
+    const candidates = win
+      ? [join(dir, "lark-cli.exe"), join(dir, "node_modules", "@larksuite", "cli", "bin", "lark-cli.exe")]
+      : [join(dir, "lark-cli")];
+    for (const file of candidates) {
+      try {
+        accessSync(file, constants.X_OK);
+        if (statSync(file).isFile()) return file;
+      } catch { /* Continue searching PATH. */ }
+    }
+  }
+  return null;
 }
 
 export interface FeishuIntakeLog {
@@ -36,7 +46,7 @@ export interface ScreeningDigest {
   companyName: string;
   tier: string;
   score: number | null;
-  coverage: number;
+  coverage: number | null;
   verdict: string | null;
   verdictLabelZh: string;
   verdictLabelEn: string;
@@ -96,137 +106,10 @@ function formatMissingQuestion(raw: string): string {
   return raw.trim();
 }
 
-interface IntakePersistedConfig {
-  customWeChatRoots?: string[];
-  feishuWebhookUrl?: string | null;
-}
-
 const FEISHU_WEBHOOK_RE = /^https:\/\/open\.(?:feishu\.cn|larksuite\.com)\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9_-]{8,}$/;
 
 export function isValidFeishuWebhookUrl(url: string): boolean {
   return FEISHU_WEBHOOK_RE.test(url.trim());
-}
-
-function maskWebhookUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const trimmed = url.trim();
-  if (trimmed.length <= 44) return trimmed;
-  return `${trimmed.slice(0, 38)}…${trimmed.slice(-6)}`;
-}
-
-async function addAccountSubdirs(baseDir: string, tailSegments: string[], roots: string[]): Promise<void> {
-  try {
-    const dirs = await readdir(baseDir, { withFileTypes: true });
-    for (const d of dirs) {
-      if (d.isDirectory()) roots.push(join(baseDir, d.name, ...tailSegments));
-    }
-  } catch {
-    // ignore missing folder
-  }
-}
-
-async function resolveWeChatFileRoots(customRoots: string[] = []): Promise<string[]> {
-  const roots: string[] = [];
-  const home = homedir();
-
-  // 1. User-configured custom local watch directories (D:\WeChat Files, Mac custom path, or any BP inbox folder)
-  for (const raw of customRoots) {
-    const trimmed = raw.trim();
-    if (trimmed) roots.push(trimmed);
-  }
-
-  // 2. Optional ~/.wx-cli/config.json (never required; used only if present)
-  const wxConfigPath = join(home, ".wx-cli", "config.json");
-  try {
-    const raw = JSON.parse(await readFile(wxConfigPath, "utf8")) as { db_dir?: string };
-    if (raw.db_dir) {
-      const accountRoot = dirname(raw.db_dir);
-      roots.push(join(accountRoot, "msg", "file"));
-    }
-  } catch {
-    // ignore missing config
-  }
-
-  // 3. Zero-CLI auto-detection: Windows WeChat 4.x (xwechat_files) & 3.x (WeChat Files) across Documents & common drives
-  const win4Bases = [join(home, "Documents", "xwechat_files")];
-  const win3Bases = [join(home, "Documents", "WeChat Files")];
-  if (process.platform === "win32") {
-    for (const drive of ["D:", "E:", "F:"]) {
-      win4Bases.push(join(`${drive}\\`, "xwechat_files"));
-      win3Bases.push(join(`${drive}\\`, "WeChat Files"));
-    }
-  }
-  for (const base of win4Bases) await addAccountSubdirs(base, ["msg", "file"], roots);
-  for (const base of win3Bases) await addAccountSubdirs(base, ["FileStorage", "File"], roots);
-
-  // 4. Zero-CLI auto-detection: macOS WeChat 4.x & 3.x container paths
-  if (process.platform === "darwin") {
-    const macContainer = join(home, "Library", "Containers", "com.tencent.xinWeChat", "Data");
-    await addAccountSubdirs(join(macContainer, "Documents", "xwechat_files"), ["msg", "file"], roots);
-    const macAppSupport = join(macContainer, "Library", "Application Support", "com.tencent.xinWeChat");
-    try {
-      const versions = await readdir(macAppSupport, { withFileTypes: true });
-      for (const ver of versions) {
-        if (!ver.isDirectory()) continue;
-        const accounts = await readdir(join(macAppSupport, ver.name), { withFileTypes: true }).catch(() => []);
-        for (const acc of accounts) {
-          if (!acc.isDirectory()) continue;
-          const msgTemp = join(macAppSupport, ver.name, acc.name, "Message", "MessageTemp");
-          const hashes = await readdir(msgTemp, { withFileTypes: true }).catch(() => []);
-          for (const h of hashes) {
-            if (h.isDirectory()) roots.push(join(msgTemp, h.name, "File"));
-          }
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  const unique = [...new Set(roots.map((r) => resolve(r)))];
-  const existing: string[] = [];
-  for (const dir of unique) {
-    try {
-      const s = await stat(dir);
-      if (s.isDirectory()) existing.push(dir);
-    } catch {
-      // skip
-    }
-  }
-  return existing;
-}
-
-async function walkFiles(dir: string, acc: WeChatFileEntry[], depth = 0): Promise<void> {
-  if (depth > 4 || acc.length > 500) return;
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await walkFiles(fullPath, acc, depth + 1);
-    } else if (entry.isFile()) {
-      const ext = extname(entry.name).toLowerCase();
-      if (!ALLOWED_EXTS.has(ext) || entry.name.startsWith("~$")) continue;
-      try {
-        const info = await stat(fullPath);
-        if (info.size === 0 || info.size > 80 * 1024 * 1024) continue;
-        acc.push({
-          name: entry.name,
-          folder: basename(dirname(fullPath)),
-          ext: ext.slice(1),
-          sizeBytes: info.size,
-          receivedAt: info.mtime.toISOString(),
-          fullPath,
-        });
-      } catch {
-        // skip unreadable
-      }
-    }
-  }
 }
 
 function tierOf(score: number | null): string {
@@ -246,7 +129,8 @@ export class VcIntakeService {
   private feishuLogs: FeishuIntakeLog[] = [];
   private readonly pending = new Map<string, Promise<{ dealId: string; companyName: string; screeningRunId: string | null }>>();
   private readonly seenMessages = new Set<string>();
-  private cliCheckCache: { checkedAt: number; available: boolean } | null = null;
+
+  private readonly inbox: LocalInbox;
 
   constructor(
     private readonly dataDir: string,
@@ -254,123 +138,23 @@ export class VcIntakeService {
     private readonly claims: VcClaimService,
     private readonly agent: VcScreeningAgentService,
     private readonly workspace: VcCompanyWorkspaceService,
-    private readonly webBaseUrl = "http://127.0.0.1:5178"
-  ) {}
-
-  private configPath(): string {
-    return join(this.dataDir, "intake-config.json");
+    private readonly webBaseUrl = "http://127.0.0.1:" + (process.env.VC_WEB_PORT || 5178)
+  ) {
+    this.inbox = new LocalInbox(dataDir);
   }
 
-  private async readConfig(): Promise<IntakePersistedConfig> {
-    try {
-      const parsed = JSON.parse(await readFile(this.configPath(), "utf8")) as IntakePersistedConfig;
-      return {
-        customWeChatRoots: Array.isArray(parsed.customWeChatRoots) ? parsed.customWeChatRoots.filter((x): x is string => typeof x === "string" && x.trim().length > 0) : [],
-        feishuWebhookUrl: typeof parsed.feishuWebhookUrl === "string" && parsed.feishuWebhookUrl.trim() ? parsed.feishuWebhookUrl.trim() : null,
-      };
-    } catch {
-      return { customWeChatRoots: [], feishuWebhookUrl: null };
-    }
-  }
-
-  private async writeConfig(next: IntakePersistedConfig): Promise<void> {
-    await mkdir(this.dataDir, { recursive: true });
-    await writeFile(this.configPath(), JSON.stringify(next, null, 2), "utf8");
-  }
-
-  private async isLarkCliAvailable(): Promise<boolean> {
-    const now = Date.now();
-    if (this.cliCheckCache && now - this.cliCheckCache.checkedAt < 30_000) {
-      return this.cliCheckCache.available;
-    }
-    const probe = process.platform === "win32" ? "where" : "which";
-    try {
-      await execFileAsync(probe, ["lark-cli"], { timeout: 3_000 });
-      this.cliCheckCache = { checkedAt: now, available: true };
-      return true;
-    } catch {
-      this.cliCheckCache = { checkedAt: now, available: false };
-      return false;
-    }
-  }
-
-  async setCustomWeChatRoots(customRoots: string[]): Promise<{ roots: string[]; customRoots: string[] }> {
-    const cleaned: string[] = [];
-    for (const raw of customRoots) {
-      const trimmed = raw.trim();
-      if (!trimmed) continue;
-      const abs = resolve(trimmed);
-      let info;
-      try {
-        info = await stat(abs);
-      } catch {
-        throw new VcImportError(`目录不存在或无法访问：${abs}`, 400);
-      }
-      if (!info.isDirectory()) throw new VcImportError(`路径不是文件夹：${abs}`, 400);
-      if (!cleaned.includes(abs)) cleaned.push(abs);
-    }
-    const cfg = await this.readConfig();
-    await this.writeConfig({ ...cfg, customWeChatRoots: cleaned });
-    const roots = await resolveWeChatFileRoots(cleaned);
-    return { roots, customRoots: cleaned };
-  }
-
-  async setFeishuWebhook(webhookUrl: string | null): Promise<Awaited<ReturnType<VcIntakeService["feishuStatus"]>>> {
-    const trimmed = (webhookUrl ?? "").trim();
-    if (trimmed && !isValidFeishuWebhookUrl(trimmed)) {
-      throw new VcImportError("请输入有效的飞书群机器人 Webhook 地址（https://open.feishu.cn/open-apis/bot/v2/hook/...）", 400);
-    }
-    const cfg = await this.readConfig();
-    await this.writeConfig({ ...cfg, feishuWebhookUrl: trimmed || null });
-    return this.feishuStatus();
-  }
-
-  async pushDigestToFeishuWebhook(dealId: string): Promise<{ ok: boolean; companyName: string }> {
-    const cfg = await this.readConfig();
-    const url = cfg.feishuWebhookUrl?.trim();
-    if (!url || !isValidFeishuWebhookUrl(url)) {
-      throw new VcImportError("尚未配置有效的飞书群机器人 Webhook 地址", 400);
-    }
-    const digest = this.buildScreeningDigest(dealId);
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        msg_type: "text",
-        content: { text: digest.markdown.replace(/\*\*/g, "") },
-      }),
-    });
-    if (!res.ok) {
-      throw new VcImportError(`飞书 Webhook 推送失败（HTTP ${res.status}）`, 502);
-    }
-    const body = (await res.json().catch(() => ({}))) as { code?: number; StatusCode?: number; msg?: string };
-    if ((body.code != null && body.code !== 0) || (body.StatusCode != null && body.StatusCode !== 0)) {
-      throw new VcImportError(`飞书 Webhook 返回异常：${body.msg ?? JSON.stringify(body)}`, 502);
-    }
-    return { ok: true, companyName: digest.companyName };
-  }
-
-  async listWeChatFiles(limit = 30): Promise<{ roots: string[]; customRoots: string[]; items: WeChatFileEntry[] }> {
-    const cfg = await this.readConfig();
-    const customRoots = cfg.customWeChatRoots ?? [];
-    const roots = await resolveWeChatFileRoots(customRoots);
-    const collected: WeChatFileEntry[] = [];
-    for (const root of roots) {
-      await walkFiles(root, collected);
-    }
-    collected.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
-    return { roots, customRoots, items: collected.slice(0, Math.max(1, Math.min(100, limit))) };
-  }
+  listWeChatFiles(limit = 30) { return this.inbox.list(limit); }
+  setCustomWeChatRoots(roots: string[]) { return this.inbox.configure(roots); }
 
   buildScreeningDigest(dealId: string): ScreeningDigest {
     const ws = this.workspace.company(dealId);
     const deal = ws.deal;
     const latestRun = ws.runs.find(r => r.id === deal.latestRunId && r.status === "completed");
-    const coverage = Math.round(deal.evidenceCoverage ?? 0);
+    const coverage = latestRun ? Math.round(deal.evidenceCoverage ?? 0) : null;
     const checkOnly = !latestRun || !latestRun.model || latestRun.model.startsWith("local-evidence-constrained") || deal.screeningScore == null;
     const tier = checkOnly ? "" : tierOf(deal.screeningScore);
-    const vZh = !latestRun ? "待核对" : checkOnly ? "仅核对材料" : verdictZh(deal.suggestedResult);
-    const vEn = !latestRun ? "Pending" : checkOnly ? "Evidence review only" : verdictEn(deal.suggestedResult);
+    const vZh = !latestRun ? "仅核对原文" : checkOnly ? "仅核对材料" : verdictZh(deal.suggestedResult);
+    const vEn = !latestRun ? "Source review only" : checkOnly ? "Evidence review only" : verdictEn(deal.suggestedResult);
     const spikes = checkOnly ? [] : (deal.spikes?.map((s) => s.label) ?? []).slice(0, 2);
     const fatalPool: string[] = [
       ...ws.conflicts.map((c) => `核实 ${c.metricKey.toUpperCase()}（${c.periodLabel}）的不同口径`),
@@ -384,10 +168,10 @@ export class VcIntakeService {
     const topQuestions = [...new Set(fatalPool.filter(Boolean))].slice(0, 3);
 
     const markdown = [
-      checkOnly
+      !latestRun ? `**${deal.companyName}** 材料核对 · 未运行早期项目评分` : checkOnly
         ? `**${deal.companyName}** 初筛速报：${vZh}（资料覆盖率 ${coverage}%）`
         : `**${deal.companyName}** 初筛速报：${vZh}（评级 **${tier}** · 覆盖率 ${coverage}%）`,
-      checkOnly ? "- 仅反映材料覆盖情况，未作投资评级。" : null,
+      latestRun && checkOnly ? "- 仅反映材料覆盖情况，未作投资评级。" : null,
       spikes.length ? `- 亮点长板：${spikes.join("、")}` : null,
       ws.conflicts.length ? `- 数据冲突：发现 **${ws.conflicts.length}** 处口径不一致` : null,
       topQuestions.length
@@ -430,16 +214,8 @@ export class VcIntakeService {
   }
 
   async importFromWeChatFile(input: { fullPath: string; autoScreen?: boolean; actor?: string }): Promise<{ dealId: string; companyName: string; screeningRunId: string | null; digest?: ScreeningDigest }> {
-    const cfg = await this.readConfig();
-    const roots = await resolveWeChatFileRoots(cfg.customWeChatRoots ?? []);
-    const target = resolve(input.fullPath);
-    const allowed = roots.some((root) => {
-      const rel = relative(root, target);
-      return rel !== "" && !rel.startsWith("..") && !rel.includes("..\\");
-    });
-    if (!allowed) throw new VcImportError("vc_wechat_path_not_allowed", 403);
-    const buffer = await readFile(target);
-    const filename = basename(target);
+    const buffer = await this.inbox.read(input.fullPath);
+    const filename = basename(input.fullPath);
     const autoScreen = input.autoScreen ?? true;
     const res = await this.ingestBufferAsDeal({
       filename,
@@ -451,52 +227,92 @@ export class VcIntakeService {
     return autoScreen ? { ...res, digest: this.buildScreeningDigest(res.dealId) } : res;
   }
 
+  async setFeishuWebhook(webhookUrl: string | null): Promise<Awaited<ReturnType<VcIntakeService["feishuStatus"]>>> {
+    const trimmed = (webhookUrl ?? "").trim();
+    if (trimmed && !isValidFeishuWebhookUrl(trimmed)) {
+      throw new VcImportError("请输入有效的飞书群机器人 Webhook 地址（https://open.feishu.cn/open-apis/bot/v2/hook/...）", 400);
+    }
+    await this.inbox.saveWebhook(trimmed || null);
+    return this.feishuStatus();
+  }
+
+  async pushDigestToFeishuWebhook(dealId: string): Promise<{ ok: boolean; companyName: string }> {
+    const url = (await this.inbox.webhook())?.trim();
+    if (!url || !isValidFeishuWebhookUrl(url)) {
+      throw new VcImportError("尚未配置有效的飞书群机器人 Webhook 地址", 400);
+    }
+    const digest = this.buildScreeningDigest(dealId);
+    const res = await fetch(url, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(12000),
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        msg_type: "text",
+        content: { text: digest.markdown.split("\n").filter(line => !line.includes(this.webBaseUrl)).join("\n").replace(/\*\*/g, "") },
+      }),
+    });
+    if (!res.ok) {
+      throw new VcImportError(`飞书 Webhook 推送失败（HTTP ${res.status}）`, 502);
+    }
+    const body = (await res.json().catch(() => ({}))) as { code?: number; StatusCode?: number; msg?: string };
+    if (!body || (body.code == null && body.StatusCode == null) || (body.code != null && body.code !== 0) || (body.StatusCode != null && body.StatusCode !== 0)) {
+      throw new VcImportError("vc_feishu_webhook_rejected", 502);
+    }
+    return { ok: true, companyName: digest.companyName };
+  }
+
   async feishuStatus() {
-    const [cliAvailable, cfg] = await Promise.all([this.isLarkCliAvailable(), this.readConfig()]);
+    const url = await this.inbox.webhook();
+    const webhookConfigured = Boolean(url && isValidFeishuWebhookUrl(url));
     return {
+      webhookConfigured,
+      webhookMasked: webhookConfigured && url ? new URL(url).origin + "/…/" + url.slice(-4) : null,
+      cliAvailable: Boolean(this.feishuProc || findLarkCli()),
       running: Boolean(this.feishuProc && !this.feishuProc.killed),
       ready: this.feishuReady,
-      cliAvailable,
-      webhookConfigured: Boolean(cfg.feishuWebhookUrl && isValidFeishuWebhookUrl(cfg.feishuWebhookUrl)),
-      webhookMasked: maskWebhookUrl(cfg.feishuWebhookUrl),
       startedAt: this.feishuStartedAt,
       lastError: this.feishuLastError,
       recentImports: this.feishuLogs.slice(0, 20),
     };
   }
 
-  async startFeishuListener(): Promise<Awaited<ReturnType<VcIntakeService["feishuStatus"]>>> {
+  async startFeishuListener() {
     if (this.feishuProc && !this.feishuProc.killed) return this.feishuStatus();
-    const cliAvailable = await this.isLarkCliAvailable();
-    if (!cliAvailable) {
-      this.feishuLastError = "未在本机检测到 lark-cli：实时监听飞书消息需先安装并登录 lark-cli；如无需自动收件，可直接使用上方免 CLI 的「飞书群机器人 Webhook」推送速报。";
-      return this.feishuStatus();
-    }
+    const cli = findLarkCli();
+    if (!cli) return this.feishuStatus();
     this.feishuLastError = null;
     this.feishuReady = false;
     this.feishuStartedAt = new Date().toISOString();
 
-    const child = spawn("lark-cli", ["event", "consume", "im.message.receive_v1", "--as", "bot"], {
-      shell: true,
+    const child = spawn(cli, ["event", "consume", "im.message.receive_v1", "--as", "bot"], {
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
       cwd: this.dataDir,
     });
     this.feishuProc = child;
 
+    child.on("error", () => {
+      if (this.feishuProc !== child) return;
+      this.feishuProc = null;
+      this.feishuReady = false;
+      this.feishuLastError = "Unable to start lark-cli. Check the installation and bot permissions.";
+    });
+    child.stdout?.setEncoding("utf8");
     let stdoutBuf = "";
-    child.stdout?.on("data", (chunk: Buffer) => {
-      stdoutBuf += chunk.toString("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      if (this.feishuProc !== child) return;
+      stdoutBuf += chunk;
       const lines = stdoutBuf.split(/\r?\n/);
       stdoutBuf = lines.pop() ?? "";
       for (const line of lines) {
         if (!line.trim()) continue;
-        void this.handleFeishuEventLine(line).catch((err) => {
+        void this.handleFeishuEventLine(line, cli).catch((err) => {
           this.feishuLastError = err instanceof Error ? err.message : String(err);
         });
       }
     });
 
     child.stderr?.on("data", (chunk: Buffer) => {
+      if (this.feishuProc !== child) return;
       const text = chunk.toString("utf8");
       if (text.includes("[event] ready")) {
         this.feishuReady = true;
@@ -506,6 +322,8 @@ export class VcIntakeService {
     });
 
     child.on("exit", () => {
+      if (this.feishuProc !== child) return;
+      this.feishuLastError ||= "lark-cli stopped. Check bot authorization and event subscriptions.";
       this.feishuProc = null;
       this.feishuReady = false;
     });
@@ -513,7 +331,7 @@ export class VcIntakeService {
     return this.feishuStatus();
   }
 
-  async stopFeishuListener(): Promise<Awaited<ReturnType<VcIntakeService["feishuStatus"]>>> {
+  async stopFeishuListener() {
     if (this.feishuProc && !this.feishuProc.killed) {
       // Graceful shutdown per lark-event contract: close stdin, then SIGTERM (never kill -9).
       try { this.feishuProc.stdin?.end(); } catch { /* ignore */ }
@@ -524,7 +342,7 @@ export class VcIntakeService {
     return this.feishuStatus();
   }
 
-  private async handleFeishuEventLine(line: string): Promise<void> {
+  private async handleFeishuEventLine(line: string, cli: string): Promise<void> {
     let payload: any;
     try {
       payload = JSON.parse(line);
@@ -555,9 +373,9 @@ export class VcIntakeService {
 
     try {
       await execFileAsync(
-        "lark-cli",
+        cli,
         ["im", "+messages-resources-download", "--as", "bot", "--message-id", messageId, "--file-key", fileKey, "--type", "file", "--output", relOutput],
-        { cwd: this.dataDir, shell: true, timeout: 60_000 }
+        { cwd: this.dataDir, windowsHide: true, timeout: 60_000 }
       );
       const buffer = await readFile(absOutput);
       const result = await this.ingestBufferAsDeal({
@@ -571,9 +389,9 @@ export class VcIntakeService {
       const digest = this.buildScreeningDigest(result.dealId);
 
       await execFileAsync(
-        "lark-cli",
+        cli,
         ["im", "+messages-reply", "--as", "bot", "--message-id", messageId, "--markdown", digest.markdown],
-        { cwd: this.dataDir, shell: true, timeout: 30_000 }
+        { cwd: this.dataDir, windowsHide: true, timeout: 30_000 }
       ).catch(() => undefined);
 
       this.feishuLogs.unshift({
@@ -581,8 +399,8 @@ export class VcIntakeService {
         filename,
         companyName: digest.companyName,
         dealId: digest.dealId,
-        status: "screened",
-        detail: [digest.verdictLabelZh, digest.tier && "评级 " + digest.tier, "覆盖率 " + digest.coverage + "%"].filter(Boolean).join(" · "),
+        status: result.screeningRunId ? "screened" : "imported",
+        detail: [digest.verdictLabelZh, digest.tier && "评级 " + digest.tier, digest.coverage !== null && "覆盖率 " + digest.coverage + "%"].filter(Boolean).join(" · "),
       });
     } catch (err) {
       this.feishuLogs.unshift({
@@ -599,12 +417,26 @@ export class VcIntakeService {
   }
 
   private async ingestBufferAsDeal(input: { filename: string; buffer: Buffer; actor: string; autoScreen: boolean; waitForScreen: boolean }) {
+    if (!ALLOWED_EXTS.has(extname(input.filename).toLowerCase())) throw new VcImportError("vc_profile_unsupported_file");
+    if (!input.buffer.length || input.buffer.length > MAX_BYTES) throw new VcImportError("vc_intake_size", 413);
     const key = createHash("sha256").update(input.buffer).digest("hex");
     const active = this.pending.get(key);
     if (active) return active;
     const task = this.importOnce(input);
     this.pending.set(key, task);
     try { return await task; } finally { this.pending.delete(key); }
+  }
+
+  private async screenIfSupported(dealId: string, actor: string, wait: boolean) {
+    try {
+      const run = wait ? this.agent.create({ dealId, actor }) : this.agent.start({ dealId, actor });
+      if (wait) await this.agent.execute(run.id, actor);
+      return run.id;
+    } catch (e) {
+      // Filings and unconfirmed stages have evidence but no early-stage rubric.
+      if (e instanceof VcImportError && e.code === "vc_stage_outside_templates") return null;
+      throw e;
+    }
   }
 
   private async importOnce(input: {
@@ -620,9 +452,7 @@ export class VcIntakeService {
       let screeningRunId = ws.deal.latestRunId;
       if (input.autoScreen && !screeningRunId) {
         this.claims.analyzeDeal(existing, input.actor);
-        const run = this.agent.create({ dealId: existing, actor: input.actor });
-        await this.agent.execute(run.id, input.actor);
-        screeningRunId = run.id;
+        screeningRunId = await this.screenIfSupported(existing, input.actor, input.waitForScreen);
       }
       return { dealId: existing, companyName: ws.deal.companyName, screeningRunId };
     }
@@ -632,8 +462,8 @@ export class VcIntakeService {
 
     const created = this.imports.createCompanyDeal({
       ...(existingCompanyId ? { existingCompanyId } : { name: companyName }),
-      stage: preview?.stage || "Seed",
-      roundName: preview?.roundName || preview?.stage || "Seed",
+      stage: preview?.stage || "Unknown",
+      roundName: preview?.roundName || preview?.stage || "Unknown",
       ...(preview?.sector ? { sector: preview.sector } : {}),
       ...(preview?.geography ? { geography: preview.geography } : {}),
       ...(preview?.defaultCheckSize != null ? { requestedCheckSize: preview.defaultCheckSize } : {}),
@@ -649,17 +479,9 @@ export class VcIntakeService {
     if (material.processingStatus === "failed") throw new VcImportError("vc_profile_unreadable", 422);
     this.claims.analyzeDeal(created.dealId, input.actor);
 
-    let screeningRunId: string | null = null;
-    if (input.autoScreen) {
-      if (input.waitForScreen) {
-        const run = this.agent.create({ dealId: created.dealId, actor: input.actor });
-        await this.agent.execute(run.id, input.actor);
-        screeningRunId = run.id;
-      } else {
-        const run = this.agent.start({ dealId: created.dealId, actor: input.actor });
-        screeningRunId = run.id;
-      }
-    }
+    const screeningRunId = input.autoScreen
+      ? await this.screenIfSupported(created.dealId, input.actor, input.waitForScreen)
+      : null;
     return { dealId: created.dealId, companyName, screeningRunId };
   }
 }
