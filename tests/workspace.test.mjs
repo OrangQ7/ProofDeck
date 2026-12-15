@@ -1,6 +1,6 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildServer } from "../apps/gateway/scripts/vc-web-server.ts";
@@ -112,5 +112,30 @@ describe("Interactive case and personal pipeline", () => {
     await call(root+"/external-dd",{},403);
     await call(demo+"/vc/runtime-config",{provider:"local"},403,client,"PUT");
     assert.equal((await call(demo+"/vc/runtime-config")).hasApiKey,false);
+  });
+  it("supports zero-CLI custom local watch folders and validated Feishu group webhooks", async () => {
+    const watchDir = await mkdtemp(join(tmpdir(), "proofdeck-watch-"));
+    try {
+      const sampleFile = join(watchDir, "NovaCloud_BP.md");
+      await writeFile(sampleFile, "# NovaCloud\nSeed round raising $2M.\nARR is $480,000 in 2026.\n", "utf8");
+      const saved = await call("/v1/vc/intake/wechat/roots", { customRoots: [watchDir] });
+      assert.ok(saved.customRoots.includes(watchDir));
+      const listed = await call("/v1/vc/intake/wechat/files?limit=100");
+      assert.ok(listed.items.some((item) => item.fullPath === sampleFile));
+      const imported = await call("/v1/vc/intake/wechat/import", { fullPath: sampleFile, autoScreen: false, actor: "Test" }, 201);
+      assert.equal(imported.companyName, "NovaCloud");
+
+      // Feishu webhook validation rejects arbitrary non-Feishu hosts (SSRF guard) and accepts official Feishu/Lark hook URLs
+      await call("/v1/vc/intake/feishu/webhook", { webhookUrl: "https://evil.example/hook/12345678" }, 400);
+      const hookUrl = "https://open.feishu.cn/open-apis/bot/v2/hook/12345678-abcd-efgh";
+      const status = await call("/v1/vc/intake/feishu/webhook", { webhookUrl: hookUrl });
+      assert.equal(status.webhookConfigured, true);
+      assert.equal(typeof status.cliAvailable, "boolean");
+      assert.ok(status.webhookMasked && status.webhookMasked.startsWith("https://open.feishu.cn/"));
+      const cleared = await call("/v1/vc/intake/feishu/webhook", { webhookUrl: null });
+      assert.equal(cleared.webhookConfigured, false);
+    } finally {
+      await rm(watchDir, { recursive: true, force: true });
+    }
   });
 });

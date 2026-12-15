@@ -272,6 +272,12 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
     const limit = Number((req.query as { limit?: string }).limit ?? 30);
     return intake.listWeChatFiles(limit);
   });
+  app.post("/v1/vc/intake/wechat/roots", async (req, reply) => {
+    const body = (req.body ?? {}) as { customRoots?: string[] };
+    if (!Array.isArray(body.customRoots)) return reply.code(400).send({ error: "customRoots_array_required" });
+    try { return await intake.setCustomWeChatRoots(body.customRoots); }
+    catch (e) { return reply.code(400).send({ error: e instanceof Error ? e.message : String(e) }); }
+  });
   app.post("/v1/vc/intake/wechat/import", async (req, reply) => {
     const body = req.body as { fullPath?: string; autoScreen?: boolean; actor?: string };
     if (!body.fullPath) return reply.code(400).send({ error: "fullPath_required" });
@@ -291,6 +297,17 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
   app.get("/v1/vc/intake/feishu/status", async () => intake.feishuStatus());
   app.post("/v1/vc/intake/feishu/start", async () => intake.startFeishuListener());
   app.post("/v1/vc/intake/feishu/stop", async () => intake.stopFeishuListener());
+  app.post("/v1/vc/intake/feishu/webhook", async (req, reply) => {
+    const body = (req.body ?? {}) as { webhookUrl?: string | null };
+    try { return await intake.setFeishuWebhook(body.webhookUrl ?? null); }
+    catch (e) { return reply.code(400).send({ error: e instanceof Error ? e.message : String(e) }); }
+  });
+  app.post("/v1/vc/intake/feishu/push-digest", async (req, reply) => {
+    const body = (req.body ?? {}) as { dealId?: string };
+    if (!body.dealId) return reply.code(400).send({ error: "dealId_required" });
+    try { return await intake.pushDigestToFeishuWebhook(body.dealId); }
+    catch (e) { return reply.code(400).send({ error: e instanceof Error ? e.message : String(e) }); }
+  });
   app.post("/v1/vc/copilot/propose", async (req, reply) => {
     const body = req.body as {
       instruction?: string;

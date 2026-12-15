@@ -529,7 +529,12 @@ export const vcApi = {
       body: JSON.stringify(input),
     }),
   wechatFiles: (limit = 30) =>
-    request<{ roots: string[]; items: WeChatFileItem[] }>(`/v1/vc/intake/wechat/files?limit=${limit}`),
+    request<{ roots: string[]; customRoots?: string[]; items: WeChatFileItem[] }>(`/v1/vc/intake/wechat/files?limit=${limit}`),
+  setWeChatRoots: (customRoots: string[]) =>
+    request<{ roots: string[]; customRoots: string[] }>("/v1/vc/intake/wechat/roots", {
+      method: "POST",
+      body: JSON.stringify({ customRoots }),
+    }),
   importWeChatFile: (fullPath: string, autoScreen = true, actor?: string) =>
     request<{ dealId: string; companyName: string; screeningRunId: string | null; digest?: ScreeningDigestDto }>("/v1/vc/intake/wechat/import", {
       method: "POST",
@@ -549,6 +554,10 @@ export const vcApi = {
   feishuStatus: () => request<FeishuIntakeStatus>("/v1/vc/intake/feishu/status"),
   startFeishu: () => request<FeishuIntakeStatus>("/v1/vc/intake/feishu/start", { method: "POST", body: "{}" }),
   stopFeishu: () => request<FeishuIntakeStatus>("/v1/vc/intake/feishu/stop", { method: "POST", body: "{}" }),
+  setFeishuWebhook: (webhookUrl: string | null) =>
+    request<FeishuIntakeStatus>("/v1/vc/intake/feishu/webhook", { method: "POST", body: JSON.stringify({ webhookUrl }) }),
+  pushDigestToFeishu: (dealId: string) =>
+    request<{ ok: boolean; companyName: string }>("/v1/vc/intake/feishu/push-digest", { method: "POST", body: JSON.stringify({ dealId }) }),
   copilotPropose: (input: {
     instruction: string;
     dealIds: string[];
@@ -706,6 +715,9 @@ export interface WeChatFileItem {
 export interface FeishuIntakeStatus {
   running: boolean;
   ready: boolean;
+  cliAvailable?: boolean;
+  webhookConfigured?: boolean;
+  webhookMasked?: string | null;
   startedAt: string | null;
   lastError: string | null;
   recentImports: Array<{

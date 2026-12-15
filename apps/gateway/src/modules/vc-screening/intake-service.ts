@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
 import { promisify } from "node:util";
@@ -96,9 +96,46 @@ function formatMissingQuestion(raw: string): string {
   return raw.trim();
 }
 
-async function resolveWeChatFileRoots(): Promise<string[]> {
+interface IntakePersistedConfig {
+  customWeChatRoots?: string[];
+  feishuWebhookUrl?: string | null;
+}
+
+const FEISHU_WEBHOOK_RE = /^https:\/\/open\.(?:feishu\.cn|larksuite\.com)\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9_-]{8,}$/;
+
+export function isValidFeishuWebhookUrl(url: string): boolean {
+  return FEISHU_WEBHOOK_RE.test(url.trim());
+}
+
+function maskWebhookUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (trimmed.length <= 44) return trimmed;
+  return `${trimmed.slice(0, 38)}…${trimmed.slice(-6)}`;
+}
+
+async function addAccountSubdirs(baseDir: string, tailSegments: string[], roots: string[]): Promise<void> {
+  try {
+    const dirs = await readdir(baseDir, { withFileTypes: true });
+    for (const d of dirs) {
+      if (d.isDirectory()) roots.push(join(baseDir, d.name, ...tailSegments));
+    }
+  } catch {
+    // ignore missing folder
+  }
+}
+
+async function resolveWeChatFileRoots(customRoots: string[] = []): Promise<string[]> {
   const roots: string[] = [];
   const home = homedir();
+
+  // 1. User-configured custom local watch directories (D:\WeChat Files, Mac custom path, or any BP inbox folder)
+  for (const raw of customRoots) {
+    const trimmed = raw.trim();
+    if (trimmed) roots.push(trimmed);
+  }
+
+  // 2. Optional ~/.wx-cli/config.json (never required; used only if present)
   const wxConfigPath = join(home, ".wx-cli", "config.json");
   try {
     const raw = JSON.parse(await readFile(wxConfigPath, "utf8")) as { db_dir?: string };
@@ -109,15 +146,43 @@ async function resolveWeChatFileRoots(): Promise<string[]> {
   } catch {
     // ignore missing config
   }
-  const docsXwechat = join(home, "Documents", "xwechat_files");
-  try {
-    const dirs = await readdir(docsXwechat, { withFileTypes: true });
-    for (const d of dirs) {
-      if (d.isDirectory()) roots.push(join(docsXwechat, d.name, "msg", "file"));
+
+  // 3. Zero-CLI auto-detection: Windows WeChat 4.x (xwechat_files) & 3.x (WeChat Files) across Documents & common drives
+  const win4Bases = [join(home, "Documents", "xwechat_files")];
+  const win3Bases = [join(home, "Documents", "WeChat Files")];
+  if (process.platform === "win32") {
+    for (const drive of ["D:", "E:", "F:"]) {
+      win4Bases.push(join(`${drive}\\`, "xwechat_files"));
+      win3Bases.push(join(`${drive}\\`, "WeChat Files"));
     }
-  } catch {
-    // ignore
   }
+  for (const base of win4Bases) await addAccountSubdirs(base, ["msg", "file"], roots);
+  for (const base of win3Bases) await addAccountSubdirs(base, ["FileStorage", "File"], roots);
+
+  // 4. Zero-CLI auto-detection: macOS WeChat 4.x & 3.x container paths
+  if (process.platform === "darwin") {
+    const macContainer = join(home, "Library", "Containers", "com.tencent.xinWeChat", "Data");
+    await addAccountSubdirs(join(macContainer, "Documents", "xwechat_files"), ["msg", "file"], roots);
+    const macAppSupport = join(macContainer, "Library", "Application Support", "com.tencent.xinWeChat");
+    try {
+      const versions = await readdir(macAppSupport, { withFileTypes: true });
+      for (const ver of versions) {
+        if (!ver.isDirectory()) continue;
+        const accounts = await readdir(join(macAppSupport, ver.name), { withFileTypes: true }).catch(() => []);
+        for (const acc of accounts) {
+          if (!acc.isDirectory()) continue;
+          const msgTemp = join(macAppSupport, ver.name, acc.name, "Message", "MessageTemp");
+          const hashes = await readdir(msgTemp, { withFileTypes: true }).catch(() => []);
+          for (const h of hashes) {
+            if (h.isDirectory()) roots.push(join(msgTemp, h.name, "File"));
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   const unique = [...new Set(roots.map((r) => resolve(r)))];
   const existing: string[] = [];
   for (const dir of unique) {
@@ -181,6 +246,7 @@ export class VcIntakeService {
   private feishuLogs: FeishuIntakeLog[] = [];
   private readonly pending = new Map<string, Promise<{ dealId: string; companyName: string; screeningRunId: string | null }>>();
   private readonly seenMessages = new Set<string>();
+  private cliCheckCache: { checkedAt: number; available: boolean } | null = null;
 
   constructor(
     private readonly dataDir: string,
@@ -191,14 +257,109 @@ export class VcIntakeService {
     private readonly webBaseUrl = "http://127.0.0.1:5178"
   ) {}
 
-  async listWeChatFiles(limit = 30): Promise<{ roots: string[]; items: WeChatFileEntry[] }> {
-    const roots = await resolveWeChatFileRoots();
+  private configPath(): string {
+    return join(this.dataDir, "intake-config.json");
+  }
+
+  private async readConfig(): Promise<IntakePersistedConfig> {
+    try {
+      const parsed = JSON.parse(await readFile(this.configPath(), "utf8")) as IntakePersistedConfig;
+      return {
+        customWeChatRoots: Array.isArray(parsed.customWeChatRoots) ? parsed.customWeChatRoots.filter((x): x is string => typeof x === "string" && x.trim().length > 0) : [],
+        feishuWebhookUrl: typeof parsed.feishuWebhookUrl === "string" && parsed.feishuWebhookUrl.trim() ? parsed.feishuWebhookUrl.trim() : null,
+      };
+    } catch {
+      return { customWeChatRoots: [], feishuWebhookUrl: null };
+    }
+  }
+
+  private async writeConfig(next: IntakePersistedConfig): Promise<void> {
+    await mkdir(this.dataDir, { recursive: true });
+    await writeFile(this.configPath(), JSON.stringify(next, null, 2), "utf8");
+  }
+
+  private async isLarkCliAvailable(): Promise<boolean> {
+    const now = Date.now();
+    if (this.cliCheckCache && now - this.cliCheckCache.checkedAt < 30_000) {
+      return this.cliCheckCache.available;
+    }
+    const probe = process.platform === "win32" ? "where" : "which";
+    try {
+      await execFileAsync(probe, ["lark-cli"], { timeout: 3_000 });
+      this.cliCheckCache = { checkedAt: now, available: true };
+      return true;
+    } catch {
+      this.cliCheckCache = { checkedAt: now, available: false };
+      return false;
+    }
+  }
+
+  async setCustomWeChatRoots(customRoots: string[]): Promise<{ roots: string[]; customRoots: string[] }> {
+    const cleaned: string[] = [];
+    for (const raw of customRoots) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const abs = resolve(trimmed);
+      let info;
+      try {
+        info = await stat(abs);
+      } catch {
+        throw new VcImportError(`目录不存在或无法访问：${abs}`, 400);
+      }
+      if (!info.isDirectory()) throw new VcImportError(`路径不是文件夹：${abs}`, 400);
+      if (!cleaned.includes(abs)) cleaned.push(abs);
+    }
+    const cfg = await this.readConfig();
+    await this.writeConfig({ ...cfg, customWeChatRoots: cleaned });
+    const roots = await resolveWeChatFileRoots(cleaned);
+    return { roots, customRoots: cleaned };
+  }
+
+  async setFeishuWebhook(webhookUrl: string | null): Promise<Awaited<ReturnType<VcIntakeService["feishuStatus"]>>> {
+    const trimmed = (webhookUrl ?? "").trim();
+    if (trimmed && !isValidFeishuWebhookUrl(trimmed)) {
+      throw new VcImportError("请输入有效的飞书群机器人 Webhook 地址（https://open.feishu.cn/open-apis/bot/v2/hook/...）", 400);
+    }
+    const cfg = await this.readConfig();
+    await this.writeConfig({ ...cfg, feishuWebhookUrl: trimmed || null });
+    return this.feishuStatus();
+  }
+
+  async pushDigestToFeishuWebhook(dealId: string): Promise<{ ok: boolean; companyName: string }> {
+    const cfg = await this.readConfig();
+    const url = cfg.feishuWebhookUrl?.trim();
+    if (!url || !isValidFeishuWebhookUrl(url)) {
+      throw new VcImportError("尚未配置有效的飞书群机器人 Webhook 地址", 400);
+    }
+    const digest = this.buildScreeningDigest(dealId);
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        msg_type: "text",
+        content: { text: digest.markdown.replace(/\*\*/g, "") },
+      }),
+    });
+    if (!res.ok) {
+      throw new VcImportError(`飞书 Webhook 推送失败（HTTP ${res.status}）`, 502);
+    }
+    const body = (await res.json().catch(() => ({}))) as { code?: number; StatusCode?: number; msg?: string };
+    if ((body.code != null && body.code !== 0) || (body.StatusCode != null && body.StatusCode !== 0)) {
+      throw new VcImportError(`飞书 Webhook 返回异常：${body.msg ?? JSON.stringify(body)}`, 502);
+    }
+    return { ok: true, companyName: digest.companyName };
+  }
+
+  async listWeChatFiles(limit = 30): Promise<{ roots: string[]; customRoots: string[]; items: WeChatFileEntry[] }> {
+    const cfg = await this.readConfig();
+    const customRoots = cfg.customWeChatRoots ?? [];
+    const roots = await resolveWeChatFileRoots(customRoots);
     const collected: WeChatFileEntry[] = [];
     for (const root of roots) {
       await walkFiles(root, collected);
     }
     collected.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
-    return { roots, items: collected.slice(0, Math.max(1, Math.min(100, limit))) };
+    return { roots, customRoots, items: collected.slice(0, Math.max(1, Math.min(100, limit))) };
   }
 
   buildScreeningDigest(dealId: string): ScreeningDigest {
@@ -269,7 +430,8 @@ export class VcIntakeService {
   }
 
   async importFromWeChatFile(input: { fullPath: string; autoScreen?: boolean; actor?: string }): Promise<{ dealId: string; companyName: string; screeningRunId: string | null; digest?: ScreeningDigest }> {
-    const roots = await resolveWeChatFileRoots();
+    const cfg = await this.readConfig();
+    const roots = await resolveWeChatFileRoots(cfg.customWeChatRoots ?? []);
     const target = resolve(input.fullPath);
     const allowed = roots.some((root) => {
       const rel = relative(root, target);
@@ -289,18 +451,27 @@ export class VcIntakeService {
     return autoScreen ? { ...res, digest: this.buildScreeningDigest(res.dealId) } : res;
   }
 
-  feishuStatus() {
+  async feishuStatus() {
+    const [cliAvailable, cfg] = await Promise.all([this.isLarkCliAvailable(), this.readConfig()]);
     return {
       running: Boolean(this.feishuProc && !this.feishuProc.killed),
       ready: this.feishuReady,
+      cliAvailable,
+      webhookConfigured: Boolean(cfg.feishuWebhookUrl && isValidFeishuWebhookUrl(cfg.feishuWebhookUrl)),
+      webhookMasked: maskWebhookUrl(cfg.feishuWebhookUrl),
       startedAt: this.feishuStartedAt,
       lastError: this.feishuLastError,
       recentImports: this.feishuLogs.slice(0, 20),
     };
   }
 
-  startFeishuListener(): ReturnType<VcIntakeService["feishuStatus"]> {
+  async startFeishuListener(): Promise<Awaited<ReturnType<VcIntakeService["feishuStatus"]>>> {
     if (this.feishuProc && !this.feishuProc.killed) return this.feishuStatus();
+    const cliAvailable = await this.isLarkCliAvailable();
+    if (!cliAvailable) {
+      this.feishuLastError = "未在本机检测到 lark-cli：实时监听飞书消息需先安装并登录 lark-cli；如无需自动收件，可直接使用上方免 CLI 的「飞书群机器人 Webhook」推送速报。";
+      return this.feishuStatus();
+    }
     this.feishuLastError = null;
     this.feishuReady = false;
     this.feishuStartedAt = new Date().toISOString();
@@ -342,7 +513,7 @@ export class VcIntakeService {
     return this.feishuStatus();
   }
 
-  stopFeishuListener(): ReturnType<VcIntakeService["feishuStatus"]> {
+  async stopFeishuListener(): Promise<Awaited<ReturnType<VcIntakeService["feishuStatus"]>>> {
     if (this.feishuProc && !this.feishuProc.killed) {
       // Graceful shutdown per lark-event contract: close stdin, then SIGTERM (never kill -9).
       try { this.feishuProc.stdin?.end(); } catch { /* ignore */ }
