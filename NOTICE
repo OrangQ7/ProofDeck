@@ -1,7 +1,9 @@
-ProofDeck local demo
-Derived from the EverRoom VC workspace (https://github.com/NxcoreAI/EverRoom).
-The source distribution includes the upstream Apache License, Version 2.0.
-Modified for standalone local execution, source-linked financial disclosure review,
-transaction and mandate checks, the isolated interactive case, user interface layout, and regression tests.
-The surrounding desktop workspace, unrelated runtime integrations and private data are not distributed.
+ProofDeck
+Based on the VC workspace in EverRoom by NxcoreAI (https://github.com/NxcoreAI/EverRoom).
+This distribution retains the Apache License, Version 2.0.
+
+Jessie Zhao adapted the local workspace, interactive fictional cases, evidence and
+transaction review, optional AI-assisted intake, memo export and regression tests.
+The web trial uses temporary, isolated sessions. The desktop application uses a
+local project database. Neither includes a developer API key.
 Dependency licenses remain with their respective owners.

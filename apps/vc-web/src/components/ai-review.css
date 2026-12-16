@@ -1,0 +1,14 @@
+.air-strip,.air header,.air footer,.air-line{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.air-strip,.air-saved{border:1px solid #d2dfdb;background:#f4faf8;border-radius:10px;padding:11px 16px;margin:12px 0 16px;color:#2e544e;font-size:13px;line-height:1.6;flex-wrap:wrap}
+.air-strip button{display:inline-flex;align-items:center;gap:6px;background:none;color:#126050;cursor:pointer;border:none;font:inherit;font-weight:600}
+.air.modal-panel{display:flex;flex-direction:column;max-height:90dvh;width:min(660px,95vw);max-width:95vw;padding:0;overflow:hidden;background:#fff;color:#1b3035;box-shadow:0 20px 60px #0e302524;border-radius:16px}
+.air header,.air footer{padding:16px 24px;border-bottom:1px solid #e2e8e6}
+.air h2{font-size:20px;line-height:1.45;margin:4px 0 0}.air h3{margin:18px 0 8px;font-size:15px}.air small{font-size:11px;color:#506961;letter-spacing:.04em;overflow-wrap:anywhere}
+.air footer{border-top:1px solid #e2e8e6;justify-content:flex-end}.air-body{overflow:auto;padding:12px 24px;line-height:1.6;font-size:14px;overflow-wrap:anywhere}
+.air-body p,.air-saved p{margin:7px 0 12px}.air-box{background:#f2f7f5;border:1px solid #d5e6df;padding:14px 16px;border-radius:10px;margin:10px 0}
+.air-line{justify-content:flex-start;padding:7px 0;border-top:1px solid #eef0f0;font-size:13px}.air progress{width:100%;accent-color:#1b705b}
+.air-doc{padding:12px 0;border-top:1px solid #dce5e2;overflow-wrap:anywhere}.air-doc summary,.air-saved summary{color:#166450;cursor:pointer;font-size:13px;font-weight:600}
+.air-fields{display:grid;grid-template-columns:2fr 1fr;gap:12px;margin:8px 0}.air-fields label{font-size:12px;color:#425553;min-width:0}
+.air-fields input{display:block;box-sizing:border-box;padding:9px 10px;border-radius:7px;border:1px solid #c5d3d1;background:white;font-size:14px;color:#1a2b30;width:100%;margin-top:4px}
+.air-proof{padding:6px 12px;border-left:2px solid #8caea5;margin:7px 0;color:#425552;font-size:13px}.air-proof span{color:#73501e}.air-warn{color:#884107;font-weight:500}
+@media(max-width:500px){.air header,.air footer,.air-body{padding:12px 14px}.air-fields{grid-template-columns:1fr}.air h2{font-size:17px}}

@@ -159,6 +159,23 @@ describe("Interactive case and personal pipeline", () => {
     assert.match(text,/3\.92亿/);
   });
 
+  it("retains independent current metrics when sales are disputed and rejects ungrounded headline figures", async () => {
+    const deal = await call("/v1/vc/companies", {name:"Operating metrics",stage:"Series C",actor:"Test"},201);
+    const root = "/v1/vc/deals/" + deal.dealId;
+    for (const [filename,text] of [
+      ["report.md", "2024 年营业收入 3.93 亿元\n\n2024 年毛利率 44.22%\n\n2025 年营业收入 16.99 亿元\n\n2025 年毛利率 60.13%\n\nFortune 500 customers nearly doubled."],
+      ["comments.md", "2025 年营业收入 17.08 亿元\n\n融资时有 16 家机构入场。\n\nMaintaining non-GAAP subscription gross margins above 80%."],
+    ]) {
+      await call(root+"/materials", {filename,contentBase64:Buffer.from(text).toString("base64"),uploadedBy:"Test"},201);
+      await call(root+"/claims/analyze",{actor:"Test"},201);
+    }
+    const w = await call(root+"/workspace");
+    assert.deepEqual(w.conflicts.map(c => c.metricKey), ["revenue"]);
+    assert.deepEqual(w.filingFacts.map(f => [f.metric,f.period,f.amount]), [["gross_margin","2025",60.13]]);
+    assert.match(w.evidence.find(e => e.id===w.filingFacts[0].evidenceId).quotedText, /60\.13%/);
+    assert.equal(w.operatingFacts.some(f => ["gross_margin","customer_count","revenue"].includes(f.metric)),false);
+  });
+
   it("shows the newer standalone quarter even when an older YTD report is imported last", async () => {
     const deal = await call("/v1/vc/companies",{name:"Comparative fiscal quarters",stage:"Seed",actor:"Test"},201);
     const root = "/v1/vc/deals/" + deal.dealId;
@@ -173,6 +190,54 @@ describe("Interactive case and personal pipeline", () => {
     const state = await call(root+"/workspace");
     assert.deepEqual(state.filingFacts.map(f => [f.period,f.amount]),[["2024-12-3M",125000000],["2024-12-3M",20000000]]);
     assert.equal((await call(root+"/valuation")).input.arrBasis.kind, "assumption");
+  });
+
+  it("cites the announced round in the original currency without importing a post-money valuation or assuming FX", async () => {
+    const announcement = "# North AI raises 1.7B€ for research\n\nWe are announcing a Series C funding round of 1.7B€ at a 11.7B€ post-money valuation.";
+    const profile = await call("/v1/vc/imports/profile-preview",{filename:"round.md",contentBase64:Buffer.from(announcement).toString("base64")});
+    assert.deepEqual(profile.roundSize,{amount:1700000000,currency:"EUR"});
+    const {dealId} = await call("/v1/vc/companies",{name:profile.name,stage:profile.stage,actor:"Test"},201);
+    const root = "/v1/vc/deals/"+dealId;
+    const add = async (filename, text) => {
+      await call(root+"/materials",{filename,contentBase64:Buffer.from(text).toString("base64"),uploadedBy:"Test"},201);
+      await call(root+"/claims/analyze",{actor:"Test"},201);
+      return call(root+"/workspace");
+    };
+    const state = await add("round.md",announcement);
+    const evidence = state.evidence.find(e=>e.quotedText.includes("funding round of"));
+    assert.deepEqual(state.originalTransaction,{round:{...profile.roundSize,evidenceId:evidence.id}});
+    const val = await call(root+"/valuation");
+    assert.equal(val.input.currency,"USD");
+    assert.equal(val.input.transactionSources.roundRaiseAmount.kind,"assumption");
+    assert.equal(val.input.transactionSources.askingPreMoney.kind,"assumption");
+    const memo = buildMarkdownMemo("en",state,null,val.output);
+    assert.match(memo,/Reported round\s+1,700,000,000 EUR · round\.md · \d+/);
+    assert.doesNotMatch(memo,/11,700,000,000|1,700,000,000 USD|USD 1700M|Reported pre-money/);
+    const history = await add("context.md", [
+      "We are announcing a Series B funding round of €90M.",
+      "We are announcing a Series C round of over €300M.",
+      "We are announcing a Series C round of €300M–€350M.",
+      "We are announcing a Series C round of €300M+.",
+      "We are announcing a Series C round at a €650M post-money valuation.",
+      "Another startup announces a €900M Series C funding round.",
+    ].join("\n\n"));
+    assert.deepEqual(history.originalTransaction,state.originalTransaction);
+    const disputed = await add("revision.md","We are announcing a Series C funding round of 1.8B€.");
+    assert.deepEqual(disputed.originalTransaction,{});
+  });
+
+  it("links the selected series even when a later announcement is in the same document", async () => {
+    const {dealId} = await call("/v1/vc/companies",{name:"Code Studio",stage:"Series B",actor:"Test"},201);
+    const root = "/v1/vc/deals/"+dealId;
+    const text = [
+      "To help us get there, we’re announcing today that we’ve raised $105m in Series B funding from our investors.",
+      "Today, we’re pleased to announce a new round of financing: our Series D of $2.3B at a $29.3B post-money valuation.",
+    ].join("\n\n");
+    await call(root+"/materials",{filename:"updates.md",contentBase64:Buffer.from(text).toString("base64"),uploadedBy:"Test"},201);
+    await call(root+"/claims/analyze",{actor:"Test"},201);
+    const state = await call(root+"/workspace");
+    const source = state.evidence.find(e=>e.quotedText.includes("Series B"));
+    assert.deepEqual(state.originalTransaction,{round:{amount:105000000,currency:"USD",evidenceId:source.id}});
   });
 
   it("keeps a corrected document in the failed slot and avoids counting prior evidence twice", async () => {

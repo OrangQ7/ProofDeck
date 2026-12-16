@@ -1,7 +1,7 @@
 import { filingRows } from "../filing-facts";
 import { ArrowRight, ArrowUpRight, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
-import { convictionTier, type CompanyWorkspace, type DdWorkflowDto, type DealDiagnosticsReportDto, type EvidenceItem, type ValuationOutputDto } from "../api";
+import { convictionTier, type CompanyWorkspace, type DdWorkflowDto, type DealDiagnosticsReportDto, type ValuationOutputDto } from "../api";
 import { MiniScoreRing, SpotlightSurface } from "./MotionPrimitives";
 import type { Locale } from "../i18n";
 import { isOfflineScreen, rankBriefPriorities } from "../brief-priorities";
@@ -18,21 +18,22 @@ function fmtMoneyM(val: number | null | undefined, currency: string): string {
     : `${sym}${Number(val.toPrecision(4))}M`;
 }
 
-function findPrimaryMetric(evidence: EvidenceItem[], pattern: RegExp): { value: string; verified: boolean; external: boolean; source: string } | null {
-  for (const ev of evidence) {
-    if (ev.disabledAt || ev.publicLead || ev.evidenceType === "analyst_note") continue;
-    const normalized = ev.quotedText.replace(/[\u2E80-\u2FDF]/g, (ch) => ch.normalize("NFKC"));
-    const m = pattern.exec(normalized);
-    if (m?.[1]) {
-      return {
-        value: m[1],
-        verified: ev.evidenceType === "verified_fact",
-        external: ev.evidenceType === "external_evidence",
-        source: `${ev.materialTitle} · ${ev.locationValue}`,
-      };
-    }
-  }
-  return null;
+function operatingMetric(data: CompanyWorkspace, key: string, zh: boolean) {
+  const fact = data.operatingFacts?.find(f => f.metric === key);
+  if (!fact) return null;
+  const ev = data.evidence.find(e => e.id === fact.evidenceId);
+  if (!ev || ev.disabledAt || ev.publicLead || ev.evidenceType === "analyst_note") return null;
+  const period = fact.period && fact.period !== "unspecified" ? fact.period + " · " : "";
+  const page = ev.locationType === "page" ? "p." : "";
+  return {
+    value: fact.unit === "percent" ? fact.amount + "%"
+      : fact.unit === "count" ? fact.amount.toLocaleString("en-US") + (zh ? " 家" : "")
+      : formatNativeMoney(fact.amount, fact.unit, zh),
+    evidenceId: ev.id,
+    verified: ev.evidenceType === "verified_fact",
+    external: ev.evidenceType === "external_evidence",
+    source: period + ev.materialTitle + " · " + page + ev.locationValue,
+  };
 }
 
 type DotTone = "danger" | "warn" | "ok" | "neutral";
@@ -102,7 +103,7 @@ export function ProjectBriefSummary({
         : gate.gate === "conditional"
           ? (zh ? `${gate.openSignificant} 项重大风险待核实` : `${gate.openSignificant} significant risk(s) pending review`)
           : items.length
-            ? (zh ? `${displayVerdict}，优先核实「${topItem?.title}」` : `${displayVerdict} · Verify "${topItem?.title}" next`)
+            ? (zh ? `${displayVerdict}，优先核实「${topItem?.title}」` : `Next step · ${topItem?.title}`)
             : (zh ? "当前风险登记中没有阻断项" : "No blockers in the current risk register");
 
   const heroSub = excluded
@@ -112,7 +113,7 @@ export function ProjectBriefSummary({
       : !gate
         ? (zh ? "请在尽调页核对风险登记和补件进度。" : "Review the risk register and document requests in diligence.")
         : items.length
-          ? (zh ? "先核实最可能影响判断的问题，再决定是否推进上会。" : "Verify the most consequential issues before considering IC.")
+          ? (zh ? "先核实最可能影响判断的问题，再决定是否推进上会。" : "Resolve the open questions before presenting to the investment committee.")
           : (zh ? "请核对证据来源、未决风险及上会材料的完整性。" : "Review evidence, outstanding risks and the completeness of the IC materials.");
 
   const ctaLabel = blocked
@@ -178,11 +179,11 @@ export function ProjectBriefSummary({
   const sliderMax = hasConsensus && valuation && askPre != null ? Math.max(valuation.consensus.high, askPre) * 1.5 : 1;
 
   const hasPublicFiling = data.evidence.some(e => !e.disabledAt && !e.publicLead && isPublicFilingTitle(e.materialTitle));
-  const revHit = findPrimaryMetric(data.evidence, /(?:营业总?收入|年营收|总营收|营收)[^\d\n]{0,24}(?:[\d.]+\s*亿元[、,，]\s*)*(\d+(?:\.\d+)?\s*(?:亿元|万元|亿|万))/i);
-  const nrrHit = findPrimaryMetric(data.evidence, /(?:NRR|净收入留存|净留存|net revenue retention)[^\d\n]{0,20}(\d{2,3}(?:\.\d+)?%)/i);
-  const gmHit = findPrimaryMetric(data.evidence, /(?:主营业务)?(?:毛利率?|gross margin)[^\d\n]{0,24}(\d{1,3}(?:\.\d+)?%)/i);
-  const custHit = findPrimaryMetric(data.evidence, /(\d[\d,]*(?:\.\d+)?\s*(?:家|万|k|million)?\s*(?:付费|企业|年度|活跃)?(?:客户|customers?|clients?))/i);
-  const churnHit = findPrimaryMetric(data.evidence, /(?:月?流失率?|monthly churn|churn)[^\d\n]{0,20}(\d{1,2}(?:\.\d+)?%)/i);
+  const revHit = operatingMetric(data, "revenue", zh);
+  const nrrHit = operatingMetric(data, "net_revenue_retention", zh);
+  const gmHit = operatingMetric(data, "gross_margin", zh);
+  const custHit = operatingMetric(data, "customer_count", zh);
+  const churnHit = operatingMetric(data, "churn", zh);
   const valley = diagnostics?.cashValley;
 
   const claimSourceStatus = (hit: { verified: boolean; external: boolean }): MetricRow["status"] =>
@@ -207,11 +208,6 @@ export function ProjectBriefSummary({
     return { text: zh ? "待核对" : "To confirm", tone: "neutral" };
   };
 
-  const formatCustomerVal = (raw: string | undefined): string => {
-    if (!raw) return "—";
-    if (!zh) return raw;
-    return raw.replace(/\s*(?:paying|active|enterprise|annual)?\s*(?:customers?|clients?)\b/gi, " 家").replace(/\s+/g, " ").trim();
-  };
   const cashEvidenceQuote = valley?.evidence?.[0]?.quote ?? "";
   const cashCurrency = valley?.cashCurrency ?? (/\b(?:RMB|CNY)\b|[¥￥]|人民币|亿元|万元/i.test(cashEvidenceQuote)
     ? "CNY"
@@ -223,7 +219,7 @@ export function ProjectBriefSummary({
   const metricRows: MetricRow[] = [
     {
       metricKey: "arr",
-      evidenceId: !incomeConflict ? basis?.evidenceId : undefined,
+      evidenceId: !incomeConflict ? (useRevenueText ? revHit?.evidenceId : basis?.evidenceId) : undefined,
       label: showRevenue ? (zh ? "营业收入" : "Revenue") : (zh ? "年度经常性收入 (ARR)" : "Annual recurring revenue (ARR)"),
       value: valuation?.arrBasis?.kind === "fx_missing" && valuation.arrBasis.originalAmount
         ? formatNativeMoney(valuation.arrBasis.originalAmount, valuation.arrBasis.originalCurrency, zh)
@@ -238,6 +234,7 @@ export function ProjectBriefSummary({
     ...(!outOfEarlyScope || nrrHit ? [{
       metricKey: "retention" as const,
       label: zh ? "净留存率 (NRR)" : "Net Revenue Retention",
+      evidenceId: nrrHit?.evidenceId,
       value: nrrHit?.value ?? "—",
       context: nrrHit ? nrrHit.source : (zh ? "需索取分月留存表" : "Request cohort retention"),
       status: conflictMetrics.has("net_revenue_retention") || conflictMetrics.has("nrr")
@@ -249,6 +246,7 @@ export function ProjectBriefSummary({
     {
       metricKey: "margin",
       label: zh ? "毛利率" : "Gross Margin",
+      evidenceId: gmHit?.evidenceId,
       value: gmHit?.value ?? "—",
       context: gmHit ? gmHit.source : (outOfEarlyScope ? (zh ? "待补充毛利率明细" : "Pending gross margin breakdown") : (zh ? "需区分软件毛利与人工成本" : "Separate SaaS vs services")),
       status: conflictMetrics.has("gross_margin")
@@ -260,7 +258,8 @@ export function ProjectBriefSummary({
     {
       metricKey: "customers",
       label: zh ? "客户规模" : "Customers",
-      value: formatCustomerVal(custHit?.value),
+      evidenceId: custHit?.evidenceId,
+      value: custHit?.value ?? "—",
       context: custHit ? custHit.source : (zh ? "需核对有效付费合同清单" : "Verify active contract list"),
       status: conflictMetrics.has("customer_count")
         ? { text: zh ? "有冲突" : "Conflict", tone: "danger" }
@@ -271,6 +270,7 @@ export function ProjectBriefSummary({
     ...(churnHit ? [{
       metricKey: "retention" as const,
       label: zh ? "客户流失率" : "Churn",
+      evidenceId: churnHit?.evidenceId,
       value: churnHit.value,
       context: churnHit.source,
       status: conflictMetrics.has("churn") || conflictMetrics.has("churn_rate")
@@ -304,9 +304,9 @@ export function ProjectBriefSummary({
   ];
 
   if (outOfEarlyScope && showRevenue) {
-    const facts = filingRows(data,zh);
+    const facts = filingRows(data,zh).filter(f => !conflictMetrics.has(f.metric));
     if (facts.length) {
-      metricRows.shift();
+      if (facts.some(f=>f.metric==="revenue") && !conflictMetrics.has("revenue")) metricRows.shift();
       if (facts.some(f=>f.metric==="gross_margin")) {
         const margin = metricRows.findIndex(row=>row.metricKey==="margin");
         if (margin>=0) metricRows.splice(margin,1);
@@ -320,6 +320,7 @@ export function ProjectBriefSummary({
   }
   for (const row of metricRows) {
     if (row.metricKey !== "funding" && row.status.tone === "danger") {
+      row.evidenceId = undefined;
       row.value = "—";
       row.context = zh ? "原文口径不一致，待核对" : "Conflicting sources require review";
     }
@@ -394,7 +395,7 @@ export function ProjectBriefSummary({
               <span className="bento-subtile-label">{showScore ? (data.deal.model === "manual-rubric-engine" ? (zh ? "人工量表初筛" : "Manual review") : (zh ? "模型初筛参考" : "Model reference")) : (zh ? "材料核对" : "Evidence review")}</span>
               <strong style={{ fontSize: 13.5, fontWeight: 700, color: "var(--ink-primary)" }}>
                 {showScore ? (zh ? `评级 ${tier}` : `Tier ${tier}`)
-                  : offline ? (zh ? "本地规则提取" : "Local extraction")
+                  : offline ? (zh ? "规则提取" : "Rule-based extraction")
                   : checkOnly ? (zh ? "仅抽取与核对" : "Extract and check only") : (zh ? "待初筛" : "Pending")}
               </strong>
               <span className="bento-subtile-sub tabular">
@@ -418,10 +419,10 @@ export function ProjectBriefSummary({
       </SpotlightSurface>
 
       {/* Row 2 · Left (7 cols): Key Decision-Changing Issues */}
-      <section className="bento-card bento-span-7" style={{ alignSelf: "start" }} aria-label={zh ? "待解决的关键问题" : "Key Open Issues"}>
+      <section className="bento-card bento-span-7" style={{ alignSelf: "start" }} aria-label={zh ? "待解决的关键问题" : "Open questions"}>
         <div className="bento-head">
           <div>
-            <h2 className="bento-title">{zh ? "待解决的关键问题" : "Key Open Issues"}</h2>
+            <h2 className="bento-title">{zh ? "待解决的关键问题" : "Open questions"}</h2>
             <span className="bento-meta">{zh ? "按对投委结论的影响优先级排序" : "Ranked by potential impact on the investment call"}</span>
           </div>
           {more > 0 ? (
@@ -445,7 +446,7 @@ export function ProjectBriefSummary({
                   </div>
                   <div className="muted-copy" style={{ fontSize: 12.5, lineHeight: 1.5, paddingLeft: 14 }}>{item.why}</div>
                   <div style={{ fontSize: 11.5, color: "var(--ink-muted)", paddingLeft: 14 }}>
-                    {zh ? "下一步缺口：" : "Missing: "}{item.missing}
+                    {zh ? "下一步缺口：" : "Next step · "}{item.missing}
                   </div>
                 </div>
                 <button
@@ -600,10 +601,12 @@ export function ProjectBriefSummary({
 
           {!hasConsensus ? (
             <div className="brief-no-valuation" style={{ marginTop: 12, padding: "10px 12px", borderRadius: 10, background: "var(--bg-subtle)", fontSize: 12.5, lineHeight: 1.55 }}>
-              <strong style={{ color: "var(--ink-primary)" }}>{zh ? "缺依据，不出估值" : "No valuation without evidence"}</strong>
-              <div style={{ color: "var(--ink-secondary)", marginTop: 2 }}>{reportedOnly ? (zh?"仅展示披露数据，不将季度或累计收入年化为 ARR。":"Quarterly and year-to-date figures are not ARR.")
+              <strong style={{ color: "var(--ink-primary)" }}>{zh ? "缺依据，不出估值" : "Valuation range withheld"}</strong>
+              <div style={{ color: "var(--ink-secondary)", marginTop: 2 }}>{incomeConflict || conflictMetrics.has("revenue") ? (zh ? "收入数据存在口径差异，待核对" : "Resolve the conflicting revenue figures")
+                : reportedOnly ? (zh?"仅展示披露数据，不将季度或累计收入年化为 ARR。":"Quarterly and year-to-date figures are not ARR.")
                 : sourcePre && sourcePre.currency!==currency ? (zh?"报价与基金币种不同，未计入模型。":"The foreign-currency ask is not used in the model.")
-                : incomeConflict ? (zh ? "收入数据存在口径差异，待核对" : "Resolve the conflicting revenue figures")
+                : sourceRound && valuation?.transactionSources?.roundRaiseAmount?.kind==="assumption"
+                  ? (zh ? "材料披露的整轮金额仅供核对，未计入估值模型。" : "The reported round is for reference only and is excluded from the model.")
                 : grounding.missing.filter((m) => !/报价|ask/.test(m)).join(zh ? "、" : ", ") || (zh ? "模型区间不可用" : "Model range unavailable")}</div>
             </div>
           ) : null}
@@ -624,7 +627,7 @@ export function ProjectBriefSummary({
               <strong className="bento-subtile-val">{data.deal.sector || "—"}</strong>
               <span className="bento-subtile-sub">{outOfEarlyScope ? (zh ? "不套早期模板" : "Outside template")
                 : excluded ? (zh ? "不符合基金条件" : "Mandate exclusion")
-                : data.deal.fundFit === "pass" ? (zh ? "符合策略" : "Fit") : (zh ? "待确认" : "Check")}</span>
+                : data.deal.fundFit === "pass" ? (zh ? "符合策略" : "Meets mandate rules") : (zh ? "待确认" : "Check mandate")}</span>
             </div>
           </div>
         </SpotlightSurface>

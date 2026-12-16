@@ -8,7 +8,7 @@ const requestStatus: Record<DrlStatus, [string, string]> = {
 };
 export const coverageHelp = (zh: boolean) => zh
   ? "引用覆盖率按有证据的初筛项权重计算。上会完整性按九个上会议题的完成数计算。两者均不代表事实核实率。"
-  : "Coverage measures rubric weight with citations. Readiness counts completed IC sections out of nine. Neither measures verification.";
+  : "Citation coverage shows the share of weighted criteria supported by a source. Readiness tracks completed sections of the investment memo. Figures still require verification.";
 
 export function reviewStatus(subject: JudgmentSubjectDto | undefined, zh: boolean): string {
   if (subject && !subject.open) return zh ? "冲突已关闭" : "Conflict closed";
@@ -25,15 +25,15 @@ export function riskReview(r: RiskDto, dd: DdWorkflowDto, zh: boolean) {
   const subject = dd.judgment?.find(s => s.key === key);
   const mitigation = r.mitigations.length
     ? zh ? `缓释生效 ${r.mitigations.filter(m => m.effective).length}/${r.mitigations.length}` : `${r.mitigations.filter(m => m.effective).length}/${r.mitigations.length} mitigations effective`
-    : zh ? "尚无缓释措施" : "No mitigations";
+    : zh ? "尚无缓释措施" : "No mitigation recorded";
   return [subject || key?.startsWith("conflict:") ? reviewStatus(subject, zh) : "", mitigation].filter(Boolean).join(" · ");
 }
 
 export function reviewRecord(s: JudgmentSubjectDto, zh: boolean) {
   const stale = s.open && (newerFigures(s).length > 0 || (s.latest?.status !== "verified" && s.latest?.evidenceWithdrawn));
-  const note = noteSummary(s.latest, zh) + (s.latest?.createdAt.endsWith("Z") ? " UTC" : "");
+  const note = noteSummary(s.latest, zh) + (zh && s.latest?.createdAt.endsWith("Z") ? " UTC" : "");
   const by = s.latest && /^(分析师|analyst|gp|local-user)$/i.test(s.latest.author.trim())
-    ? (zh ? "（仅记录角色，个人署名缺失）" : " (role only, no individual name)") : "";
+    ? (zh ? "（仅记录角色，个人署名缺失）" : " (role only)") : "";
   return (stale ? (zh ? "依据已变，以下为历史记录，需重新核实。 " : "Evidence changed. Recheck this prior record. ") : "") + note + by;
 }
 
@@ -44,7 +44,7 @@ function requests(dd: DdWorkflowDto, zh: boolean) {
     if (id) links.set(id, [...(links.get(id) ?? []), subjectTitle(subject, zh)]);
   }
   const lines = [...dd.requests]
-    .sort((a, b) => Number(links.has(b.id)) - Number(links.has(a.id)) || a.priority.localeCompare(b.priority))
+    .sort((a, b) => Number(links.has(b.id)) - Number(links.has(a.id)) || Number(b.source === "conflict") - Number(a.source === "conflict") || a.priority.localeCompare(b.priority))
     .map(r => {
       const linked = links.get(r.id)?.join(" / ");
       return [r.priority, requestStatus[r.status][zh ? 0 : 1], (zh ? r.titleZh : r.titleEn) || r.titleZh || r.titleEn,
@@ -124,6 +124,6 @@ export function memoSections(dd: DdWorkflowDto | null | undefined, draft: Valuat
   return [
     { heading: zh ? "报价敏感性 · 待核对" : "Ask sensitivity · for review", lines: draft ? ratioNotes(draft, zh) : [] },
     { heading: zh ? "决策树压力测试" : "Decision stress test", lines: decision ? decisionNotes(decision, zh) : [] },
-    { heading: zh ? "补件与关联判断" : "Requests and linked judgments", lines: dd ? requests(dd, zh) : [] },
+    { heading: zh ? "补件与关联判断" : "Document requests and review history", lines: dd ? requests(dd, zh) : [] },
   ].filter(s => s.lines.length);
 }

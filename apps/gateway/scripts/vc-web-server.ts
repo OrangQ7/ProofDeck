@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import {reviewDocument} from "../src/modules/vc-screening/ai-import.js";
+import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
@@ -79,7 +80,7 @@ function buildRuntime(cfg?: WebRuntimeConfig) {
 
 function buildVisionParser(cfg?: WebRuntimeConfig) {
   if (!cfg || cfg.pdfVisionMode === "off" || cfg.provider === "local" || !cfg.apiKey) {
-    return createPdfVisionParserFromEnv();
+    return null;
   }
   process.env.NXCORE_VC_PDF_VISION = cfg.pdfVisionMode;
   return createPdfVisionParserFromEnv(
@@ -89,26 +90,59 @@ function buildVisionParser(cfg?: WebRuntimeConfig) {
   );
 }
 
-async function registerWorkspace(app: FastifyInstance, directory: string, demo: boolean) {
-  const RUNTIME_CONFIG_PATH = join(directory, "runtime-config.json");
+async function registerWorkspace(app: FastifyInstance, directory: string, demo: boolean, uk = false, web = false) {
+  if (web) app.addHook("onRequest", async (req, reply) => {
+    const path = req.routeOptions.url ?? "";
+    if ((path.startsWith("/v1/vc/intake/") && path !== "/v1/vc/intake/quick-triage") ||
+        path.endsWith("/external-dd") || (path.endsWith("/runtime-config") && req.method !== "GET")) {
+      return reply.code(403).send({error:"Feature requires desktop access"});
+    }
+  });
+  let revision=randomUUID();
   await mkdir(directory, { recursive: true });
   const { db, sqlite } = createDatabase(join(directory, "vc-web.sqlite"), MIGRATIONS_DIR);
   app.addHook("onClose", async () => sqlite.close());
   const filesService = new FilesService(db, directory);
   filesService.initializeCatalog();
 
+  sqlite.exec("CREATE TABLE IF NOT EXISTS web_followup (deal_id TEXT PRIMARY KEY REFERENCES deals(id) ON DELETE CASCADE, draft TEXT NOT NULL)");
+  app.get("/v1/vc/deals/:id/follow-up",async (req) => {
+    const id=(req.params as {id:string}).id;
+    return sqlite.prepare("SELECT draft FROM web_followup WHERE deal_id=?").get(id) ?? {draft:null};
+  });
+  app.put("/v1/vc/deals/:id/follow-up", async (req,reply) => {
+    const id=(req.params as {id:string}).id;
+    const draft=(req.body as {draft?:string})?.draft;
+    if(typeof draft !== "string" || draft.length>2000)return reply.code(400).send({error:"Invalid draft"});
+    if(!sqlite.prepare("SELECT id FROM deals WHERE id=? AND deleted_at IS NULL").get(id))return reply.code(404).send({error:"Deal not found"});
+    sqlite.prepare("INSERT INTO web_followup(deal_id,draft) VALUES(?,?) ON CONFLICT(deal_id) DO UPDATE SET draft=excluded.draft").run(id,draft);
+    return {draft};
+  });
   const repository = new VcScreeningRepository(sqlite);
-  repository.ensureDefaultFund();
+  const { created, fundId } = repository.ensureDefaultFund();
+  // Never change an existing fund's currency or its saved screening rules.
+  const geography = uk ? "United Kingdom" : "China";
+  const actor = "Demo Analyst";
+  const rubrics = new VcRubricService(sqlite);
+  if (created && (demo || uk)) {
+    if (uk) sqlite.prepare("UPDATE funds SET name=?, base_currency=? WHERE id=?")
+      .run("Sample UK seed fund", "GBP", fundId);
+    rubrics.updateFund({
+      thesis: uk ? "Illustrative UK seed fund investing GBP 1–2m in B2B AI businesses." : "Illustrative mandate: Seed-stage B2B AI in China, USD 1–2M per deal.",
+      targetStages: ["Seed"], targetSectors: ["B2B AI"], targetGeographies: [geography],
+      checkSizeMin: 1_000_000, checkSizeMax: 2_000_000, defaultCheckSize: demo ? 1_500_000 : null,
+      hardExclusions: [], actor: demo ? actor : "system",
+    });
+  }
+  // Published rubrics snapshot the mandate. Build them only after its first configuration.
+  rubrics.ensureTemplates();
 
-  let runtimeCfg: WebRuntimeConfig = demo ? { provider: "local", pdfVisionMode: "off" } : await readFile(RUNTIME_CONFIG_PATH, "utf8")
-    .then((text) => JSON.parse(text) as WebRuntimeConfig)
-    .catch(() => ({ provider: "local", pdfVisionMode: "auto" }));
-
-  const reserved = new Set<string>();
+  let runtimeCfg: WebRuntimeConfig = {provider:"local",pdfVisionMode:"off"};
+  const reserved = new Map<string, "uk" | "cn">();
   if (!demo) {
-    for (const name of ["Chengchuan-Seed.pdf", "Chengchuan-Finance.pdf"]) {
+    for (const name of ["Chengchuan-Seed.pdf", "Chengchuan-Finance.pdf", "Brackenfield-Seed.pdf", "Brackenfield-Finance.pdf"]) {
       const bytes = await readFile(join(EXAMPLES, name)).catch(() => null);
-      if (bytes) reserved.add(createHash("sha256").update(bytes).digest("hex"));
+      if (bytes) reserved.set(createHash("sha256").update(bytes).digest("hex"), name.startsWith("Brackenfield-") ? "uk" : "cn");
     }
   }
   const imports = new VcImportService(sqlite, filesService, reserved);
@@ -117,15 +151,14 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
   // Re-derive stored claims once per extractor version, so rule fixes (e.g. "58%" is not a customer count) reach saved deals.
   const reextracted = claims.reextractIfStale("system-reextract");
   if (reextracted) console.log(`Re-extracted claims for ${reextracted.deals} deals (extractor ${reextracted.version})`);
-  const rubrics = new VcRubricService(sqlite);
-  rubrics.ensureTemplates();
   imports.setEvidencePipeline(evidence);
-  if (!demo) imports.setPdfVisionParser(buildVisionParser(runtimeCfg));
+  if (!demo && !web) imports.setPdfVisionParser(buildVisionParser(runtimeCfg));
 
   const agent = new VcScreeningAgentService(sqlite, rubrics, buildRuntime(runtimeCfg));
   const workspace = new VcCompanyWorkspaceService(sqlite, repository, claims, evidence);
   const externalDd = new VcExternalDdService(sqlite, claims);
-  const intake = new VcIntakeService(directory, imports, claims, agent, workspace);
+  const intake = new VcIntakeService(directory, imports, claims, agent, workspace, web ? "" : undefined);
+  intake.requireReview=()=>Boolean(runtimeCfg.apiKey);
   const copilot = new VcCopilotService(sqlite, workspace, () => runtimeCfg);
   const analytics = new VcDealAnalyticsService(sqlite, workspace);
   const ddWorkflow = new VcDdWorkflowService(sqlite, workspace, analytics);
@@ -145,17 +178,11 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
       }
     });
   }
-  const actor = "Demo Analyst";
   let sampleId: string | undefined;
   if (demo) {
-    rubrics.updateFund({
-      thesis: "Illustrative mandate: Seed-stage B2B AI in China, USD 1–2M per deal.",
-      targetStages: ["Seed"], targetSectors: ["B2B AI"], targetGeographies: ["China"],
-      checkSizeMin: 1_000_000, checkSizeMax: 2_000_000, defaultCheckSize: 1_500_000,
-      hardExclusions: [], actor,
-    });
+    const example = uk ? "Brackenfield" : "Chengchuan";
     const { dealId } = imports.createCompanyDeal({
-      name: "澄川云服 · Chengchuan Cloud [DEMO]", stage: "Seed", sector: "B2B AI", geography: "China",
+      name: uk ? "Brackenfield Systems Ltd" : "澄川云服 · Chengchuan Cloud [DEMO]", stage: "Seed", sector: "B2B AI", geography,
       description: "Fictional field service software company for training only.",
       requestedCheckSize: 1_500_000, actor
     });
@@ -167,54 +194,111 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
       if (material.processingStatus !== "ready") throw new Error("Could not read the demo document.");
       claims.analyzeDeal(dealId, actor);
     };
-    await addPdf("Chengchuan-Seed.pdf");
+    await addPdf(example + "-Seed.pdf");
     const run = agent.create({ dealId, actor });
     await agent.execute(run.id, actor);
     ddWorkflow.addRequest(dealId, {
-      line: "financial", priority: "P0", title: "请提供 11 月订阅明细、合同与回款记录",
-      purpose: "逐户核对有效订阅，区分一次性实施费与经常性收入。"
+      line: "financial", priority: "P0", title: uk ? "Request the November subscription register and signed contracts" : "请提供 11 月订阅明细、合同与回款记录",
+      purpose: uk ? "Match each subscription to its contract and receipts. Exclude one-off implementation fees." : "逐户核对有效订阅，区分一次性实施费与经常性收入。"
     }, actor);
     workspace.updateNextAction(dealId, {
-      actor, nextAction: "核对订阅台账与已签合同，复核回款。", reason: "演示案例 · 初步尽调计划"
+      actor, nextAction: uk ? "Reconcile subscriptions with contracts and receipts." : "核对订阅台账与已签合同，复核回款。", reason: uk ? "Initial diligence plan" : "演示案例 · 初步尽调计划"
     });
     app.post("/v1/vc/deals/:id/demo-finance", async (req, reply) => {
       if ((req.params as {id: string}).id !== dealId) return reply.code(409).send({ message: "Reload the demo." });
-      await addPdf("Chengchuan-Finance.pdf");
+      await addPdf(example + "-Finance.pdf");
       const diff = workspace.company(dealId).conflicts.find(c => c.metricKey === "arr");
       if (diff) ddWorkflow.addRequest(dealId, {
-        line: "financial", title: "核对 11 月 ARR 的统计范围", conflictId: diff.id, priority: "P0"
+        line: "financial", title: uk ? "Reconcile November ARR with the contract register" : "核对 11 月 ARR 的统计范围", conflictId: diff.id, priority: "P0"
       }, actor);
       return { open: Boolean(diff) };
     });
   }
-  app.get("/v1/vc/runtime-config", async () => ({
-    provider: runtimeCfg.provider,
-    baseUrl: runtimeCfg.baseUrl ?? (runtimeCfg.provider === "openai" ? "https://api.openai.com/v1" : ""),
-    model: runtimeCfg.model ?? (runtimeCfg.provider === "openai" ? "gpt-6.1-terra" : runtimeCfg.provider === "anthropic" ? "claude-sonnet-4-6" : "local-evidence-constrained-v1"),
-    pdfVisionMode: runtimeCfg.pdfVisionMode,
-    hasApiKey: Boolean(runtimeCfg.apiKey),
-  }));
-  app.put("/v1/vc/runtime-config", async (req) => {
-    const body = req.body as Partial<WebRuntimeConfig>;
-    const next: WebRuntimeConfig = {
-      provider: body.provider === "openai" || body.provider === "anthropic" ? body.provider : "local",
-      apiKey: body.apiKey?.trim() ? body.apiKey.trim() : runtimeCfg.apiKey,
-      baseUrl: body.baseUrl?.trim() || (body.provider === "openai" ? "https://api.openai.com/v1" : undefined),
-      model: body.model?.trim() || (body.provider === "openai" ? "gpt-6.1-terra" : body.provider === "anthropic" ? "claude-sonnet-4-6" : undefined),
-      pdfVisionMode: body.pdfVisionMode === "all" || body.pdfVisionMode === "off" ? body.pdfVisionMode : "auto",
-    };
-    runtimeCfg = next;
-    await writeFile(RUNTIME_CONFIG_PATH, JSON.stringify(runtimeCfg, null, 2), "utf8");
-    agent.replaceRuntime(buildRuntime(runtimeCfg));
-    imports.setPdfVisionParser(buildVisionParser(runtimeCfg));
-    return {
-      provider: runtimeCfg.provider,
-      baseUrl: runtimeCfg.baseUrl ?? "",
-      model: runtimeCfg.model ?? "local-evidence-constrained-v1",
-      pdfVisionMode: runtimeCfg.pdfVisionMode,
-      hasApiKey: Boolean(runtimeCfg.apiKey),
-    };
-  });
+
+  // Paused credentials never enter the active runtime or a serialised response.
+  let paused: WebRuntimeConfig | undefined;
+  const publicConfig=()=>({revision,pausedModel:paused?.model,provider:runtimeCfg.provider,baseUrl:runtimeCfg.baseUrl??"",model:runtimeCfg.model??"local-evidence-constrained-v1",pdfVisionMode:runtimeCfg.pdfVisionMode,hasApiKey:Boolean(runtimeCfg.apiKey)})
+  app.get("/v1/vc/runtime-config",async()=>publicConfig())
+  app.put("/v1/vc/runtime-config",async(req,reply)=>{
+    const b=req.body as WebRuntimeConfig & {action?:string;revision?:string}
+    const version=revision
+    const stale=()=>reply.code(409).send({message:"模式已变更，请重新确认 · Mode changed. Check and retry."})
+    if(!b)return reply.code(400).send({message:"Missing configuration."})
+    if((b.action || b.revision!==undefined) && b.revision!==version)return stale()
+    let next:WebRuntimeConfig={provider:"local",pdfVisionMode:"off"}
+    let keep:WebRuntimeConfig|undefined
+    if(b.action==="pause"){
+      if(!runtimeCfg.apiKey)return stale()
+      keep=runtimeCfg
+    }else if(b.action==="resume"){
+      if(!paused?.apiKey)return stale()
+      next={...paused}
+    }else if(b.action || !["openai","anthropic","local"].includes(b.provider)){
+      return reply.code(400).send({message:"Invalid provider or action."})
+    }else if(b.provider!=="local"){
+      const baseUrl=(String(b.baseUrl||"").trim()||(b.provider==="openai"?"https://api.openai.com/v1":"https://api.anthropic.com")).replace(/\/+$/,"")
+      try{
+        const url=new URL(baseUrl)
+        if(url.username||url.password||url.search||url.hash||!(url.protocol==="https:"||(url.protocol==="http:"&&["127.0.0.1","localhost","[::1]"].includes(url.hostname))))throw Error()
+      }catch{return reply.code(400).send({message:"请使用 HTTPS 或本机地址 · Use HTTPS or loopback."})}
+      const same=runtimeCfg.provider===b.provider&&runtimeCfg.baseUrl===baseUrl
+      const apiKey=String(b.apiKey||"").trim()||(same?runtimeCfg.apiKey:"")
+      const model=String(b.model||"").trim()
+      if(!apiKey||!model||model.length>140||/[\r\n]/.test(apiKey))return reply.code(400).send({message:"请输入模型 ID 和该地址的密钥 · Enter a model and key for this endpoint."})
+      next={provider:b.provider,apiKey,baseUrl,model,pdfVisionMode:b.pdfVisionMode==="all"||b.pdfVisionMode==="auto"?b.pdfVisionMode:"off"}
+    }
+    if(next.apiKey&&(await intake.feishuStatus()).running)return reply.code(409).send({message:"请先停止飞书自动监听 · Stop the Feishu listener before enabling AI."})
+    if(version!==revision)return stale()
+    const runtime=buildRuntime(next),vision=buildVisionParser(next)
+    imports.clearReviews()
+    paused=keep
+    runtimeCfg=next
+    revision=randomUUID()
+    agent.replaceRuntime(runtime)
+    imports.setPdfVisionParser(vision)
+    return publicConfig()
+  })
+  if(!web&&!demo){
+    app.post("/v1/vc/intake/wechat/review-file",async(req,reply)=>{
+      if(!runtimeCfg.apiKey)return reply.code(409).send({error:"model_required"})
+      try{return await intake.reviewFile((req.body as {fullPath:string}).fullPath)}
+      catch{return reply.code(400).send({error:"cannot_read"})}
+    })
+    app.post("/v1/vc/imports/ai-review",{bodyLimit:140*1024*1024},async(req,reply)=>{
+      const input=req.body as {revision:string;filename:string;contentBase64:string}
+      const c=runtimeCfg
+      if(req.headers["x-proofdeck-client"]!=="vc-web"||!input||input.revision!==revision||!c.apiKey)return reply.code(409).send({message:"配置已更改，请重新选择文件 · Settings changed. Select files again."})
+      if(typeof input.filename!=="string"||input.filename.length>500||typeof input.contentBase64!=="string")return reply.code(400).send({error:"invalid"})
+      const signal=new AbortController()
+      reply.raw.on("close",()=>signal.abort())
+      const timeout=setTimeout(()=>signal.abort(),120000)
+      try{
+        const buffer=Buffer.from(input.contentBase64,"base64")
+        const {markdown,pagesFailed}=await imports.readForAI(input.filename,buffer)
+        if(c!==runtimeCfg)throw Error("changed")
+        const review=await reviewDocument(c,markdown,pagesFailed,signal.signal)
+        if(c!==runtimeCfg)throw Error("changed")
+        return imports.holdReview(input.filename,buffer,markdown,review)
+      }catch(e){
+        const code=e instanceof Error?e.message:""
+        if(e instanceof VcImportError&&e.code==="vc_demo_only")return reply.code(409).send({error:e.code,...e.details})
+        const map:Record<string,string>={
+          auth:"请核对密钥和权限 · Check key and permissions.",
+          rate:"配额或频率受限 · Check quota or rate limits.",
+          changed:"配置已变更 · Settings changed.",
+          invalid:"模型返回格式不完整 · Invalid model output.",
+          unreadable:"未读出正文。扫描件请检查 PDF 识图设置 · No readable text. Check PDF vision.",
+          pending_limit:"待确认材料过多 · Finish pending imports first."
+        }
+        return reply.code(422).send({message:signal.signal.aborted?"请求超时 · Request timed out.":map[code]||"请核对网络、模型和服务地址 · Check network, model and endpoint."})
+      }finally{clearTimeout(timeout)}
+    })
+    app.post("/v1/vc/imports/discard",async req=>{
+      const tickets=(req.body as {tickets:string[]})?.tickets
+      if(Array.isArray(tickets))for(const t of tickets)imports.discard(t)
+      return {ok:true}
+    })
+  }
   await app.register(vcScreeningRoutes(repository, imports, evidence, claims, rubrics, agent, workspace, (id, actor) => ddWorkflow.evidenceChanged(id, actor)));
   // Only this local web app supplies a display identity; never use the body as a reviewer.
   await app.register(vcMemoryRoutes(new VcInstitutionalMemoryService(sqlite), (req) =>
@@ -452,7 +536,7 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
 
 // Only this isolated Fastify instance can see the case database and its managed files.
 // Calls that would change the real pipeline, use external services or add files are excluded.
-async function newCase() {
+async function newCase(uk: boolean) {
   const dir = await mkdtemp(join(tmpdir(), "proofdeck-case-"));
   const api = Fastify({ logger: false });
   const close = async () => {
@@ -460,7 +544,7 @@ async function newCase() {
     await rm(dir, { recursive: true, force: true, maxRetries: 3 });
   };
   try {
-    const { sampleId } = await registerWorkspace(api, dir, true);
+    const { sampleId } = await registerWorkspace(api, dir, true, uk);
     await api.ready();
     return { api, close, sampleId };
   } catch (error) {
@@ -469,7 +553,8 @@ async function newCase() {
   }
 }
 
-function registerCaseProxy(app: FastifyInstance) {
+function registerCaseProxy(app: FastifyInstance, uk = false) {
+  const prefix = uk ? "/v1/demo/uk" : "/v1/demo";
   let active: Awaited<ReturnType<typeof newCase>> | undefined;
   // Serialize case operations so a double click, another tab, or a reset during PDF
   // rendering never observes half a seed or closes a database still in use.
@@ -480,23 +565,23 @@ function registerCaseProxy(app: FastifyInstance) {
     return result;
   }
   app.addHook("onClose", async () => { await tail; await active?.close(); });
-  app.post("/v1/demo/open", async () => enqueue(async () => {
-    active ??= await newCase();
+  app.post(prefix + "/open", async () => enqueue(async () => {
+    active ??= await newCase(uk);
     return { dealId: active.sampleId };
   }));
-  app.post("/v1/demo/reset", async (req, reply) => enqueue(async () => {
+  app.post(prefix + "/reset", async (req, reply) => enqueue(async () => {
     const body = req.body as { dealId?: string } | null;
     if (!active || !body?.dealId || body.dealId !== active.sampleId) {
       return reply.code(409).send({ message: "Demo changed. Reload the page." });
     }
     const previous = active;
-    active = await newCase();
+    active = await newCase(uk);
     await previous.close().catch(() => console.warn("Could not clean up the previous demo directory."));
     return { dealId: active.sampleId };
   }));
-  app.all("/v1/demo/vc/*", async (req, reply) => enqueue(async () => {
+  app.all(prefix + "/vc/*", async (req, reply) => enqueue(async () => {
     if (!active) return reply.code(409).send({ message: "Reopen the demo to continue." });
-    const url = req.url.replace(/^\/v1\/demo\/vc\//, "/v1/vc/");
+    const url = "/v1" + req.url.slice(prefix.length);
     const result = await active.api.inject({
       url, method: req.method as "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
       headers: { "x-proofdeck-actor": "Demo%20Analyst" },
@@ -508,7 +593,7 @@ function registerCaseProxy(app: FastifyInstance) {
   }));
 }
 
-export async function buildServer(directory = DATA_DIR) {
+export async function buildServer(directory = DATA_DIR, uk = false, web = false) {
   const app = Fastify({ logger: false });
   // Guard local API against cross-site browser CSRF and unauthorized local processes.
   const apiToken = process.env.PROOFDECK_API_TOKEN?.trim() || null;
@@ -531,12 +616,13 @@ export async function buildServer(directory = DATA_DIR) {
   });
   app.get("/health", async () => ({ ok: true, service: "everroom-vc-gateway" }));
   registerCaseProxy(app);
-  await registerWorkspace(app, directory, false);
+  registerCaseProxy(app, true);
+  await registerWorkspace(app, directory, false, uk, web);
   return app;
 }
 
-export async function main() {
-  const app = await buildServer();
+export async function main(uk = false) {
+  const app = await buildServer(DATA_DIR, uk);
   const shutdown = () => { void app.close().finally(() => process.exit(0)); };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);

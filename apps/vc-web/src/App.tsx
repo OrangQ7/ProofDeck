@@ -1,4 +1,10 @@
-import { DemoChoice, useDemoChoice } from "./components/DemoCase";
+import { ModelStrip } from "./components/ModelStrip";
+import { AiReview } from "./components/AiReview";
+import type { RuntimeConfigDto } from "./api";
+import { webTrial,inDemo } from "./case-mode";
+import { TrialNotice } from "./components/WebStart";
+import { initialLocale } from "./case-mode";
+import { DemoLink, DemoChoice, useDemoChoice } from "./components/DemoCase";
 import { BarChart3, BookMarked, Briefcase, GitCompare, Globe, Inbox, Keyboard, Layers, Plus, Search, Settings, Upload, User } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -38,7 +44,7 @@ type VerdictFilter = "all" | "priority" | "watch" | "reject" | "unscreened";
 
 function readUrlState() {
   const params = new URLSearchParams(window.location.search);
-  const lang = params.get("lang") === "en" ? "en" : "zh";
+  const lang = initialLocale;
   const sec = params.get("section");
   const section: NavSection = sec === "memory" || sec === "settings" || sec === "portfolio" ? sec : "deals";
   const dealId = params.get("deal") || null;
@@ -70,6 +76,7 @@ export function App() {
   useEffect(() => {
     if (receipt && receipt.dealId !== selectedDealId) setReceipt(null);
   }, [receipt, selectedDealId]);
+  const [batch,setBatch]=useState<{files:File[];rt:RuntimeConfigDto}|null>(null)
   const [importModal, setImportModal] = useState<{ files: File[]; preview: ProfilePreview | null } | null>(null);
   const [meeting, showMeeting] = useState(false);
   const [intakeOpen, setIntakeOpen] = useState(false);
@@ -116,7 +123,8 @@ export function App() {
   useEffect(() => {
     const existingTab = new URLSearchParams(window.location.search).get("tab");
     const params = new URLSearchParams();
-    if (locale !== "zh") params.set("lang", locale);
+    params.set("lang", locale);
+    document.documentElement.lang = locale === "zh" ? "zh-CN" : "en-GB";
     if (section !== "deals") params.set("section", section);
     if (selectedDealId && section === "deals") {
       params.set("deal", selectedDealId);
@@ -158,7 +166,7 @@ export function App() {
   }, [loadDeals]);
 
   const handleDeckFiles = async (files: File[]) => {
-    if (!files.length || readingDeck || importModal) return;
+    if (!files.length || readingDeck || importModal || batch) return;
     const zh = locale === "zh";
     const issue = validateMaterials(files, zh);
     setImportIssue(issue);
@@ -166,12 +174,21 @@ export function App() {
     const file = files[0];
     setReadingDeck(true);
     try {
+      if(!webTrial&&!inDemo){
+        const rt=await vcApi.runtimeConfig()
+        if(rt.hasApiKey&&rt.provider!=="local"){
+          if(files.length>40){setImportIssue(zh?"请每批选择不超过 40 份材料。":"Select up to 40 files per batch.");return}
+          setBatch({rt,files});return
+        }
+      }
       if (!(await confirmPdfVisionIfNeeded(files, locale))) return;
       const preview = await vcApi.previewProfile(file);
       setImportModal({ files, preview: sanitizePreview(preview, file.name) });
     } catch (err) {
       if (err instanceof ApiRequestError && err.kind === "demo") {
-        location.assign(locale === "zh" ? "/demo" : "/demo?lang=en");
+        const demo = new URLSearchParams({ lang: locale });
+        if (err.demoCase) demo.set("case", err.demoCase);
+        location.assign("/demo?" + demo);
         return;
       }
       const unreadable = err instanceof ApiRequestError && err.status === 422;
@@ -226,7 +243,7 @@ export function App() {
       </a>
       <aside className="rail">
         <div className="rail-brand" translate="no">
-          <span className="rail-mark" aria-hidden="true">PD</span>
+          <span className="rail-mark" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 20V5h10a5 5 0 010 10H9M9 9v11"/><path d="M13 10l2 2 5-6" stroke="#76eed0"/></svg></span>
           <span>{t(locale, "brand")}</span>
         </div>
 
@@ -289,9 +306,7 @@ export function App() {
             <button className="demo-restore" type="button" onClick={() => setDemoHidden(false)}>
               {locale === "zh" ? "显示演示入口" : "Show demo link"}
             </button>
-          ) : !firstVisit && <a className="demo-restore" href={locale === "zh" ? "/demo" : "/demo?lang=en"}>
-            <BookMarked size={14}/> {locale === "zh" ? "体验演示案例" : "Explore demo"}
-          </a>}
+          ) : !firstVisit && <DemoLink small zh={locale==="zh"}/>}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, fontSize: 12, color: "var(--ink-secondary)" }}>
             {editingActor ? (
               <form
@@ -349,6 +364,7 @@ export function App() {
       </aside>
 
       <main id="main-content" className="main">
+        {webTrial && <TrialNotice zh={locale==="zh"}/>}
         {section === "deals" && comparing && compareIds.length >= 2 ? (
           <DealCompareView
             locale={locale}
@@ -374,9 +390,9 @@ export function App() {
           >
             <header className="page-head">
               <div>
-                <h1 className="page-title">{t(locale, "navDeals")}</h1>
+                <h1 className="page-title">{firstVisit && webTrial ? (locale==="zh" ? "项目尽调" : "Deal review") : t(locale, "navDeals")}</h1>
                 <div className="ws-sub tabular">
-                  {!loaded ? null : firstVisit ? (locale === "zh" ? "从一个案例开始，或直接导入自己的材料。" : "Try a case or start with your own documents.") : locale === "zh"
+                  {!loaded ? null : firstVisit ? (locale === "zh" ? "从材料原文到投委会简报。" : "Review source documents and prepare an investment memo.") : locale === "zh"
                     ? `${counts.all} 个在看 · ${counts.priority} 个重点跟进 · ${counts.openConflicts} 项待核实冲突 · 拖入材料可建档或补件`
                     : `${counts.all} deals · ${counts.priority} priority · ${counts.openConflicts} open conflicts · Drop files to create or update a deal`}
                 </div>
@@ -401,7 +417,7 @@ export function App() {
                   onClick={() => setIntakeOpen(true)}
                 >
                   <Inbox size={15} />
-                  {locale === "zh" ? "微信 / 飞书收件箱" : "WeChat / Feishu Intake"}
+                  {locale === "zh" ? "材料收件箱" : "Document inbox"}
                 </button>
                 <button
                   type="button"
@@ -413,6 +429,7 @@ export function App() {
                 </button>
               </div>
             </header>
+            {!webTrial&&!inDemo&&<ModelStrip zh={locale==="zh"} locked={readingDeck||!!batch||!!importModal||intakeOpen} />}
 
             {deals.length >= 2 && showOverview ? (
               <section className="overview-tray panel-reveal" aria-label={locale === "zh" ? "组合分析概览" : "Portfolio analytics overview"}>
@@ -511,7 +528,7 @@ export function App() {
                         ? t(locale, "dropActive")
                         : t(locale, "dropTitle")}
                   </div>
-                  <div className="dropbar-hint">{t(locale, "dropHint")}</div>
+                  <div className="dropbar-hint">{webTrial?t(locale,"dropHint"):locale==="zh"?"AI 可跨公司分组 · 本地模式一次一个项目 · PDF / PPTX / XLSX / DOCX / CSV / MD / TXT":"AI groups multiple companies. Local handles one deal · PDF, PPTX, XLSX, DOCX, CSV, MD, TXT"}</div>
                 </div>
               </div>
               <button
@@ -672,7 +689,7 @@ export function App() {
 
       {meeting && <PipelineMeeting deals={visibleDeals} zh={locale==="zh"} onClose={()=>showMeeting(false)} />}
       {intakeOpen ? (
-        <ChannelIntakeModal
+        <ChannelIntakeModal onReview={files=>{setIntakeOpen(false);void handleDeckFiles(files)}}
           locale={locale}
           onClose={() => { setIntakeOpen(false); void loadDeals(); }}
           onImportedDeal={async (dealId) => {
@@ -684,6 +701,13 @@ export function App() {
         />
       ) : null}
 
+      {batch&&<AiReview batch={batch} zh={locale==="zh"} close={()=>setBatch(null)} deals={deals} created={async (dealId,result)=>{
+        await loadDeals()
+        if(!dealId)return
+        setComparing(false);setSection("deals");setImportIssue(null)
+        setInitialDealTab(result&&incompleteImport(result)?"evidence":"brief")
+        setReceipt(result?{dealId,result}:null);setSelectedDealId(dealId)
+      }}/>}
       {importModal ? (
         <ImportModal
           locale={locale}

@@ -1,5 +1,8 @@
+import { ModelStrip } from "./ModelStrip";
 import { metricEvidence } from "../metric-evidence";
-import { inDemo } from "../case-mode";
+import {AiReview,SavedReviews} from "./AiReview";
+import type {RuntimeConfigDto} from "../api";
+import { inDemo, financeDocument, ukDemo, webTrial } from "../case-mode";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -50,6 +53,7 @@ import { DdWorkflowPanel } from "./DdWorkflowPanel";
 import { ProjectBriefSummary } from "./ProjectBriefSummary";
 import { RubricMatrixPanel } from "./RubricMatrixPanel";
 import { criterionLabel, formatNativeMoney, decodeEntities, formatFigure, geoLabel, materialMeta, metricLabel, noteTagLabel, sourceLabel, stageLabel } from "../text";
+import { conflictSummary } from "../judgment-display";
 import { outsideEarlyTemplate } from "../stage-scope";
 import { dashboardDealView, isOfflineScreen } from "../brief-priorities";
 import { chequeGrounded } from "../transaction-display";
@@ -102,6 +106,36 @@ function readInitialTab(): DetailTab {
   return param && (VALID_TABS as readonly string[]).includes(param) ? (param as DetailTab) : "brief";
 }
 
+// Compare the original, independently sourced values. Only compare amounts
+// for the same period and unit, without choosing a winner or estimating FX.
+function demoArr(data: CompanyWorkspace) {
+  const diff=data.conflicts.find(c=>c.metricKey==="arr" && c.periodLabel==="2026-11");
+  if(!diff)return null;
+  const term=(name:string)=>diff.members.find(m=>m.normalizedUnit===(ukDemo?"GBP/year":"USD/year")
+    && m.normalizedValueNumeric!=null && m.evidence[0]?.materialTitle===name);
+  const founder=term(ukDemo?"Brackenfield-Seed.pdf":"Chengchuan-Seed.pdf");
+  const finance=term(financeDocument);
+  if(!founder||!finance)return null;
+  const gap=Math.abs(founder.normalizedValueNumeric!-finance.normalizedValueNumeric!);
+  const exact=(n:number)=>(ukDemo?"£":"$")+n.toLocaleString("en-GB");
+  return {founder,finance,gap,exact,delta:exact(gap)};
+}
+
+function ArrComparison({ data, inspect, zh }: { zh:boolean; data: CompanyWorkspace; inspect: (id: string)=>void }) {
+  const comparison=demoArr(data);
+  if(!comparison)return null;
+  const {founder,finance,gap,exact}=comparison;
+  return <section className="uk-compare" aria-label={zh?"11 月 ARR 口径核对":"November ARR reconciliation"}>
+    {[founder,finance].map((m,i) => <button key={m.id} type="button" onClick={()=>inspect(m.evidence[0]!.id)}>
+      <span>{zh ? (i?"已匹配签约合同":"创始人年化口径") : i ? "Matched to contracts" : "Founder’s annualised figure"}</span>
+      <strong>{exact(m.normalizedValueNumeric!)}</strong>
+      <small>{zh ? (i?"财务说明":"路演材料") : i ? "Finance note" : "Seed deck"} · p.{m.evidence[0]!.locationValue} ↗</small>
+    </button>)}
+    <div><span>{zh?"11 月待核差额":"November ARR to reconcile"}</span><strong>{exact(gap)}</strong>
+    <small>{zh?"上会前逐户核对合同编号。":"Request missing contract references before committee review."}</small></div>
+  </section>;
+}
+
 export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBack, onMutated }: DealWorkspaceProps) {
   const [data, setData] = useState<CompanyWorkspace | null>(null);
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
@@ -118,6 +152,19 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
   const [decisionResult, setDecisionResult] = useState<"proceed" | "watch" | "reject" | "">("");
   const [decisionReason, setDecisionReason] = useState("");
   const [promoteMemory, setPromoteMemory] = useState(false);
+  const [question,setQuestion] = useState<string|null>(null);
+  const [savedQuestion,setSavedQuestion] = useState<string|null>(null);
+  const [questionReady,setQuestionReady] = useState(false);
+  const [savingQuestion,setSavingQuestion] = useState(false);
+  const [questionError,setQuestionError] = useState(false);
+  useEffect(()=>{
+    let current=true;
+    setQuestion(null); setSavedQuestion(null); setQuestionReady(false); setQuestionError(false);
+    vcApi.followup(dealId).then(({draft})=>{
+      if(current){setQuestion(draft);setSavedQuestion(draft);setQuestionReady(true)}
+    }).catch(()=>{if(current)setQuestionError(true)});
+    return ()=>{current=false};
+  },[dealId]);
   const [memoOpen, setMemoOpen] = useState(false);
   const [checklist, setChecklist] = useState<DdChecklistItemDto[]>([]);
   const [notes, setNotes] = useState<PartnerNote[]>([]);
@@ -261,6 +308,15 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
     return data.evidence.find((e) => e.id === drawerEvidenceId) ?? null;
   }, [data, drawerEvidenceId]);
 
+  useEffect(()=>{
+    const url=new URL(location.href);
+    if(!ukDemo||url.searchParams.get("source")!=="nov")return;
+    const point=data?.mrrHistory?.find(p=>p.period==="2026-11");
+    if(!point)return;
+    setDrawerEvidenceId(point.evidenceId);
+    url.searchParams.delete("source");
+    history.replaceState(null,"",url)
+  },[data]);
   const runExternalDd = async () => {
     const companyLabel = data?.deal.companyName ?? dealId;
     const confirmed = window.confirm(
@@ -322,11 +378,12 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
       setMetricPulseKey(k => k + 1);
       setTab("evidence");
     } catch {
-      setStatusMsg(locale === "zh" ? "无法添加财务说明，请刷新页面后重试。" : "Reload the demo and try adding the note again.");
+      setStatusMsg(locale === "zh" ? webTrial?"无法加入财务说明，请重新打开演示。":"无法添加财务说明。请检查服务状态，或点击顶部「打开独立离线案例」。" : "Reload the demo and try adding the note again.");
     } finally { setBusy(false); }
   };
 
-  const handleUploadFiles = async (files: File[], replaceFailedId?: string) => {
+  const [batch,setBatch]=useState<{rt:RuntimeConfigDto;files:File[];replaceFailedId?:string}|null>(null)
+  const handleUploadFiles = async (files: File[], replaceFailedId?: string, reviewed?:string) => {
     if (!files.length || busy) return;
     const issue = validateMaterials(files, locale === "zh");
     setReceipt(undefined);
@@ -334,7 +391,15 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
     if (issue) { setStatusMsg(issue); return; }
     setBusy(true);
     try {
-      if (!(await confirmPdfVisionIfNeeded(files, locale))) return;
+      if(!webTrial&&!inDemo){
+        const rt=await vcApi.runtimeConfig()
+        if(reviewed&&rt.revision!==reviewed){setStatusMsg(locale==="zh"?"配置已更改，请重试。":"Settings changed. Try again.");return}
+        if(!reviewed&&rt.hasApiKey&&rt.provider!=="local"){
+          if(files.length>40){setStatusMsg(locale==="zh"?"每批最多 40 份。":"Choose up to 40 files.");return}
+          setBatch({rt,files,replaceFailedId});return
+        }
+      }
+      if (!reviewed&&!(await confirmPdfVisionIfNeeded(files, locale))) return;
       const result = await importMaterials(vcApi, dealId, files, false, undefined, replaceFailedId);
       setReceipt(result);
       if (incompleteImport(result)) setEvidenceMode("materials");
@@ -385,6 +450,24 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
     );
   }
 
+  const zh = locale === "zh";
+  const hasFinance = inDemo && materials.some(m=>m.title===financeDocument);
+  const novemberPoint = data.mrrHistory?.find(p=>p.period==="2026-11");
+  const comparison = hasFinance ? demoArr(data) : null;
+  const gapOpen = !!comparison;
+  const defaultDraft = comparison ? (zh
+    ? "请按客户列明 11 月尚未匹配的 "+comparison.delta+" 年化订阅收入，并提供对应的合同编号及续签记录。"
+    : "Could you reconcile the "+comparison.delta+" November ARR gap by account and share the signed renewals?") : "";
+  const editedDraft = question ?? defaultDraft;
+  const previewQuestion = async () => {
+    if (!questionReady || savingQuestion) return;
+    setSavingQuestion(true);
+    try {
+      const {draft}=await vcApi.saveFollowup(dealId,editedDraft.trim());
+      setQuestion(draft);setSavedQuestion(draft);setQuestionError(false);setMemoOpen(true);
+    } catch {setQuestionError(true)}
+    finally {setSavingQuestion(false)}
+  };
   const deal = data.deal;
   const rank = computeRankingScore(deal);
   const primaryEvidence = data.evidence.filter((e) => !e.publicLead && !e.disabledAt);
@@ -402,14 +485,11 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
     .slice(0, 4);
 
   const followUps = [
+    ...(savedQuestion ? [savedQuestion] : []),
     ...data.conflicts.map((c) => {
       const mName = metricLabel(c.metricKey, locale === "zh");
       const pName = c.periodLabel === "unspecified" ? (locale === "zh" ? "未注明期间" : "unspecified period") : c.periodLabel;
-      const vals = c.members.map((m) => {
-        if (m.normalizedValueNumeric == null) return m.claimText.slice(0, 24);
-        const unit = m.normalizedUnit ?? "";
-        return formatFigure(`${m.normalizedValueNumeric} ${unit}`.trim(), locale === "zh");
-      }).join(locale === "zh" ? " 与 " : " vs ");
+      const vals = conflictSummary(c, locale === "zh", false, locale === "zh" ? " 与 " : " vs ");
       return locale === "zh"
         ? `请核实 ${mName}（${pName}）在不同材料中的口径差异：${vals}`
         : `Clarify conflicting ${mName} (${pName}) figures across materials: ${vals}.`;
@@ -417,8 +497,8 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
     ...new Set(
       (outsideEarlyTemplate(deal) ? [] : latestRun?.criteria ?? [])
         .filter((c) => c.rawScore === null)
-        .flatMap((c) => c.missingInformation.some((m) => /^[a-z0-9_]+$/.test(m))
-          ? [locale === "zh" ? `请提供能说明“${criterionLabel(c.label, true)}”的材料` : `Please share material on: ${c.label}`]
+        .flatMap((c) => c.missingInformation.some((m) => /^[a-z0-9_]+$/.test(m) || (!zh && /[\u3400-\u9fff]/.test(m)))
+          ? [locale === "zh" ? `请提供能说明“${criterionLabel(c.label, true)}”的材料` : `Please share supporting materials for ${criterionLabel(c.label,false)}.`]
           : c.missingInformation)
     ),
   ].slice(0, 8);
@@ -456,7 +536,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
           : deal.suggestedResult === "reject"
             ? isOfflineScreen(deal.model) ? (locale === "zh" ? "基金条件不匹配" : "Mandate mismatch") : locale === "zh" ? "拒绝" : "Reject"
             : deal.suggestedResult === "check_only"
-              ? locale === "zh" ? "仅抽取与核对" : "Extract & check only"
+              ? locale === "zh" ? "仅抽取与核对" : "Evidence review"
               : locale === "zh" ? "待初筛" : "Pending";
 
   const verdictClass =
@@ -471,21 +551,8 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
           : "pill-neutral";
 
   return (
-    <div className="workspace">
-      {inDemo && (
-        <section className="demo-path" aria-label={locale === "zh" ? "案例操作" : "Demo actions"}>
-          <p>{materials.some(m => m.title === "Chengchuan-Finance.pdf")
-            ? data.conflicts.some(d => d.metricKey === "arr")
-              ? (locale === "zh" ? "ARR 口径待核对。财务只计入可匹配合同的订阅，差额仍需逐户核实。" : "Finance counts only subscriptions matched to contracts. Reconcile the two ARR bases before relying on a multiple.")
-              : (locale === "zh" ? "已加入财务说明。请检查来源、人工记录和待补材料。" : "Finance note added. Check the sources, review history and requests.")
-            : (locale === "zh" ? "点 MRR 月份查看 PDF 原页。先看估值，再加入财务说明，复核 ARR 口径。" : "Click an MRR point to see its PDF page. Review valuation, then add the finance note to reconcile ARR.")}</p>
-          <button type="button" className="btn-secondary" onClick={() => leaveValuation(() => setTab("valuation"))}>{locale === "zh" ? "估值试算" : "Valuation"}</button>
-          <button type="button" className="btn-secondary" onClick={() => leaveValuation(() => setTab("strategy"))}>{locale === "zh" ? "决策树" : "Decision tree"}</button>
-          {materials.some(m => m.title === "Chengchuan-Finance.pdf") ?
-            <button type="button" className="btn-primary" onClick={() => leaveValuation(() => setTab("dd"))}>{locale === "zh" ? "查看补件" : "Review requests"}</button> :
-            <button type="button" className="btn-primary" disabled={busy || refreshing} onClick={() => leaveValuation(() => void addFinanceNote())}>{locale === "zh" ? "加入财务说明" : "Add finance note"}</button>}
-        </section>
-      )}
+    <div className={"workspace"+(gapOpen&&tab==="evidence"?" has-gap":"")}>
+      {!webTrial&&!inDemo&&<ModelStrip zh={locale==="zh"} locked={busy||!!activeRun||!!batch||ddBusy}/>}
       <div className="ws-topbar">
         <button type="button" className="btn-secondary" onClick={() => leaveValuation(onBack)}>
           <ArrowLeft size={14} />
@@ -496,12 +563,12 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
             <MessageSquare size={14} />
             {locale === "zh" ? "项目 Copilot" : "Project Copilot"}
           </button>
-          {!inDemo && <button type="button" className="btn-secondary" disabled={ddBusy} onClick={() => void runExternalDd()}>
+          {!webTrial && !inDemo && <button type="button" className="btn-secondary" disabled={ddBusy} onClick={() => void runExternalDd()}>
             {ddBusy ? <Loader2 size={14} className="spin" /> : <Globe size={14} />}
             {ddBusy ? (locale === "zh" ? "检索公开线索…" : "Searching web…") : (locale === "zh" ? "查找公开来源" : "Find public sources")}
           </button>}
           {(
-            <button type="button" className="btn-secondary" disabled={!latestRun && data.evidence.length === 0} title={latestRun || data.evidence.length > 0 ? undefined : locale === "zh" ? "请先上传材料或运行初筛" : "Upload materials or run screening first"} onClick={() => setMemoOpen(true)}>
+            <button type="button" className="btn-secondary" disabled={!questionReady || savingQuestion || (!latestRun && data.evidence.length === 0)} title={latestRun || data.evidence.length > 0 ? undefined : locale === "zh" ? "请先上传材料或运行初筛" : "Upload materials or run screening first"} onClick={() => question!==null && question!==savedQuestion ? void previewQuestion() : setMemoOpen(true)}>
               <FileDown size={14} />
               {locale === "zh" ? "导出 IC 简报" : "Export IC Memo"}
             </button>
@@ -579,7 +646,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
             ) : null}
           </div>
           {isOfflineScreen(deal.model)
-            ? <p className="ws-reason">{locale === "zh" ? "本地规则仅用于提取和核对材料，投资结论待人工复核。" : "Local extraction and evidence checks only. Investment decisions require analyst review."}</p>
+            ? <p className="ws-reason">{locale === "zh" ? "规则仅用于提取和核对材料，投资结论待人工复核。" : "Rule-based extraction and evidence checks only. Investment decisions require analyst review."}</p>
             : deal.suggestionReason ? <p className="ws-reason">{deal.suggestionReason}</p> : null}
         </div>
 
@@ -641,6 +708,8 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
           </button>
         </div>
       )}
+      {batch&&<AiReview key={dealId} batch={batch} zh={locale==="zh"} close={()=>setBatch(null)} target={deal} attach={files=>handleUploadFiles(files,batch.replaceFailedId,batch.rt.revision)}/>}
+      {!!data.importReviews?.length&&<SavedReviews items={data.importReviews} zh={locale==="zh"}/>}
       {receipt && (
         <div className={incompleteImport(receipt) ? "banner-error import-issue" : "status-toast import-issue"} role={incompleteImport(receipt) ? "alert" : "status"}>
           <span>{importMessage(receipt, locale === "zh")}</span>
@@ -678,6 +747,32 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
           onOpen={(t) => { if (t !== tab) leaveValuation(() => setTab(t)); }} />
       </SlidingTabContainer>
 
+      {inDemo && (tab === "brief" || tab === "evidence") && (
+        hasFinance ? <>
+          <ArrComparison data={data} zh={zh} inspect={setDrawerEvidenceId}/>
+          <section className="demo-path" aria-label={zh ? "核对收入" : "Review revenue"}>
+            <p>{gapOpen
+              ? (zh ? "财务说明只计入能匹配合同的订阅。请按客户核对差额，回款情况仍待确认。" : "Finance matched only subscriptions with contract references. Reconcile the remaining accounts and check receipts separately.")
+              : (zh ? "已加入财务说明。请核对两份材料及补件记录。" : "Finance note added. Check both documents and the outstanding requests.")}</p>
+            <button type="button" className="btn-secondary" onClick={()=>setTab("dd")}>{zh?"查看补件":"Review requests"}</button>
+          </section>
+        </> : <section className="demo-path" aria-label={zh?"案例操作":"Demo actions"}>
+          <p>{zh?"先核对 11 月的月度经常性收入，再加入财务说明，对比两份材料的年化口径。":"Check November MRR in the deck, then add the finance note to compare the two ARR figures."}</p>
+          {novemberPoint && <button type="button" className="btn-secondary" onClick={()=>setDrawerEvidenceId(novemberPoint.evidenceId)}>{zh?"查看第 2 页":"View deck · p.2"}</button>}
+          <button type="button" className="btn-primary" disabled={busy || refreshing} onClick={()=>void addFinanceNote()}>{zh?"加入财务说明":"Add finance note"}</button>
+        </section>
+      )}
+      {(tab === "dd" || tab === "ic" || (gapOpen && tab === "evidence")) && (
+        <section className="followup">
+          <label htmlFor="founder-question">{zh?"给创始人的补件追问":"Follow-up for the founder"} <small>{zh?"草稿 · 不会发送":"Draft · Nothing is sent"}</small></label>
+          <textarea id="founder-question" value={editedDraft} rows={2} maxLength={2000} disabled={!questionReady || savingQuestion}
+            placeholder={zh?"写下尚待核实的问题…":"What do you still need to verify?"} onChange={e=>setQuestion(e.target.value)}/>
+          <div><span role="status">{questionError ? (zh?"追问读取或保存失败，请重试。":"Could not read or save. Please retry.") :
+            savedQuestion===editedDraft && editedDraft ? (zh?"已保存到该项目":"Saved to this deal") :
+            (zh?"保存后会写入简报。":"Save to include this question in the memo.")}</span>
+            <button className="btn-primary" disabled={!questionReady||savingQuestion||(!editedDraft.trim()&&!savedQuestion)} onClick={previewQuestion}>
+              {savingQuestion?"…":zh?"保存并预览简报":"Save & preview memo"}</button></div>
+        </section>)}
       {/* TAB 1: ONE-PAGE BRIEF */}
       {tab === "brief" ? (
         <>
@@ -1184,7 +1279,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
       {/* EXTERNAL PUBLIC LEADS (Unverified until human confirmation) */}
       {!inDemo && tab === "evidence" ? (
         <div className="brief-layout" style={{ marginTop: 16 }}>
-          <section className="panel">
+          {!webTrial && (<section className="panel">
             <div className="panel-head">
               <h2>{locale === "zh" ? "待评估公开线索（未核实）" : "Public Web Leads (Unverified)"}</h2>
               <button type="button" className="btn-secondary" disabled={ddBusy} onClick={() => void runExternalDd()}>
@@ -1234,8 +1329,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
                   ))}
               </div>
             )}
-          </section>
-
+          </section>)}
           <details className="panel" style={{ padding: "12px 18px" }}>
             <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 13, color: "var(--ink-muted)" }}>
               {locale === "zh" ? `机构尽调覆盖清单（${checklist.filter((c) => c.status === "covered").length}/${checklist.length} 项已覆盖 · 仅供核对）` : `Institutional DD coverage checklist (${checklist.filter((c) => c.status === "covered").length}/${checklist.length} covered)`}
@@ -1332,7 +1426,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
               ? (locale === "zh" ? "已载入本项目的风险登记、判断依据与补件状态。" : "Risk register, decision evidence and document status loaded.")
               : (locale === "zh" ? "尽调记录尚未载入，风险状态待确认。" : "Diligence records unavailable. Risk status pending.")}</span>
             {latestRun || data.evidence.some(e => !e.disabledAt && !e.publicLead) ? (
-              <button type="button" className="btn-secondary" onClick={() => setMemoOpen(true)}>
+              <button type="button" disabled={!questionReady || savingQuestion} className="btn-secondary" onClick={() => question!==null && question!==savedQuestion ? void previewQuestion() : setMemoOpen(true)}>
                 <FileDown size={14} />
                 {locale === "zh" ? "导出 IC 简报" : "Export IC Memo"}
               </button>
@@ -1541,6 +1635,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
 
         {memoOpen && (latestRun || data.evidence.length > 0) ? (
           <IcMemoModal
+            followup={savedQuestion ?? ""}
             locale={locale}
             data={data}
             run={latestRun ?? null}
@@ -1594,6 +1689,22 @@ function ToolsMenu({ locale, active, onOpen, termsAlert, criteriaCount }: { loca
   const zh = locale === "zh";
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(!open)return;
+    const button=ref.current?.querySelector("button");
+    const menu=ref.current?.querySelector<HTMLElement>('[role="menu"]');
+    if(!menu||!button)return;
+    const position=()=>{
+      const rect=button.getBoundingClientRect();
+      const h=menu.offsetHeight;
+      menu.style.left=Math.max(12,Math.min(rect.left,innerWidth-menu.offsetWidth-14))+"px";
+      menu.style.top=Math.max(8,Math.min(rect.bottom+h+12>innerHeight ? rect.top-h-10 : rect.bottom,innerHeight-h-14))+"px";
+    };
+    position();
+    window.addEventListener("scroll",position,true);
+    window.addEventListener("resize",position);
+    return ()=>{window.removeEventListener("scroll",position,true);window.removeEventListener("resize",position)};
+  },[open]);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };

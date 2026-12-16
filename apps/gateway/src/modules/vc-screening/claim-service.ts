@@ -27,7 +27,7 @@ function baseState(type: ClaimType): VcClaimItem["verificationState"] { return t
 function confidence(type: ClaimType): number | null { return type === "verified_fact" ? 0.95 : type === "founder_claim" ? 0.8 : type === "analyst_note" ? 0.7 : null; }
 function parseNumber(raw: string, suffix?: string): number {
   const number = Number(raw.replace(/,/g, "")); const token = (suffix ?? "").toLowerCase();
-  const multiplier = token === "k" || token === "thousand" || token === "千" ? 1_000 : token === "m" || token === "million" || token === "百万" ? 1_000_000 : token === "千万" ? 10_000_000 : token === "b" || token === "bn" || token === "billion" || token === "十亿" ? 1_000_000_000 : token === "万" ? 10_000 : token === "亿" ? 100_000_000 : 1;
+  const multiplier = token === "k" || token === "thousand" || token === "千" ? 1_000 : token === "m" || token === "mn" || token === "million" || token === "百万" ? 1_000_000 : token === "千万" ? 10_000_000 : token === "b" || token === "bn" || token === "billion" || token === "十亿" ? 1_000_000_000 : token === "万" ? 10_000 : token === "亿" ? 100_000_000 : 1;
   const scaled = number * multiplier;
   return Math.abs(scaled) > 1e9 ? Number(scaled.toFixed(4)) : Math.round(scaled * 1e6) / 1e6;
 }
@@ -35,8 +35,8 @@ function parseNumber(raw: string, suffix?: string): number {
 // the normalized value. 97.41 亿 is rounded to millions, 97.410 亿 to 100,000.
 export function reportedStep(quote: string, value: number): number {
   let best = Infinity;
-  const rowUnit = unitMeaning(/[（(]\s*((?:千|万|百万|亿)元|(?:USD|CNY|\$)\s*[KMB])\s*[）)]/i.exec(quote)?.[1]);
-  for (const m of quote.matchAll(/(-?\d[\d,]*(?:\.\d+)?)\s*(千万|百万|十亿|千|万|亿|thousand|million|billion|bn|[kmb])?(?![a-z])/gi)) {
+  const rowUnit = unitMeaning(/[（(]\s*((?:千|万|百万|亿)元|(?:USD|CNY|\$|GBP|£)\s*(?:[KMB]|[MB]N|['’]000))\s*[）)]/i.exec(quote)?.[1]);
+  for (const m of quote.matchAll(/(-?\d[\d,]*(?:\.\d+)?)\s*(千万|百万|十亿|千|万|亿|thousand|million|billion|[bm]n|[kmb])?(?![a-z])/gi)) {
     const scale = m[2] ?? rowUnit.suffix;
     if (parseNumber(m[1]!, scale) !== value) continue;
     const decimals = m[1]!.split(".")[1]?.length ?? 0;
@@ -65,6 +65,10 @@ const MONTH_MAP: Record<string, string> = {
   jul: "07", july: "07", aug: "08", august: "08", sep: "09", sept: "09", september: "09",
   oct: "10", october: "10", nov: "11", november: "11", dec: "12", december: "12",
 };
+// Capture day-first dates before stripping digits from the measurement text.
+// Otherwise "31 March 2026 ARR £1.2m" can be read as "31 ARR".
+const dayFirst = /\b(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[.,]?\s+(20\d{2})\b/i;
+const daySlash = /\b(0?[1-9]|[12]\d|3[01])\/(0?[1-9]|1[0-2])\/(20\d{2})\b/;
 function period(text: string): string {
   // Year-to-date figures ("2025 年 1—9 月", "2025 年前三季度", "9M 2025") are not full-year figures.
   const ytd = /(20\d{2})\s*年\s*1\s*[—–\-~至到]\s*(1[0-2]|[2-9])\s*月/.exec(text) ?? null;
@@ -73,6 +77,16 @@ function period(text: string): string {
   if (ytdQ) return `${ytdQ[1]}-YTD${({ 一: "03", 二: "06", 三: "09" } as Record<string, string>)[ytdQ[2]!]}`;
   const quarterCn = /(20\d{2})\s*年\s*第([一二三四1-4])季度/.exec(text);
   if (quarterCn) return quarterCn[1] + "-Q" + quarterNumber(quarterCn[2]!);
+  const ukDate = dayFirst.exec(text);
+  const numericDate = daySlash.exec(text);
+  const dmy = ukDate ?? (numericDate && (Number(numericDate[1])>12 || /£|\bGBP\b/i.test(text)) ? numericDate : null);
+  if (dmy) {
+    const month = ukDate ? MONTH_MAP[ukDate[1]!.toLowerCase()]! : dmy[2]!.padStart(2, "0");
+    const year = ukDate ? ukDate[2]! : dmy[3]!;
+    const span = /\b(year|quarter|three months|six months|nine months|twelve months)\s+(?:ended|ending|to)\s*$/i.exec(text.slice(0,dmy.index))?.[1]?.toLowerCase();
+    if (span === "year" || span === "twelve months") return year;
+    return year + "-" + month + (span ? (span === "six months" ? "-6M" : span === "nine months" ? "-9M" : "-3M") : "");
+  }
   const ended = /\b(nine|six|three) months ended ([A-Za-z]+) \d{1,2},? (20\d{2})/i.exec(text);
   if (ended) {
     const months = ({ three: 3, six: 6, nine: 9 } as Record<string, number>)[ended[1]!.toLowerCase()];
@@ -103,7 +117,7 @@ function numericMatch(text: string, metricPattern: string, allowNegative = false
   // Latin magnitude letters must end the word, otherwise "12 months" would read as 12 million.
   // Never match a percentage (e.g. "58%" or "115%") or backtrack into a prefix digit ("5" from "58%").
   const sign = allowNegative ? "-?" : "";
-  const number = `(?<!\\d)(${sign}\\d[\\d,]*(?:\\.\\d+)?)(?![\\d,]|\\.\\d|\\s*%)\\s*((?:k|m|b|bn|thousand|million|billion)(?![a-z])|千万|百万|十亿|千|万|亿)?`;
+  const number = `(?<!\\d)(${sign}\\d[\\d,]*(?:\\.\\d+)?)(?![\\d,]|\\.\\d|\\s*%)\\s*((?:k|m|b|mn|bn|thousand|million|billion)(?![a-z])|千万|百万|十亿|千|万|亿)?`;
   const currencyToken = "(?:USD|SGD|GBP|EUR|CNY|RMB|US\\$|[$£€¥￥])?";
   const result = (match: RegExpExecArray | null) => match ? { raw: match[1]!, ...(match[2] ? { suffix: match[2] } : {}), index: match.index, end: match.index + match[0].length, matched: match[0] } : null;
   // When negatives are allowed, the gap after a label must not swallow the minus sign ("净利润 -3,200 万元").
@@ -121,22 +135,26 @@ function numericMatch(text: string, metricPattern: string, allowNegative = false
  * must give 900M. An amount right after "valuation (of|to|at)" / "valued at" / 估值, or right before "valuation", is skipped.
  */
 function fundingMatch(text: string): { raw: string; suffix?: string; index: number; end: number; matched: string } | null {
-  const amount = /(?:[$£€¥￥]|\b(?:USD|GBP|EUR|CNY|RMB|SGD)\s*)?(?<!\d)(\d[\d,]*(?:\.\d+)?)(?![\d,]|\.\d|\s*%)\s*((?:k|m|b|bn|thousand|million|billion)(?![a-z])|千万|百万|十亿|千|万|亿)?\s*(?:美元|人民币|元|英镑|欧元)?/gi;
+  const amount = /(?:[$£€¥￥]|\b(?:USD|GBP|EUR|CNY|RMB|SGD)\s*)?(?<!\d)(\d[\d,]*(?:\.\d+)?)(?![\d,]|\.\d|\s*%)\s*((?:k|m|b|mn|bn|thousand|million|billion)(?![a-z])|千万|百万|十亿|千|万|亿)?\s*(?:美元|人民币|元|英镑|欧元)?/gi;
   const funding = /\b(?:raise[sd]?|raising|funding|financing|round|series\s+[a-l]|seed)\b|融资|募资|领投|(?<![a-z])[a-l]?\+?\s*轮/i;
   for (const m of text.matchAll(amount)) {
     if (!m[2] && !/[$£€¥￥]|USD|GBP|EUR|CNY|RMB|SGD|美元|人民币|元|英镑|欧元/i.test(m[0])) continue;
     const start = m.index ?? 0; const end = start + m[0].length;
     const before = text.slice(Math.max(0, start - 40), start); const after = text.slice(end, end + 30);
-    if (/(?:valu(?:ation|ed|es)\b[^$\d]{0,25}|估值[^\d]{0,8})$/i.test(before) || /^\s*(?:(?:pre|post)[- ]?money\s+)?valuation|^\s*估值/i.test(after)) continue;
+    if (/(?:valu(?:ation|ed|es)\b[^$\d]{0,25}|估值[^\d]{0,8})$/i.test(before) || /^\s*(?:(?:pre|post)[- ]?money\b|valuation|估值)/i.test(after)) continue;
+    // In a one-line deck the ARR, cheque and round often sit side by side.
+    // A nearby financing keyword cannot turn operating metrics into a raise.
+    if (/\b(?:arr|mrr|turnover|revenue|cash|burn|profit|pre[- ]?money|post[- ]?money)\s*(?:is|of|was|[:=])?\s*$/i.test(before)
+      || /^\s*(?:in\s+)?(?:arr|mrr|turnover|(?:annual recurring |monthly recurring )?revenue|cash|burn|profit)\b/i.test(after)) continue;
     if (/\b(?:in total|total of|to date|since inception|cumulative)\b|累计|合计|共计/i.test(before + after)) continue;
     // A cheque within a round is not the size of that round, even when the
     // second clause mentions the round again.
     if (/(?:拟投(?:入)?|认购(?:额|金额)?|单家机构(?:投资)?|本基金出资|(?:our |fund )?(?:cheque|check)(?: size)?|we (?:will |plan to )?invest)\s*(?:为|约|of|is|[:：])?\s*(?:人民币|美元|USD|RMB|CNY)?\s*$/i.test(before)
-      || /^\s*(?:[,，、]\s*)?(?:包含在本轮|计入本轮|included in (?:this|the) round|(?:cheque|check)\b)/i.test(after)) continue;
+      || /^\s*(?:(?:[,，、]\s*)?(?:包含在本轮|计入本轮|included in (?:this|the) round)|(?:cheque|check)\b)/i.test(after)) continue;
     // Bind the amount to its printed currency before looking at nearby
     // equivalents. A lower bound or a range is not a precise round size.
-    if (boundPrefix.test(before) || /(?:\bbetween|至多|约)\s*$/i.test(before)
-        || /^\s*(?:[-–—~～]|to\b|至|到)\s*[$£€¥￥\d]/i.test(after)) return null;
+    if (boundPrefix.test(before) || /(?:\b(?:between|about|approximately|around|roughly)|至多|约)\s*$/i.test(before)
+        || /^\s*(?:\+|(?:[-–—~～]|to\b|至|到)\s*(?:[$£€¥￥\d]|GBP|USD|EUR))/i.test(after)) return null;
     if (funding.test(before) || funding.test(after)) return { raw: m[1]!, matched: m[0], ...(m[2] ? { suffix: m[2] } : {}), index: start, end };
   }
   return null;
@@ -305,9 +323,13 @@ export function updateExtractionContext(ctx: ExtractionContext, rawText: string)
     next.unitHint = unit[1]!;
     if (!header && /^单位/.test(text)) delete next.yearColumns;
   }
+  // UK accounts commonly put £m or £'000 in a separate column header.
+  const sterlingUnit = /^(?:\(?\s*)?((?:£|GBP)\s*(?:['’]000|k|mn?|bn?|thousands?|millions?|billions?))(?:\s*\)?)(?:\s+\1)*$/i.exec(text);
+  if (sterlingUnit) next.unitHint = sterlingUnit[1]!;
   const enUnit = /\(\s*(?:amounts?\s+)?(?:in\s+)?(thousands|millions|billions)\b/i.exec(text);
   if (enUnit) {
-    const curPrefix = /\b(?:RMB|CNY)\b/i.test(text) ? "CNY" : "USD";
+    const explicit = currency(text);
+    const curPrefix = explicit === "currency_unspecified" ? "USD" : explicit;
     const s = enUnit[1]!.toLowerCase();
     next.unitHint = `${curPrefix} ${s === "billions" ? "B" : s === "millions" ? "M" : "K"}`;
   }
@@ -320,6 +342,11 @@ export function updateExtractionContext(ctx: ExtractionContext, rawText: string)
 function unitMeaning(label: string | undefined): { suffix?: string; currency?: string } {
   if (!label) return {};
   const l = label.replace(/\s/g, "").toUpperCase();
+  const sterling = /^(?:GBP|£)(K|['’]000|MN?|BN?|THOUSANDS?|MILLIONS?|BILLIONS?)?$/.exec(l);
+  if (sterling) {
+    const scale = sterling[1];
+    return { currency: "GBP", suffix: scale ? (scale.startsWith("B") ? "b" : scale.startsWith("M") ? "m" : "k") : undefined };
+  }
   const cur = /美元|USD|\$/.test(l) ? "USD" : /CNY|RMB|元/.test(l) ? "CNY" : undefined;
   const withCur = (suffix?: string) => ({ ...(suffix ? { suffix } : {}), ...(cur ? { currency: cur } : {}) });
   if (/USDB|CNYB|\$B/.test(l)) return withCur("b");
@@ -332,10 +359,10 @@ function unitMeaning(label: string | undefined): { suffix?: string; currency?: s
 
 const ROW_METRICS: Array<[string, RegExp, string]> = [
   ["gross_margin", /^(?:主营业务)?(?:综合)?毛利率$|^gross\s*margin$/i, "percent"],
-  ["revenue", /^(?:营业总?收入|营业收入|总营收|营收|总收入|收入|total\s+net\s+sales|(?:total\s+|net\s+|total\s+net\s+)?revenues?)$/i, "money"],
+  ["revenue", /^(?:营业总?收入|营业收入|总营收|营收|总收入|收入|total\s+net\s+sales|(?:group\s+)?turnover|(?:total\s+|net\s+|total\s+net\s+)?revenues?)$/i, "money"],
   ["net_income_adjusted", /^(?:扣非净利润|扣除非经常性损益后?的?净利润)$/, "money"],
   ["net_income_parent", /^(?:归母净利润|归属于(?:母公司|上市公司)(?:所有者|股东)的?净利润)$/, "money"],
-  ["net_income", /^(?:净利润|净亏损|net\s+income|net\s+profit|net\s+loss)$/i, "money"],
+  ["net_income", /^(?:净利润|净亏损|net\s+income|net\s+profit|net\s+loss|(?:profit|loss)\s+(?:after\s+tax(?:ation)?|for\s+the\s+year))$/i, "money"],
   ["customer_count", /^(?:付费客户(?:数)?|客户数(?:量)?|paying\s+customers|customers)$/i, "count"],
   ["headcount", /^(?:员工(?:人数|总数)?|团队人数|headcount|employees)$/i, "count"],
   ["arr", /^(?:ARR|年经常性收入)$/i, "money"],
@@ -433,6 +460,7 @@ function extractParallelSeries(text: string, inheritedYears?: string[]): Extract
 function customerCountMatch(text: string): { raw: string; suffix?: string } | null {
   // A top-N list and investor relations attendance are not a count of paying customers.
   text = text.replace(/(?:\b(?:more than|over|at least|up to|nearly|under)\s+|超过|至少|逾)\s*[\d,.]+\s*(?:[km]?\s+(?:business |enterprise |paying |active )?(?:customers?|clients?)|[万千]?家(?:企业|付费)?客户)/gi," ")
+    .replace(/\b(?:customers?|clients?|customer count)\s*[:=]?\s*[\d,.]+\s*[km]?\s*\+/gi, " ")
     .replace(/(?:前|排名前|top\s*)\s*\d[\d,]*\s*(?:家|名|位|个|大)?\s*(?:客户|customers?|clients?)/gi, " ")
     .replace(/[\d,]+\s*家\s*机构投资者/g, " ");
   // Grounded customer_count extraction: requires an explicit customer-count unit or structured table row
@@ -440,13 +468,14 @@ function customerCountMatch(text: string): { raw: string; suffix?: string } | nu
   const num = "(?<![a-zA-Z\\d])(\\d[\\d,]*(?:\\.\\d+)?)(?![\\d,]|\\.\\d|\\s*%)\\s*((?:k|m|b|thousand|million|billion)(?![a-z])|千万|百万|十亿|千|万|亿)?";
   const result = (match: RegExpExecArray | null) => match ? { raw: match[1]!, ...(match[2] ? { suffix: match[2] } : {}) } : null;
   // 1. Structured spreadsheet row: "Metric: Paying Customers | FY2025 18" or "Unit: count"
-  const sheet = new RegExp(`(?:paying\\s+)?(?:customers?|clients?|客户数?)\\s*\\|[^\\d]{0,20}${num}`, "i").exec(text);
+  const sheet = new RegExp(`(?:^\\s*|[|:.]\\s*)(?:paying\\s+)?(?:customers?|clients?|客户数?)\\s*(?:\\|\\s*(?:FY\\s*)?|[:=]\\s*)${num}`, "i").exec(text);
   if (sheet) return result(sheet);
   // 2. Chinese count + unit before 客户: "18 家年度付费客户", "60 家企业客户"
   const zhBefore = new RegExp(`${num}\\s*(?:家|个|名|位)\\s*(?:年度|企业|付费|活跃|标杆|核心|签约|B2B|SaaS|大型|头部)*\\s*(?:客户|customers?|clients?)`, "i").exec(text);
   if (zhBefore) return result(zhBefore);
-  // 2b. Chinese count of institutional customers: "覆盖 300 家医院", "服务 85 家银行"
-  const zhInstitutions = new RegExp(`${num}\\s*家\\s*[\\u4e00-\\u9fa5]{0,4}?(?:医院|学校|高校|门店|工厂|银行|车企|机构|企业|品牌|商户|诊所)`, "i").exec(text);
+  // A bare count of organisations could describe investors, peers or suppliers.
+  // Require a service relationship when the noun itself does not say 客户.
+  const zhInstitutions = new RegExp(`(?:服务|覆盖|签约|接入)(?:了|达|共计|累计)?\\s*${num}\\s*家\\s*[\\u4e00-\\u9fa5]{0,4}?(?:医院|学校|高校|门店|工厂|银行|车企|机构|企业|品牌|商户|诊所)`, "i").exec(text);
   if (zhInstitutions) return result(zhInstitutions);
   // 2c. English count + a few qualifying words + customers: "41 NHS and private clinic customers"
   const enQualified = new RegExp(`${num}\\s+(?:[A-Za-z&-]+\\s+){1,4}(?:customers?|clients?)\\b`, "i").exec(text);
@@ -480,7 +509,7 @@ function extractMetricsFromText(rawText: string, fallbackPeriod?: string, ctx: E
   const series = extractParallelSeries(text, ctx.seriesYears);
   if (series.length > 0) return series;
   const topLineText = text.replace(nonReportedRevenue," ");
-  const fromTo = /\b(ARR|MRR|revenue|sales)\b[^.;]{0,30}?\b(?:grew|increased|rose|went)\s+(?:to\s+)?([$£€]|USD\s*|GBP\s*|EUR\s*)?(\d[\d,]*(?:\.\d+)?)\s*(k|m|b|bn|thousand|million|billion)?\s+in\s+(?:FY\s*)?(20\d{2})\s+from\s+(?:[$£€]|USD\s*|GBP\s*|EUR\s*)?(\d[\d,]*(?:\.\d+)?)\s*(k|m|b|bn|thousand|million|billion)?\s+in\s+(?:FY\s*)?(20\d{2})/i.exec(topLineText);
+  const fromTo = /\b(ARR|MRR|revenue|sales)\b[^.;]{0,30}?\b(?:grew|increased|rose|went)\s+(?:to\s+)?([$£€]|USD\s*|GBP\s*|EUR\s*)?(\d[\d,]*(?:\.\d+)?)\s*(k|m|b|mn|bn|thousand|million|billion)?\s+in\s+(?:FY\s*)?(20\d{2})\s+from\s+(?:[$£€]|USD\s*|GBP\s*|EUR\s*)?(\d[\d,]*(?:\.\d+)?)\s*(k|m|b|mn|bn|thousand|million|billion)?\s+in\s+(?:FY\s*)?(20\d{2})/i.exec(topLineText);
   if (fromTo) {
     const metricKey = /arr/i.test(fromTo[1]!) ? "arr" : /mrr/i.test(fromTo[1]!) ? "mrr" : "revenue";
     const cur = currency(fromTo[2] ?? text) === "currency_unspecified" ? currency(text) : currency(fromTo[2] ?? text);
@@ -507,6 +536,8 @@ function extractMetricsFromText(rawText: string, fallbackPeriod?: string, ctx: E
     .replace(/\d+(?:\.\d+)?\s*(?:x(?![a-z])|×|倍)\s*(?:EV\s*\/\s*)?(?:ARR|MRR|revenue|EBITDA)?/gi, " ")
     .replace(/\bEV\s*\/\s*(?:ARR|revenue|EBITDA)\b/gi, " ");
   const measurementText = withoutMultiples
+    .replace(new RegExp(dayFirst.source,"gi"), " ")
+    .replace(new RegExp(daySlash.source,"g"), " ")
     .replace(/(20\d{2})\s*年\s*(?:1[0-2]|0?[1-9])\s*月/g, " ")
     .replace(/\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s*,?\s*20\d{2}\b/gi, " ")
     .replace(/\b20\d{2}-(?:0[1-9]|1[0-2])\b/g, " ")
@@ -514,9 +545,9 @@ function extractMetricsFromText(rawText: string, fallbackPeriod?: string, ctx: E
     .replace(/\bFY\s*['’]?\d{2,4}\b/gi, "")
     .replace(/\bQ[1-4]\s*[-/]?\s*20\d{2}\b/gi, "")
     .replace(/(?<![\d.,])(?:19|20)\d{2}(?![\d,]|(?:\.\d))\s*年?(?!\s*(?:千万|百万|十亿|千|万|亿|k\b|m\b|b\b|bn\b|%|美元|元))/gi, " ");
-  const labelUnitHint = /[（(]\s*(亿元|万元|千元|百万元|千万|百万|十亿|亿|万|USD\s*M|\$M)\s*[）)]/i.exec(text)?.[1];
+  const labelUnitHint = /[（(]\s*(亿元|万元|千元|百万元|千万|百万|十亿|亿|万|USD\s*M|\$M|(?:£|GBP)\s*(?:[kmb]|mn|bn|['’]000))\s*[）)]/i.exec(text)?.[1];
   const isSingleColStatementRow =
-    /^(?:total\s+|net\s+)?(?:revenues?|net\s+(?:income|loss)|gross\s+profit|operating\s+(?:income|loss))\b/i.test(text.trim())
+    /^(?:total\s+|net\s+)?(?:revenues?|turnover|net\s+(?:income|loss)|gross\s+profit|operating\s+(?:income|loss))\b/i.test(text.trim())
     && !/\b(?:thousand|million|billion)\b|[万亿千]/i.test(text)
     && text.trim().length <= 120;
   const ctxUnitSuffix = isSingleColStatementRow && ctx?.unitHint ? unitMeaning(ctx.unitHint).suffix : undefined;
@@ -540,7 +571,7 @@ function extractMetricsFromText(rawText: string, fallbackPeriod?: string, ctx: E
     ["mrr", "(?:\\bMRR\\b|monthly recurring revenue|月经常性收入)", "traction"],
     ["revenue", "(?:营业总?收入|年营收|总营收|营收|收入|(?:annual|total|net|total\\s+net)\\s+revenues?|revenues?)", "traction"],
     ["net_income", "(?:归母净利润|扣非净利润|净利润|净亏损|net income|net profit|net loss)", "traction"],
-    ["funding_raised", "(?:funding|fundraise|raised|raising|series\\s+[a-l](?:\\s+round)?|round\\s+of|融资额?|募资)", "financing_deal"],
+    ["funding_raised", "(?:funding|fundraise|raised|raising|series\\s+[a-l](?:\\s+round)?|\\bseed\\s+(?:round|financing)\\b|round\\s+(?:of|size|target)|融资额?|募资)", "financing_deal"],
     ["valuation", "(?:valuation|valued at|values (?:[\\w']+ ){0,4}at(?: about| around| roughly)?|估值)", "financing_deal"],
   ];
   let matchedRecurring = false;
@@ -553,7 +584,7 @@ function extractMetricsFromText(rawText: string, fallbackPeriod?: string, ctx: E
   // Forward guidance ("expects net revenues to be between...", "Total revenue of $845.0 to $846.0 million") is not actual performance.
   // Note: do NOT put \b before non-word currency symbols like $, £, €, ¥.
   const isGuidanceLine = (/\b(?:expects?|expected|expecting|guidance|outlook|projects?|projected|forecast(?:ed|ing)?|targets?|targeting|anticipates?)\b/i.test(primaryClause)
-    || /(?:^|[\s(])(?:between\s+)?(?:USD|US\$|\$|RMB|CNY|¥|£|€)\s*[\d,.]+\s*(?:k|m|b|million|billion)?\s*(?:and|-|–|—|to)\s*(?:USD|US\$|\$|RMB|CNY|¥|£|€)?\s*[\d,.]+\s*(?:k|m|b|million|billion)?/i.test(primaryClause))
+    || /(?:^|[\s(])(?:between\s+)?(?:USD|US\$|\$|RMB|CNY|¥|GBP|£|€)\s*[\d,.]+\s*(?:k|m|b|[mb]n|million|billion)?\s*(?:and|-|–|—|to)\s*(?:USD|US\$|\$|RMB|CNY|¥|GBP|£|€)?\s*[\d,.]+\s*(?:k|m|b|million|billion)?/i.test(primaryClause))
     && !/\b(?:surpass(?:ed|ing)?|exceed(?:ed|ing)?|beat)\s+(?:our\s+)?(?:original\s+|prior\s+)?(?:guidance|target|expectations?)/i.test(primaryClause)
     && !/\b(?:grew|increased|rose|expanded|climbed|jumped)\s+from\b/i.test(primaryClause);
   // A wrapped PDF continuation line starting with lowercase "revenue"/"revenues"/"revenues)" (e.g. from "Cost of revenues" or "% of revenue")
@@ -564,9 +595,14 @@ function extractMetricsFromText(rawText: string, fallbackPeriod?: string, ctx: E
     || /^revenues?\s+\([\d,]+\)/i.test(text.trim())
   );
   // Strip non-revenue phrases ("revenue growth", "% of revenue", "driver of total net revenues", "cost of revenues", "deferred revenue", sub-line "product/service revenues", "revenues from <segment>") so they never collide with total/net revenue.
+  // Turnover is the top line in UK accounts, but staff, inventory and
+  // portfolio turnover are different measures. Restrict this to sterling.
+  const sterlingText = currency(measurementText) === "GBP" || (isSingleColStatementRow && unitMeaning(ctx.unitHint).currency === "GBP");
   const revenueMeasurementText = isWrappedOrPctRevenueRow
     ? ""
     : measurementText
+      .replace(/(^\s*|[,.;|:]\s*|\b(?:our|group|annual|total|company|reported|consolidated)\s+)turnover\b(?!\s+(?:rate|ratio|of (?:staff|stock|employees|inventory)))/i,
+        (match,prefix) => sterlingText ? prefix + "revenue" : match)
       .replace(/\d+(?:\.\d+)?%\s+of\s+(?:total\s+|net\s+)?revenues?\b/gi, " ")
       .replace(/\bas\s+a\s+(?:%|percentage)\s+of\s+(?:total\s+|net\s+)?revenues?\b/gi, " ")
       .replace(/\b(?:key\s+|major\s+|main\s+|primary\s+)?(?:driver|drivers|component|portion|share|part|percentage|contributor|contributors)\s+of\s+(?:total\s+|net\s+|total\s+net\s+)?revenues?\b/gi, " ")
@@ -622,7 +658,8 @@ function extractMetricsFromText(rawText: string, fallbackPeriod?: string, ctx: E
       const localWindow = metricSourceText.slice(Math.max(0, match.index - 24), Math.min(metricSourceText.length, match.index + 48));
       const adjacent = adjacentCurrency(metricSourceText, match.index, match.end);
       const localCur = matchedCur !== "currency_unspecified" ? matchedCur : adjacent !== "currency_unspecified" ? adjacent : currency(localWindow);
-      const unitCurrency = localCur !== "currency_unspecified" ? localCur : currency(text);
+      const unitCurrency = localCur !== "currency_unspecified" ? localCur
+        : isSingleColStatementRow && ctx.unitHint ? unitMeaning(ctx.unitHint).currency ?? currency(text) : currency(text);
       const effectiveSuffix = match.suffix ?? labelSuffix;
       // Reject bare unitless small counts ("500 customers") mistakenly caught as monetary values.
       if (unitCurrency === "currency_unspecified" && !effectiveSuffix && Math.abs(Number(match.raw.replace(/,/g, ""))) < 10_000) continue;
@@ -657,9 +694,10 @@ function extractMarkdownTable(text: string, ctx: ExtractionContext): ExtractedFi
   if (yearIdx.length < 2) return null;
   const years = yearIdx.map((i) => header[i]!.replace(/\s|年/g, "").toUpperCase());
   const local: ExtractionContext = { ...ctx, yearColumns: years };
+  if (unitMeaning(header[0]).currency === "GBP") local.unitHint = header[0];
   const found = cells.slice(1).flatMap((row) => {
     const label = row[0] ?? ""; const values = yearIdx.map((i) => (row[i] ?? "").replace(/\s/g, ""));
-    if (!label || values.some((v) => !/^[-−]?[\d,]+(?:\.\d+)?%?$/.test(v))) return [];
+    if (!label || values.some((v) => !/^£?(?:[-−]?[\d,]+(?:\.\d+)?%?|\([\d,]+(?:\.\d+)?\))$/.test(v))) return [];
     return extractTableRow(`${label} ${values.join(" ")}`, local) ?? [];
   });
   return found;
@@ -757,7 +795,7 @@ export function extractClaimFields(text: string): ExtractedFields {
 }
 
 /** Bump whenever extraction rules change, so stored claims are re-derived once on the next start. */
-export const CLAIM_EXTRACTOR_VERSION = "2026-12-16-period-context-4";
+export const CLAIM_EXTRACTOR_VERSION = "2026-12-16-sterling-6";
 
 /** Plain Chinese names for metric keys in text a person reads (summaries, requests, exports). */
 export const METRIC_LABEL_ZH: Record<string, string> = {
@@ -775,6 +813,8 @@ export class VcClaimService {
   analyzeDeal(dealId: string, actor: string): { created: number; updated: number; claims: number; conflicts: number; missing: number } {
     this.assertDeal(dealId); const evidence = this.sqlite.prepare(`SELECT ei.id,dm.deal_id,ei.quoted_text,ei.evidence_type,dm.source_kind,ei.source_version_id,ei.location_value,ei.block_index FROM evidence_items ei JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE dm.deal_id=? AND dm.deleted_at IS NULL AND ei.disabled_at IS NULL ORDER BY dm.created_at,dm.id,sv.version,ei.block_index,ei.created_at,ei.rowid`).all(dealId) as EvidenceRow[];
     let created = 0; let updated = 0; const now = Date.now();
+    const aiBySource=new Map<string,any[]>()
+    for(const row of this.sqlite.prepare("SELECT sv.id,json_extract(sv.metadata,'$.importReview.facts') facts FROM source_versions sv JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE dm.deal_id=? AND json_valid(sv.metadata) AND json_type(sv.metadata,'$.importReview.facts')='array'").all(dealId) as {id:string;facts:string}[]) aiBySource.set(row.id,JSON.parse(row.facts))
     const contexts = new Map<string, ExtractionContext>();
     // Some PDF text layers put the statement title and units after the data. Look
     // ahead only on that same page, never borrow units from the previous statement.
@@ -841,6 +881,19 @@ export class VcClaimService {
           } else if (/^GAAP Gross Margin$/i.test(suffix) && item.quoted_text.endsWith("%")) {
             extracted = extractMetricsFromText("Gross margin " + item.quoted_text,q);
           }
+        }
+        const reviewed=aiBySource.get(item.source_version_id)
+        if(reviewed){
+          const line=item.quoted_text.normalize('NFKC').replace(/\s+/gu,' ').trim()
+          extracted=extracted.filter(field=>{
+            if(!field.metricKey||field.normalizedValueNumeric==null)return true
+            const relevant=reviewed.filter(f=>f.metric===field.metricKey&&(line.includes(f.quote)||f.quote.includes(line)))
+            if(relevant.some(f=>!['reported','ask'].includes(f.basis)))return false
+            if(!['funding_raised','valuation'].includes(field.metricKey)&&/\b(forecast\w*|target\w*|projected|addressable market|average customer|expected|plan)\b|目标|预计|预测|计划|潜在/i.test(line))return false
+            if(!relevant.length)return true
+            if(relevant.some(f=>f.basis==="reported"&&f.period&&/^(?:19|20)\d\d$/.test(f.period)&&/^(?:19|20)\d\d$/.test(field.periodLabel)&&f.period!==field.periodLabel))return false
+            return relevant.some(f=>(f.basis==='reported'||(f.basis==='ask'&&['funding_raised','valuation'].includes(field.metricKey!)))&&(f.amount==null||f.amount===field.normalizedValueNumeric))
+          })
         }
         const type: ClaimType = publicLead ? "inference" : claimTypeForEvidence(item.evidence_type);
         const linked = linksByEvidence.get(item.id) ?? [];

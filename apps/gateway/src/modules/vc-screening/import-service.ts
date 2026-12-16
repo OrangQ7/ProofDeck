@@ -109,14 +109,44 @@ export class VcImportError extends Error {
   }
 }
 
+import type {Review} from './ai-import.js'
+type PendingRead={hash:string;filename:string;markdown:string;review:Review;expires:number}
 export class VcImportService {
+  private pending=new Map<string,PendingRead>()
+  clearReviews(){this.pending.clear()}
+  private prune(){
+    for(const [key,v] of this.pending) if(v.expires<Date.now()) this.pending.delete(key)
+  }
+  async readForAI(filename:string,buffer:Buffer){
+    this.checkDemoFile(buffer)
+    if(!MATERIAL_EXTENSIONS.has(extname(filename).toLowerCase())||AUDIO_EXTENSIONS.has(extname(filename).toLowerCase()))throw new VcImportError("unsupported",415)
+    const pages={failedPages:0}
+    try {
+      const markdown=await toMarkdown(buffer,filename,this.pdfVisionParser,pages)
+      if(markdown.length>4_000_000)throw Error()
+      return {markdown,pagesFailed:pages.failedPages}
+    } catch {throw new VcImportError("unreadable",422)}
+  }
+  holdReview(filename:string,buffer:Buffer,markdown:string,review:Review){
+    this.prune()
+    if(this.pending.size>=64)throw new VcImportError("pending_limit",429)
+    const ticket=randomUUID()
+    this.pending.set(ticket,{filename,hash:createHash("sha256").update(buffer).digest("hex"),markdown,review,expires:Date.now()+3600000})
+    const expiry=setTimeout(()=>this.pending.delete(ticket),3600000)
+    expiry.unref()
+    return {ticket,review}
+  }
+  discard(ticket:string){this.pending.delete(ticket)}
+
   private evidencePipeline: { generateForSourceVersion(id: string): Promise<unknown> } | null = null;
   private pdfVisionParser: PdfVisionParserLike | null = null;
-  constructor(private readonly sqlite: Database.Database, private readonly files: FilesService, private readonly demoFiles: ReadonlySet<string> = new Set()) {}
+  constructor(private readonly sqlite: Database.Database, private readonly files: FilesService, private readonly demoFiles: ReadonlyMap<string, "uk" | "cn"> = new Map()) {}
 
   private checkDemoFile(buffer: Buffer) {
-    if (this.demoFiles.size && this.demoFiles.has(createHash("sha256").update(buffer).digest("hex"))) {
-      throw new VcImportError("vc_demo_only", 409, { message: "请通过演示入口查看样例。Open the sample in Explore demo." });
+    if (!this.demoFiles.size) return;
+    const demoCase = this.demoFiles.get(createHash("sha256").update(buffer).digest("hex"));
+    if (demoCase) {
+      throw new VcImportError("vc_demo_only", 409, { demoCase, message: "请通过演示入口查看样例。Open the sample in Explore demo." });
     }
   }
 
@@ -223,8 +253,12 @@ export class VcImportService {
     return rows.map((row) => ({ id: String(row.id), dealId: String(row.deal_id), title: String(row.title), materialType: String(row.material_type), sourceKind: String(row.source_kind), currentVersion: Number(row.current_version), contentHash: String(row.content_hash), byteSize: row.byte_size === null ? null : Number(row.byte_size), mimeType: row.mime_type === null ? null : String(row.mime_type), uploadedBy: row.uploaded_by === null ? null : String(row.uploaded_by), processingStatus: row.processing_status as VcMaterialDto["processingStatus"], processingError: row.processing_error === null ? null : String(row.processing_error), retryCount: Number(row.retry_count), rightsClass: row.rights_class as VcMaterialDto["rightsClass"], aiProcessingAllowed: Boolean(row.ai_processing_allowed), storageAllowed: Boolean(row.storage_allowed), createdAt: iso(Number(row.created_at)), updatedAt: iso(Number(row.updated_at)) }));
   }
 
-  async uploadMaterial(input: { dealId: string; filename: string; buffer: Buffer; mimeType?: string; uploadedBy: string; materialId?: string }): Promise<VcMaterialDto & { duplicate?: true }> {
+  async uploadMaterial(input: { aiTicket?:string; dealId: string; filename: string; buffer: Buffer; mimeType?: string; uploadedBy: string; materialId?: string }): Promise<VcMaterialDto & { duplicate?: true }> {
     this.checkDemoFile(input.buffer);
+    this.prune()
+    const prepared=input.aiTicket?this.pending.get(input.aiTicket):undefined
+    if(input.aiTicket&&(!prepared||prepared.filename!==input.filename||prepared.hash!==createHash('sha256').update(input.buffer).digest('hex')))throw new VcImportError('review_expired',409)
+
     const deal = this.sqlite.prepare("SELECT id,fund_id FROM deals WHERE id=? AND deleted_at IS NULL").get(input.dealId) as { id: string; fund_id: string } | undefined;
     if (!deal) throw new VcImportError("vc_deal_not_found", 404);
     const extension = extname(input.filename).toLowerCase();
@@ -235,10 +269,17 @@ export class VcImportService {
     const same = this.sqlite.prepare(`SELECT dm.id,dm.processing_status status,sv.metadata FROM deal_materials dm JOIN source_versions sv ON sv.deal_material_id=dm.id AND sv.version=dm.current_version
       WHERE dm.deal_id=? AND dm.deleted_at IS NULL AND sv.content_hash=? AND (? IS NULL OR dm.id=?) ORDER BY dm.created_at LIMIT 1`).get(input.dealId, contentHash, input.materialId ?? null, input.materialId ?? null) as { id: string; status: string; metadata: string } | undefined;
     if (same) {
-      if (same.status === "failed") return this.retry(same.id, input.uploadedBy);
+      if (same.status === "failed"&&!prepared) return this.retry(same.id, input.uploadedBy);
+      if(prepared&&same.status==="ready"){
+        const meta=JSON.parse(same.metadata)
+        if(meta.parsedText===prepared.markdown){
+          this.sqlite.prepare("UPDATE source_versions SET metadata=?,updated_at=? WHERE deal_material_id=? AND version=(SELECT current_version FROM deal_materials WHERE id=?)").run(JSON.stringify({...meta,importReview:prepared.review}),Date.now(),same.id,same.id)
+          return {...this.listMaterials(input.dealId).find(item=>item.id===same.id)!,duplicate:true}
+        }
+      }
       // A PDF read before AI page reading was on, or with pages that failed, is read again as a new version of the same material.
       const readable = extension !== ".pdf" || !this.pdfVisionParser || (JSON.parse(same.metadata) as { unreadPages?: number }).unreadPages === 0;
-      if (readable) return { ...this.listMaterials(input.dealId).find((item) => item.id === same.id)!, duplicate: true };
+      if (!prepared&&readable) return { ...this.listMaterials(input.dealId).find((item) => item.id === same.id)!, duplicate: true };
       input = { ...input, materialId: same.id };
     }
     const existing = input.materialId ? this.sqlite.prepare("SELECT id,current_version FROM deal_materials WHERE id=? AND deal_id=? AND deleted_at IS NULL").get(input.materialId, input.dealId) as { id: string; current_version: number } | undefined : undefined;
@@ -266,7 +307,7 @@ export class VcImportService {
       this.sqlite.prepare("INSERT INTO audit_events(id,fund_id,deal_id,actor,action,entity_type,entity_id,after_value,occurred_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
         .run(randomUUID(), deal.fund_id, input.dealId, input.uploadedBy, existing ? "material.version_uploaded" : "material.uploaded", "deal_material", materialId, JSON.stringify({ version, contentHash: uploaded.contentHash, storageFileId: uploaded.fileId }), now, now, now);
     })();
-    await this.process(materialId, input.buffer, input.filename, sourceVersionId, false);
+    await this.process(materialId, input.buffer, input.filename, sourceVersionId, false,prepared);
     return this.listMaterials(input.dealId).find((item) => item.id === materialId)!;
   }
 
@@ -297,7 +338,7 @@ export class VcImportService {
     return { ...profile, duplicate: profile.name ? this.duplicates(profile.name)[0] ?? null : null, defaultCheckSize: fund?.default_check_size ?? null };
   }
 
-  private async process(materialId: string, buffer: Buffer, filename: string, sourceVersionId: string, retry: boolean): Promise<void> {
+  private async process(materialId: string, buffer: Buffer, filename: string, sourceVersionId: string, retry: boolean, prepared?:PendingRead): Promise<void> {
     const extension = extname(filename).toLowerCase();
     const now = Date.now();
     if (AUDIO_EXTENSIONS.has(extension)) {
@@ -306,9 +347,10 @@ export class VcImportService {
     }
     try {
       const pages = extension === ".pdf" && this.pdfVisionParser ? { failedPages: 0 } : undefined;
-      const markdown = await toMarkdown(buffer, filename, this.pdfVisionParser, pages);
+      const markdown = prepared?.markdown ?? await toMarkdown(buffer, filename, this.pdfVisionParser, pages);
+      if(prepared&&pages)pages.failedPages=prepared.review.pagesFailed
       const current = this.sqlite.prepare("SELECT metadata FROM source_versions WHERE id=?").get(sourceVersionId) as { metadata: string };
-      const metadata = { ...JSON.parse(current.metadata), parser: `vc-step4:${extension.slice(1)}`, parsedText: markdown, parsedCharacters: markdown.length, ...(pages ? { unreadPages: pages.failedPages } : {}), ...(retry ? { lastRetrySucceeded: true } : {}) };
+      const metadata = { ...JSON.parse(current.metadata), parser: `vc-step4:${extension.slice(1)}`, parsedText: markdown, ...(prepared?{importReview:prepared.review}:{}), parsedCharacters: markdown.length, ...(pages ? { unreadPages: pages.failedPages } : {}), ...(retry ? { lastRetrySucceeded: true } : {}) };
       this.sqlite.prepare("UPDATE source_versions SET metadata=?,updated_at=? WHERE id=?").run(JSON.stringify(metadata), now, sourceVersionId);
       await this.evidencePipeline?.generateForSourceVersion(sourceVersionId);
       this.sqlite.prepare("UPDATE deal_materials SET processing_status='ready',processing_error=NULL,updated_at=? WHERE id=?").run(now, materialId);

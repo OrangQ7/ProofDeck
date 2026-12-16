@@ -28,7 +28,8 @@ export function FundPortfolioSimPanel({ locale }: { locale: Locale }) {
   }, [retry]);
 
   const handleSave = async () => {
-    if (!simDraft || portfolioInputIssue(simDraft)) return;
+    if (!simDraft || portfolioInputIssue(simDraft) || simDraft.fundSize * (1 - simDraft.managementFeePct * simDraft.fundLifeYears)
+      * (1 - simDraft.reserveRatio) / simDraft.portfolioCount >= simDraft.avgEntryPostMoney) return;
     if (loaded?.invalidSavedModel && !window.confirm(zh ? "确认用当前参数覆盖异常记录？" : "Replace invalid saved parameters?")) return;
     setFailed(false);
     setSaving(true);
@@ -55,7 +56,9 @@ export function FundPortfolioSimPanel({ locale }: { locale: Locale }) {
     );
   }
 
-  const issue = portfolioInputIssue(simDraft);
+  const exceedsCapital = simDraft.fundSize * (1 - simDraft.managementFeePct * simDraft.fundLifeYears)
+    * (1 - simDraft.reserveRatio) / simDraft.portfolioCount >= simDraft.avgEntryPostMoney;
+  const issue = portfolioInputIssue(simDraft) ?? (exceedsCapital ? "ownership" : null);
   const dirty = loaded.input !== simDraft;
   const simData = dirty && !issue ? { ...loaded, input: simDraft, output: simulateVcPortfolio(simDraft) } : loaded;
   const money = new Intl.NumberFormat(zh ? "zh-CN" : "en-US", { maximumFractionDigits: 0 });
@@ -85,7 +88,9 @@ export function FundPortfolioSimPanel({ locale }: { locale: Locale }) {
 
       {failed && <div role="alert">{zh ? "保存失败，已保留当前编辑。请重试。" : "Save failed. Your edits are preserved. Retry."}</div>}
       {loaded.invalidSavedModel && <div role="alert">{zh ? "旧参数存在异常，暂时展示示例。" : "Saved inputs invalid. Showing example."}</div>}
-      {issue && <div role="alert" style={{ color: "var(--reject-fg, #b42318)" }}>{issue === "probabilities"
+      {issue && <div role="alert" style={{ color: "var(--reject-fg, #b42318)" }}>{issue === "ownership"
+          ? (zh ? "单笔首投不应达到或超过平均投后估值。请调整基金规模、项目数或储备比例。" : "Each initial cheque must be below the average post-money value. Adjust fund size, deal count or reserves.")
+          : issue === "probabilities"
         ? (zh ? "核销率为 0% 至 95%，与超额回报项目概率合计不得超过 100%。" : "Write-offs must be 0–95% and sum to at most 100% with outliers.")
         : (zh ? "所有数值均须填写。规模和估值至少为 1，项目家数为正整数，跟投倍数至少为 1，信贷线为 0 至 24 个整月且短于基金期限。" : "All inputs required. Size, valuation and step-up ≥ 1. Use a positive integer count and a line of 0–24 whole months shorter than fund life.")}
         <button type="button" className="btn-secondary" style={{ marginLeft: 8 }} onClick={() => { setSimDraft(loaded.input); setFailed(false); setToast(null); }}>
@@ -281,10 +286,10 @@ export function FundPortfolioSimPanel({ locale }: { locale: Locale }) {
                     <tr key={sc.key} style={sc.key === "current" ? { background: "rgba(20, 48, 107, 0.06)", fontWeight: 600 } : undefined}>
                       <td>{zh ? sc.labelZh : sc.labelEn}</td>
                       <td className="tabular">{money.format(sc.initialCheckSize)}</td>
-                      <td className="tabular">{sc.initialOwnershipPct > 100 ? (zh ? "超出 100%" : "Over 100%") : `${sc.initialOwnershipPct.toFixed(1)}%`}</td>
-                      <td className="tabular">{sc.grossMoic.toFixed(2)}x</td>
-                      <td className="tabular">{sc.netTvpi.toFixed(2)}x</td>
-                      <td className="tabular">{sc.lossRatioPct.toFixed(1)}%</td>
+                      <td className="tabular">{!sc.feasible ? (zh ? "不可行" : "Infeasible") : `${sc.initialOwnershipPct.toFixed(1)}%`}</td>
+                      <td className="tabular">{!sc.feasible ? "—" : sc.grossMoic.toFixed(2)+"x"}</td>
+                      <td className="tabular">{!sc.feasible ? "—" : sc.netTvpi.toFixed(2)+"x"}</td>
+                      <td className="tabular">{!sc.feasible ? "—" : sc.lossRatioPct.toFixed(1)+"%"}</td>
                     </tr>
                   ))}
                 </tbody>

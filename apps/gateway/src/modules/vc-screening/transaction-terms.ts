@@ -1,4 +1,5 @@
-import type { VcEvidenceItem } from "./types.js";
+import { extractAllClaimFields } from "./claim-service.js";
+import type { VcDealSummary, VcEvidenceItem } from "./types.js";
 
 export interface TransactionSource {
   kind: "company_stated" | "analyst" | "assumption" | "deal_check";
@@ -38,9 +39,9 @@ export const quotedFields = {
 };
 
 const currencyToken = "USD|US\\$|\\$|美元|CNY|RMB|人民币|[¥￥]|GBP|£|EUR|€|SGD";
-const amountPattern = new RegExp(`^(?:${currencyToken})?\\s*(\\d{1,3}(?:,\\d{3})+|\\d+)(\\.\\d+)?\\s*(million\\b|billion\\b|thousand\\b|bn\\b|[kmb]\\b|千万|百万|万|亿)?\\s*(?:${currencyToken})?(?![\\d,%]|\\.\\d|\\s*%)`, "i");
-const amountBeforePattern = new RegExp(`(?:^|[\\s(（@:,，;；])((?:${currencyToken})\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s*(?:million\\b|billion\\b|thousand\\b|bn\\b|[kmb]\\b|千万|百万|万|亿)?|(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s*(?:million\\b|billion\\b|thousand\\b|bn\\b|[kmb]\\b|千万|百万|万|亿)?\\s*(?:${currencyToken}))\\s*$`, "i");
-const amountScale: Record<string, number> = { thousand: .001, k: .001, million: 1, m: 1, billion: 1000, bn: 1000, b: 1000, 万: .01, 百万: 1, 千万: 10, 亿: 100 };
+const amountPattern = new RegExp(`^(?:${currencyToken})?\\s*(\\d{1,3}(?:,\\d{3})+|\\d+)(\\.\\d+)?\\s*(million\\b|billion\\b|thousand\\b|[bm]n\\b|[kmb]\\b|千万|百万|万|亿)?\\s*(?:${currencyToken})?(?![\\d%a-z]|[.,]\\d|\\s*%)`, "i");
+const amountBeforePattern = new RegExp(`(?:^|[\\s(（@:,，;；])((?:${currencyToken})\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s*(?:million\\b|billion\\b|thousand\\b|[bm]n\\b|[kmb]\\b|千万|百万|万|亿)?|(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s*(?:million\\b|billion\\b|thousand\\b|[bm]n\\b|[kmb]\\b|千万|百万|万|亿)?\\s*(?:${currencyToken}))\\s*$`, "i");
+const amountScale: Record<string, number> = { thousand: .001, k: .001, million: 1, mn: 1, m: 1, billion: 1000, bn: 1000, b: 1000, 万: .01, 百万: 1, 千万: 10, 亿: 100 };
 const currencyAliases: Record<string, string> = { "$": "USD", "US$": "USD", 美元: "USD", RMB: "CNY", 人民币: "CNY", "¥": "CNY", "￥": "CNY", "£": "GBP", "€": "EUR" };
 const normalizeCurrency = (token: string) => currencyAliases[token] ?? token;
 
@@ -56,17 +57,17 @@ export function quotedAmounts(text: string, label: RegExp): Array<{ millions: nu
     return millions > 0 && Number.isFinite(millions) ? { millions, amount: Math.round(millions * 1e6), currency: codes[0]!, len: amount[0].length } : null;
   };
   for (const match of text.matchAll(new RegExp(label.source, "gi"))) {
-    const rest = text.slice(match.index + match[0].length).replace(/^\s*(?:[:：=]|为|约|is|of)?\s*/i, "");
+    const rest = text.slice(match.index + match[0].length).replace(/^\s*(?:[:：=]|为|约|(?:is|of|an?)\b)?\s*/i, "");
     const after = parse(rest);
     if (after) {
-      if (!/^\s*(?:[~～–—-]|至|到|or\b|to\b)/i.test(rest.slice(after.len))) found.push({ millions: after.millions, amount: after.amount, currency: after.currency });
+      if (!/^\s*(?:[+~～–—-]|至|到|or\b|to\b)/i.test(rest.slice(after.len))) found.push({ millions: after.millions, amount: after.amount, currency: after.currency });
       continue;
     }
     const prefix = text.slice(Math.max(0, match.index - 40), match.index);
     const beforeMatch = amountBeforePattern.exec(prefix);
     if (!beforeMatch) continue;
     const beforePrefix = prefix.slice(0, beforeMatch.index);
-    if (/(?:[~～–—<>≤≥-]=?|至|到|至少|超过|不低于|\b(?:to|or|over|above|under|at least|up to|more than|less than)\b)\s*$/i.test(beforePrefix)) continue;
+    if (/(?:[~～–—<>≤≥-]=?|至|到|至少|超过|不低于|\b(?:to|or|over|above|under|at least|up to|more than|less than|about|approximately|around|roughly)\b)\s*$/i.test(beforePrefix)) continue;
     const before = parse(beforeMatch[1]!.trim());
     if (before) found.push({ millions: before.millions, amount: before.amount, currency: before.currency });
   }
@@ -80,8 +81,15 @@ export function extractQuotedTransaction(evidence: VcEvidenceItem[], currency: s
   };
   for (const item of evidence) {
     if (item.disabledAt || item.publicLead || item.evidenceType === "analyst_note") continue;
+    // Only current primary capital can fund the round. Keep historical
+    // disclosures for source review, never for the current model.
+    const current = item.quotedText.split(/[;；。\n]|\.\s+(?=[A-Za-z£$])/)
+      .filter(sentence => !/\b(?:closed|completed|raised|secured|announced|last year|previously|prior|previous|historical|ago|in 20\d{2}|was|were|secondary|tender offer|share repurchase|share buyback)\b|老股|二级转让|已完成|上一轮|上轮|去年|回购/i.test(sentence))
+      .join("; ");
     for (const key of Object.keys(quotedFields) as Array<keyof typeof quotedFields>) {
-      for (const quote of quotedAmounts(item.quotedText, quotedFields[key])) {
+      const amounts = quotedAmounts(current, quotedFields[key]);
+      if (key === "roundRaiseAmount") amounts.push(...disclosedRounds(current));
+      for (const quote of amounts) {
         if (quote.currency !== normalizeCurrency(currency.toUpperCase()) || matches[key].has(quote.millions)) continue;
         matches[key].set(quote.millions, { kind: "company_stated", evidenceId: item.id, citation: `${item.materialTitle} · ${item.locationValue}` });
       }
@@ -113,14 +121,47 @@ export function currentRunRates<T extends { period: string | null }>(items: T[])
 }
 
 
+type RoundContext = Pick<VcDealSummary, "stage" | "companyName">;
+
+// Intake and the model accept a direct seed term. Only the disclosure view
+// (with a selected deal) also reports completed financings by that issuer.
+function disclosedRounds(text: string, deal?: RoundContext) {
+  const seed = !deal || /^(?:pre-)?seed$/i.test(deal.stage);
+  if (seed ? !/\bseed\b/i.test(text) : !deal || !/^Series [A-L]$/i.test(deal.stage) || !/\bseries\s+[a-l]\b/i.test(text)) return [];
+  return text.split(/[;；\n]|\.\s+(?=[A-Z])/).flatMap(sentence => {
+    const series = sentence.match(/\bseries\s+[a-l]\b|\b(?:pre[- ]?)?seed(?=\s+(?:funding|financing|round)\b)/gi);
+    if (series?.length !== 1 || (deal && series[0]!.toLowerCase().replace(/^pre[- ]?seed$/,"pre-seed") !== deal.stage.toLowerCase())) return [];
+    const lead = sentence.trim().replace(/^#*\s*(?:today,\s*)?/i,"");
+    const firstPerson = /\bwe(?:['’](?:re|ve)|\s+(?:are|have))?\s+(?:(?:pleased|excited|happy)\s+to\s+)?(?:announc(?:e|ing)|raised|completed|closed)\b/i;
+    const namedIssuer = deal && lead.toLowerCase().startsWith(deal.companyName.toLowerCase()) &&
+      /^\s+(?:(?:has|is)\s+)?(?:announc(?:es|ed|ing)|raised|completed|closed)\b/i.test(lead.slice(deal.companyName.length));
+    // Standalone terms can appear after a KPI on the same slide.
+    const terms = /\b(?:arr|mrr|customers?|clients?|pre[- ]money)\b/i.test(lead) ? lead.split(/[|•]|,(?!\d)/).map(part => part.trim()) : [lead];
+    const directSeedTerms = seed && terms.some(clause => /^(?:(?:[•*-]|our|(?:we (?:are )?)?raising|(?:current |our )?(?:raise|funding|round|ask|target))\s*[:=]?\s*)?(?:an?\s+)?(?:(?:GBP|£|USD|\$|EUR|€)\s*[\d,.]+\s*(?:[kmb]|[bm]n|million|billion|thousand)?\s+)?(?:pre[- ]?)?seed\s+(?:round|funding|financing)\b/i.test(clause));
+    if (!directSeedTerms && (!deal || (!namedIssuer && !firstPerson.test(sentence)))) return [];
+    if (/\b(?:last year|previously|prior|previous|historical|ago|about|approximately|around|roughly)\b|\+/i.test(sentence)) return [];
+    const amounts = quotedAmounts(sentence, seed
+      ? /\b(?:in\s+)?(?:pre[- ]?)?seed\s+(?:(?:funding|financing)(?:\s+round)?|round)\b/i
+      : /\b(?:in\s+)?series\s+[a-l](?:\s+(?:(?:funding|financing)\s+)?round|\s+fundrais(?:ing|e))?\b/i);
+    if (!amounts.length) return [];
+    const fields = extractAllClaimFields(sentence);
+    return amounts.filter(q => fields.some(f => f.metricKey === "funding_raised" &&
+      f.normalizedValueNumeric === q.amount && f.normalizedUnit === q.currency));
+  });
+}
+
 /** Show a unique disclosure in source currency, even if the fund model needs FX.
  * No implicit conversion or inference from investor cheques. */
-export function originalTransaction(evidence: VcEvidenceItem[]) {
+export function originalTransaction(evidence: VcEvidenceItem[], deal: RoundContext) {
   const unique = (label: RegExp) => {
     const quotes = new Map<string,{ amount:number; currency:string; evidenceId:string }>();
     for (const item of evidence) {
       if (item.disabledAt || item.publicLead || item.evidenceType === "analyst_note") continue;
-      for (const {amount,currency} of quotedAmounts(item.quotedText,label)) {
+      const primary = item.quotedText.split(/[;；。\n]|\.\s+(?=[A-Za-z£$])/)
+        .filter(s => !/\b(?:secondary|tender offer|share repurchase|share buyback)\b|老股|二级转让|回购/i.test(s)).join("\n");
+      const amounts = quotedAmounts(primary,label);
+      if (label === quotedFields.roundRaiseAmount) amounts.push(...disclosedRounds(primary,deal));
+      for (const {amount,currency} of amounts) {
         quotes.set(currency + ":" + amount, {amount,currency,evidenceId:item.id});
       }
     }

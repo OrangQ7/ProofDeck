@@ -1,3 +1,4 @@
+import { webTrial } from "../case-mode";
 import { ArrowRight, Check, CheckCircle2, Copy, FileText, Inbox, Loader2, Play, Radio, RefreshCw, Send, Square, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -7,6 +8,7 @@ import type { Locale } from "../i18n";
 import { confirmPdfVisionIfNeeded } from "../privacy";
 
 interface ChannelIntakeModalProps {
+  onReview:(files:File[])=>void;
   locale: Locale;
   onClose: () => void;
   onImportedDeal: (dealId: string) => Promise<void>;
@@ -17,7 +19,7 @@ function fmtSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelIntakeModalProps) {
+export function ChannelIntakeModal({ locale, onClose, onImportedDeal, onReview }: ChannelIntakeModalProps) {
   const [tab, setTab] = useState<"wechat" | "feishu">("wechat");
   const zh = locale === "zh";
   const [source, setSource] = useState<Awaited<ReturnType<typeof vcApi.wechatFiles>> | null>(null);
@@ -74,7 +76,7 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
   }, [onClose]);
 
   useEffect(() => {
-    if (tab !== "wechat" || saving) return;
+    if (webTrial || tab !== "wechat" || saving) return;
     void load();
     const timer = window.setInterval(() => {
       if (!document.hidden && !saving && !importingPath && !quickBusy) void load();
@@ -83,6 +85,7 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
   }, [tab, load, saving, importingPath, quickBusy]);
 
   useEffect(() => {
+    if (webTrial) return;
     let active = true;
     const refresh = () => void vcApi.feishuStatus().then(v => { if (active) setFeishu(v); })
       .catch(() => { if (active) setFeishu(null); });
@@ -94,6 +97,13 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
   }, [tab, busy, webhookBusy, feishu?.running]);
 
   const importWx = async (item: WeChatFileItem) => {
+    try{
+      if(!webTrial&&(await vcApi.runtimeConfig()).hasApiKey){
+        const f=await vcApi.inboxReviewFile(item.fullPath)
+        onReview([new File([Uint8Array.from(atob(f.data),ch=>ch.charCodeAt(0))],f.name)])
+        return
+      }
+    }catch{setMsg(zh?"无法读取附件，请重新选择。":"Unable to read attachment. Choose again.");return}
     if (!(await confirmPdfVisionIfNeeded([{ name: item.name }], locale))) return;
     setImportingPath(item.fullPath);
     setMsg(null);
@@ -121,6 +131,9 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
       setMsg(zh ? "请选择非空且不超过 80 MB 的文件。" : "Choose a non-empty file up to 80 MB.");
       return;
     }
+    try{
+      if(!webTrial&&(await vcApi.runtimeConfig()).hasApiKey){onReview([file]);return}
+    }catch{setMsg(zh?"无法确认模型设置。":"Check model settings.");return}
     if (!(await confirmPdfVisionIfNeeded([file], locale))) return;
     setQuickBusy(true);
     setMsg(null);
@@ -135,9 +148,23 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
     }
   };
 
+  const questions = (digest?.topQuestions ?? []).map(q=>{
+    if(zh || !/[\u3400-\u9fff]/.test(q))return q;
+    const match=q.match(/^核实 (.+)（(.+)）的不同口径/);
+    if(match)return "Reconcile the "+match[1]+" figures for "+match[2]+".";
+    if(/销售漏斗/.test(q))return "Share the sales funnel and conversion rates by stage.";
+    if(/获客渠道/.test(q))return "Break down new customers and acquisition costs by channel.";
+    if(/竞品/.test(q))return "Which competing products or alternatives do customers use?";
+    if(/续约|续费|留存/.test(q))return "Share retention and renewal data by cohort.";
+    if(/毛利/.test(q))return "How was gross margin calculated?";
+    if(/回款/.test(q))return "Which payments can be matched to the contracts?";
+    return "";
+  }).filter(Boolean);
   const copyDigest = async () => {
     if (!digest) return;
-    await navigator.clipboard.writeText(digest.markdown);
+    const text=zh ? digest.markdown.split("\n").filter(line=>!webTrial||!line.includes("/?deal=")).join("\n") :
+      [digest.companyName,digest.verdictLabelEn,"Open discrepancies: "+digest.conflictsCount,...questions.map(q=>"• "+q)].join("\n");
+    await navigator.clipboard.writeText(text);
     setCopiedDigest(true);
     window.setTimeout(() => setCopiedDigest(false), 1800);
   };
@@ -204,14 +231,14 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
         <div className="modal-head">
           <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
             <Inbox size={17} />
-            <h2>{locale === "zh" ? "微信 / 飞书收件箱" : "WeChat & Feishu BP Intake"}</h2>
+            <h2>{locale === "zh" ? "材料收件箱" : "Document inbox"}</h2>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
 
-        <nav className="ws-tabs" style={{ margin: "12px 0" }}>
+        {!webTrial && <nav className="ws-tabs" style={{ margin: "12px 0" }}>
           <button type="button" className={`ws-tab ${tab === "wechat" ? "is-active" : ""}`} onClick={() => setTab("wechat")}>
             {locale === "zh" ? `本地文件 (${wxFiles.length})` : `Local files (${wxFiles.length})`}
           </button>
@@ -223,7 +250,7 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
               </span>
             ) : null}
           </button>
-        </nav>
+        </nav>}
 
         {msg ? <div className="status-toast" role="status" aria-live="polite" style={{ marginTop: 0, marginBottom: 12 }}>{msg}</div> : null}
 
@@ -232,6 +259,7 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
+            if(!webTrial&&e.dataTransfer.files.length>1){e.stopPropagation();onReview(Array.from(e.dataTransfer.files));return}
             if (e.dataTransfer.files.length > 1) {
               setMsg(zh ? "速报每次处理一份文件。请单独拖入，或在项目库批量导入同一项目的材料。" : "Quick review accepts one file. Drop one or import a batch for one deal from the dashboard.");
               return;
@@ -252,7 +280,7 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
           }}
         >
           <div style={{ fontSize: 12.5 }}>
-            <strong>{locale === "zh" ? "拖入 BP 或财报，也可以从下方选择本地文件" : "Instant Triage: Drop any BP from chat here"}</strong>
+            <strong>{locale === "zh" ? "拖入 BP 或财报，或选择文件" : "Drop one pitch deck or financial report here"}</strong>
             <div className="company-sub" style={{ fontSize: 11.5 }}>
               {locale === "zh" ? "支持 PDF、PPTX、DOCX、XLSX、CSV、MD、TXT，单个文件不超过 80 MB。" : "PDF, PPTX, DOCX, XLSX, CSV, MD or TXT. Up to 80 MB per file."}
             </div>
@@ -268,11 +296,12 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
             {quickBusy ? (locale === "zh" ? "正在速筛…" : "Screening…") : (locale === "zh" ? "选文件速筛" : "Quick triage")}
           </button>
           <input
-            ref={dropInputRef}
+            ref={dropInputRef} multiple={!webTrial}
             type="file"
             accept=".pdf,.pptx,.docx,.xlsx,.csv,.md,.txt"
             hidden
             onChange={(e) => {
+              if(!webTrial&&e.target.files&&e.target.files.length>1){onReview(Array.from(e.target.files));return}
               const f = e.target.files?.[0];
               e.target.value = "";
               if (f) void quickTriage(f);
@@ -332,9 +361,9 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--reject-fg, #9E2B28)", marginBottom: 4 }}>
                 {locale === "zh" ? "待核实问题" : "Questions to verify"}
               </div>
-              {digest.topQuestions.length ? (
+              {questions.length ? (
                 <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, display: "grid", gap: 3 }}>
-                  {digest.topQuestions.map((q) => <li key={q}>{q}</li>)}
+                  {questions.map((q) => <li key={q}>{q}</li>)}
                 </ol>
               ) : (
                 <div className="company-sub" style={{ fontSize: 12 }}>
@@ -345,7 +374,7 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
           </div>
         ) : null}
 
-        {tab === "wechat" ? (
+        {webTrial ? <p className="company-sub">{zh?"微信和飞书附件请先下载，再选择文件。仅使用公开或脱敏材料。":"For WeChat or Feishu, download the attachment and select it here. Use public or redacted files only."}</p> : tab === "wechat" ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 10, overflow: "hidden", flex: 1 }}>
             <section style={{ border: "1px solid var(--border-rule)", borderRadius: 8, padding: 12 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>

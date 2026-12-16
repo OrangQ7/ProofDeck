@@ -25,15 +25,18 @@ const GEOGRAPHIES: Array<[string, RegExp]> = [
   ["Singapore", /新加坡|\bSingapore\b/giu],
   ["Southeast Asia", /东南亚|印尼|印度尼西亚|越南|泰国|马来西亚|菲律宾|\bSoutheast\s*Asia\b|\bSEA\b|\bIndonesia\b|\bVietnam\b/giu],
   ["United States", /美国|硅谷|\bUnited\s*States\b|\bUSA\b|\bSilicon\s*Valley\b|\bSan\s*Francisco\b|\bNew\s*York\b|\bCalifornia\b/giu],
+  ["United Kingdom", /英国|伦敦|\b(?:United Kingdom|U\.?K|Great Britain|England|Scotland|Wales|Northern Ireland|Edinburgh|Cardiff|Belfast|London(?!\s*,?\s*(?:Ontario|ON\b|Canada)))\b/giu],
 ];
 // Words that signal what a sector label means; a fund's own sector labels are matched through the words they contain.
 const SECTOR_SIGNALS: Record<string, RegExp> = {
   ai: /人工智能|模型|\bAI\b|\bLLM\b|机器学习|深度学习|智能体|\bagent\b|算法/giu,
-  b2b: /企业|\bB2B\b|\bSaaS\b|商家|客户|To\s*B|toB|B端/giu,
-  enterprise: /企业|\bB2B\b|\bSaaS\b|To\s*B|toB|B端|组织/giu,
+  // Treat ToB / To C as standalone labels, including next to Chinese text.
+  // Ordinary phrases such as "to build" and "to continue" carry no sector signal.
+  b2b: /企业|\bB2B\b|\bSaaS\b|商家|客户|\bto[ \t]*b\b|B端/giu,
+  enterprise: /企业|\bB2B\b|\bSaaS\b|\bto[ \t]*b\b|B端|组织/giu,
   saas: /\bSaaS\b|订阅|企业软件|软件服务/giu,
   infrastructure: /算力|\bGPU\b|推理|训练|基础设施|infrastructure|数据中心|调度/giu,
-  consumer: /消费者|C端|To\s*C|toC|\bconsumer (?:app|products?)\b|面向个人|个人用户|社交|社区/giu,
+  consumer: /消费者|C端|\bto[ \t]*c\b|\bconsumer (?:app|products?)\b|面向个人|个人用户|社交|社区/giu,
   social: /社交|社区|兴趣|内容/giu,
   hardware: /硬件|相机|芯片|机器人|传感器|设备|制造|\brobot(?:s|ics)?\b|\bhardware\b|\bdevices?\b|\bchips?\b/giu,
   fintech: /支付|金融|信贷|保险|银行|财富/giu,
@@ -62,7 +65,7 @@ function cleanName(value: string): string | null {
 }
 
 function sectorScore(label: string, text: string): number {
-  const tokens = label.toLowerCase().split(/[^a-z一-鿿]+/u).filter(Boolean);
+  const tokens = label.toLowerCase().split(/[^a-z0-9一-鿿]+/u).filter(Boolean);
   const hits = tokens.map((token) => Object.entries(SECTOR_SIGNALS).find(([key]) => token.startsWith(key) || key.startsWith(token))?.[1]).filter((pattern): pattern is RegExp => Boolean(pattern)).map((pattern) => count(text, pattern));
   // Every word of a multi-word label must be supported ("B2B AI" needs both enterprise and AI signals).
   return hits.length === tokens.length && hits.every((value) => value > 0) ? hits.reduce((sum, value) => sum + value, 0) : 0;
@@ -103,7 +106,11 @@ export function extractDealProfile(rawText: string, filename: string, options: {
   const cover = lines.slice(0, 12).join("\n");
   // Company decks often lead with a product list or a decorative ticker glyph.
   const listedName = /^([A-Z][\w .&'-]{1,60}?),?\s+(?:Inc\.?|Corp\.?|Ltd\.?|Corporation)\s*[\uE000-\uF8FF(]?(?:NYSE|NASDAQ|HKEX)[:\uE000-\uF8FF]/im.exec(cover)?.[1];
-  const legalTitle = /^([A-Z][\w .&'-]{1,55}(?:,? Inc\.| Corp\.| Ltd\.))\s*$/im.exec(cover)?.[1];
+  // Customer lists can also contain UK legal names. Prefer the issuer's title.
+  const ukTitle = /^([A-Z][\w .&'-]{1,55} (?:Ltd\.?|Limited|plc))(?=$|\s+is\s+(?:an?\s+)?(?:based in|headquartered|[\w-]+[- ]based)\b)/i;
+  const legalTitle = ukTitle.exec((lines[0] ?? "").replace(/^#+\s*/,""))?.[1]
+    ?? ukTitle.exec((heading ?? "").replace(/^#+\s*/,""))?.[1]
+    ?? /^([A-Z][\w .&'-]{1,55}(?:,? Inc\.| Corp\.))\s*$/im.exec(cover)?.[1];
   // News headlines often combine a company name, a round and a site byline.
   const title = (lines[0] ?? "").replace(/^#+\s*/, "");
   const subject = /^([A-Z][\w&.-]*(?: [A-Z][\w&.-]*){0,2}?)(?:[’']s)?\s+(?:Series [A-L]\b|(?:[Rr]aises?|has raised|announces?|is [Rr]aising|[Ss]urpasses)\s+(?:[$£€¥￥]|\d[\d,.]*\s*(?:[KMBkmb]|million|billion)?\s*[$£€¥￥]|(?:a )?Series\b|(?:a )?new round\b))/.exec(title)?.[1];
@@ -113,10 +120,10 @@ export function extractDealProfile(rawText: string, filename: string, options: {
   const product = article ? /\busing ([A-Z][\w.-]*) to\b/.exec(cover)?.[1] : undefined;
   const headlineName = [subject,brand,product].find(v => v && !/^(?:our|the|announcing|new|series)$/i.test(v)
     && (v === subject || v.toLowerCase() === fileStem.toLowerCase() || title.startsWith("Sharing ") || text.slice(lines[0]?.length ?? 0).includes(v)));
-  const name = listedName ?? legalTitle ?? (explicitName && !onlyStage(explicitName) ? explicitName : null) ?? headlineName ?? (article ? null : heading ? cleanName(heading) : null) ?? (GENERIC_FILE_NAMES.test(fileStem.replace(DECK_WORDS, "").trim()) ? null : cleanName(fileStem));
+  const name = listedName ?? (explicitName && !onlyStage(explicitName) ? explicitName : null) ?? legalTitle ?? headlineName ?? (article ? null : heading ? cleanName(heading) : null) ?? (GENERIC_FILE_NAMES.test(fileStem.replace(DECK_WORDS, "").trim()) ? null : cleanName(fileStem));
 
   const publicTicker = /(?:证券|股票|公司)代码\s*[:：]\s*\d{6}\b|[\uE000-\uF8FF](?:NYSE|NASDAQ|HKEX)[\uE000-\uF8FF:]\s*[A-Z.-]+\)/i.test(cover) || /\(\s*(?:NASDAQ|NYSE|HKEX|HKG|LSE|TSX)\s*[:：]\s*[A-Z0-9.-]+(?:\s*(?:;|,|\/|\band\b)\s*(?:NASDAQ|NYSE|HKEX|HKG|LSE|TSX)\s*[:：]\s*[A-Z0-9.-]+)*\s*\)|\b(?:HKEX\s+)?Stock\s+Code\s*[:：]\s*\d{4,6}\b/i.test(text);
-  const roundContext = /round|raise|raising|funding|financing|轮|融资|募资|领投|跟投/iu;
+  const roundContext = /round|raise|raising|funding|financing|investment brief|轮|融资|募资|领投|跟投/iu;
   // Listed public companies (with exchange tickers like NASDAQ:RKLB / NYSE:TOST) must never be misclassified as Series A because of preferred share classes.
   const tender = /\btender offer\b/i.test(cover) && !/\b(?:we|company) (?:have |has )?raised\s+(?:a\s+series|[$£€])/i.test(cover);
   const headlineRound = (title.length < 120 && !/\b(?:previous|last|prior)\b/i.test(title) && (title.match(/\bseries\s+[A-L]\b/gi) ?? []).length === 1
@@ -145,12 +152,19 @@ export function extractDealProfile(rawText: string, filename: string, options: {
         return false;
       });
 
-  const domicile = lines.flatMap(line => {
-    const marker = /(?:总部(?:设在|位于)?|注册地(?:址)?|办公地址|所在地|公司地址|^地区|^国家|^geography|^location|\bheadquarter(?:s|ed)\b|\bHQ\b|^(?:we are |the company is )?based in\b)/i.exec(line);
+  const domicile = lines.flatMap((raw,index) => {
+    const line = raw.replace(/^[-*•#\s]+/,"");
+    const coverLocation = index < 5 && /^(?:London|Edinburgh|Cardiff|Belfast|Manchester|Bristol|Cambridge|Oxford)\s*,\s*(?:United Kingdom|UK)\s*(?=$|[|/·])/i.exec(line);
+    if (coverLocation) return [coverLocation[0]];
+    const own = name && line.toLowerCase().startsWith(name.toLowerCase()+" ") ? line.slice(name.length).trimStart() : line;
+    const based = /^(?:is |we are |the company is )?(?:an? )?(UK|London|Edinburgh|Cardiff|Belfast)[- ]based\b/i.exec(own);
+    if (based && (own !== line || /^(?:we are|the company is)\b/i.test(own))) return [based[1]!];
+    const marker = /(?:总部(?:设在|位于)?|注册地(?:址)?|办公地址|所在地|公司地址|^地区|^国家|^geography|^location|\bheadquarter(?:s|ed)\b|^(?:head|registered) office\b|\bHQ\b|^(?:is |we are |the company is )?based in\b)/i.exec(own);
     if (!marker || /greater china|net sales by|(?:regional|geographic) (?:sales|revenue)|按地区|区域收入/i.test(line)) return [];
+    if (/\b(?:clients?|customers?|investors?|partners?)\b/i.test(own.slice(0,marker.index))) return [];
     if (/历史变更|迁址|原注册地址/.test(line)) return [];
-    const start = marker.index;
-    return [line.slice(/\bHQ\b/i.test(marker[0]) ? Math.max(0,start-22) : start,start+65).split(/[。；;]|\.\s/)[0]!];
+    const start = marker.index + (/ office$/i.test(marker[0]) ? marker[0].length : 0);
+    return [own.slice(/\bHQ\b/i.test(marker[0]) ? Math.max(0,start-22) : start,start+65).split(/[。；;|]|\.\s|\b(?:with|serving|customers?|clients?|offices?|markets?)\b/i)[0]!];
   }).join("\n");
   const geography = GEOGRAPHIES.map(([label, pattern]) => ({ label, hits: count(domicile, pattern) })).sort((left, right) => right.hits - left.hits)[0];
 
@@ -187,7 +201,7 @@ export function extractDealProfile(rawText: string, filename: string, options: {
     }
     return undefined;
   };
-  const round = publicTicker || tender ? undefined : funding(/本轮|拟融|正在融资|计划融资|raising|this round/iu)
+  const round = publicTicker || tender ? undefined : funding(/本轮|拟融|正在融资|计划融资|raising|this round|round (?:size|target)/iu)
     ?? (stage && funding(stage[0])) ?? funding(/融资|raise|funding|series\s+[a-l]|round\s+of/iu);
 
   // Listed filings and decks often cite exchanges, media and customer sites first.

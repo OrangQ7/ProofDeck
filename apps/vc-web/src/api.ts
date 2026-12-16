@@ -1,4 +1,4 @@
-import { inDemo } from "./case-mode";
+import { inDemo, demoApi } from "./case-mode";
 import { getActor } from "./actor";
 
 export interface DashboardDeal {
@@ -48,6 +48,7 @@ export function convictionTier(score: number | null): { tier: string; cls: strin
 }
 
 export interface ProfilePreview {
+  reviewRevision?:string;
   name: string | null;
   stage: string | null;
   roundName: string | null;
@@ -150,8 +151,10 @@ export interface WorkspaceRun {
 }
 
 export interface CompanyWorkspace {
+  importReviews?:{title:string;id:string;review:DocumentReview}[];
   originalTransaction?: Partial<Record<"pre" | "round", {amount:number; currency:string; evidenceId:string}>>;
   filingFacts?: Array<{ metric: string; period: string; amount: number; unit: string; evidenceId: string }>;
+  operatingFacts?: CompanyWorkspace["filingFacts"];
   mrrHistory?: Array<{ period: string; amount: number; currency: string; evidenceId: string }>;
   deal: DashboardDeal;
   company: { website: string | null; description: string | null };
@@ -289,7 +292,7 @@ export interface DdWorkflowDto {
 }
 
 export class ApiRequestError extends Error {
-  constructor(public readonly kind: "timeout" | "offline" | "missing" | "server" | "demo", message: string, public readonly status?: number) {
+  constructor(public readonly kind: "timeout" | "offline" | "missing" | "server" | "demo", message: string, public readonly status?: number, public readonly demoCase?: "uk" | "cn") {
     super(message);
   }
 }
@@ -298,7 +301,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const read = !init?.method || init.method === "GET";
   const timeout = read && !init?.signal ? AbortSignal.timeout(15_000) : undefined;
   try {
-    const endpoint = inDemo ? path.replace(/^\/v1\/vc\//, "/v1/demo/vc/") : path;
+    const endpoint = inDemo ? path.replace(/^\/v1\/vc\//, demoApi + "/vc/") : path;
     const response = await fetch(endpoint, {
       ...init,
       signal: init?.signal ?? timeout,
@@ -309,6 +312,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         ...(init?.headers ?? {}),
       },
     });
+    if (response.status === 401 && import.meta.env?.PD_WEB) window.dispatchEvent(new Event("trial-expired"));
     if (!response.ok) {
       const body = await response.text();
       let kind: ApiRequestError["kind"] = response.status === 404 ? "missing"
@@ -317,14 +321,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         : "server";
       // Show people the server's own sentence, never a raw JSON body or an internal error key.
       let message = body || `HTTP ${response.status}`;
+      const zh = typeof document === "undefined" || document.documentElement.lang.startsWith("zh");
+      let demoCase: "uk" | "cn" | undefined;
       try {
-        const parsed = JSON.parse(body) as { message?: unknown; error?: unknown; duplicate?: { name?: string } };
-        if (parsed.error === "vc_demo_only") kind = "demo";
-        if (typeof parsed.message === "string" && parsed.message.trim() && !/^Route |^body\/|must have required property/.test(parsed.message)) message = parsed.message;
-        else if (parsed.error === "vc_duplicate_company") message = `已有同名公司「${parsed.duplicate?.name ?? ""}」。请改名，或在新建窗口里确认归档到这家公司。`;
-        else if (typeof parsed.error === "string") message = response.status === 404 ? "要找的内容不存在或已被删除，请刷新后重试。" : "操作没有成功，请刷新后重试；如果反复出现，请把出错的步骤告诉管理员。";
+        const parsed = JSON.parse(body) as { message?: unknown; error?: unknown; demoCase?: unknown; duplicate?: { name?: string } };
+        if (parsed.error === "vc_demo_only") {
+          kind = "demo";
+          if (parsed.demoCase === "uk" || parsed.demoCase === "cn") demoCase = parsed.demoCase;
+          message = zh ? "请通过演示入口查看样例。" : "Open the sample in Explore demo.";
+        } else if (parsed.error === "vc_duplicate_company") {
+          const name = parsed.duplicate?.name ?? "";
+          message = zh ? `已有同名公司「${name}」。请改名，或在新建窗口里确认归档到这家公司。` : `A company named “${name}” already exists. Change the name or add the documents to that company.`;
+        } else if (typeof parsed.message === "string" && parsed.message.trim() && !/^Route |^body\/|must have required property/.test(parsed.message)) message = parsed.message;
+        else if (typeof parsed.error === "string") message = response.status === 404
+          ? (zh ? "要找的内容不存在或已被删除，请刷新后重试。" : "This item is no longer available. Refresh the page and try again.")
+          : (zh ? "操作没有成功，请刷新后重试；如果反复出现，请把出错的步骤告诉管理员。" : "Could not complete the action. Refresh the page and try again.");
       } catch { /* plain text body */ }
-      throw new ApiRequestError(kind, message, response.status);
+      throw new ApiRequestError(kind, message, response.status, demoCase);
     }
     if (response.status === 204) return undefined as T;
     return await response.json() as T;
@@ -371,8 +384,21 @@ export async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
+export interface Proof { value:string;quote:string;offset:number }
+export interface DocumentReview {
+  company:Proof|null;round:Proof|null;kind:string;model:string;provider:string;partial:boolean;pagesFailed:number;rejected:number;
+  facts:(Proof & {metric:string;period:string;basis:string;amount:number|null;unit:string|null})[]
+}
+export const tickets=new WeakMap<File,string>()
 export const vcApi = {
-  openDemo: (dealId?: string) => request<{ dealId: string }>(dealId ? "/v1/demo/reset" : "/v1/demo/open", {
+  aiReview:async(file:File,revision:string,signal:AbortSignal)=>request<{review:DocumentReview;ticket:string}>("/v1/vc/imports/ai-review",{method:"POST",signal,body:JSON.stringify({revision,filename:file.name,contentBase64:await fileToBase64(file)})}),
+  discard:async(files:File[])=>{
+    const ids=files.map(file=>tickets.get(file)).filter(Boolean)
+    if(ids.length)await request("/v1/vc/imports/discard",{method:"POST",body:JSON.stringify({tickets:ids})}).catch(()=>{})
+  },
+  followup: (id: string) => request<{draft:string|null}>("/v1/vc/deals/" + id + "/follow-up"),
+  saveFollowup: (id:string,draft:string) => request<{draft:string}>("/v1/vc/deals/" + id + "/follow-up",{method:"PUT",body:JSON.stringify({draft})}),
+  openDemo: (dealId?: string) => request<{ dealId: string }>(demoApi + (dealId ? "/reset" : "/open"), {
     method: "POST", body: JSON.stringify({ dealId }),
   }),
   addDemoFinance: (id: string) => request<{ open: boolean }>(`/v1/vc/deals/${id}/demo-finance`, {
@@ -412,6 +438,7 @@ export const vcApi = {
         filename: file.name,
         contentBase64: await fileToBase64(file),
         mimeType: file.type || undefined,
+          aiTicket:tickets.get(file),
         uploadedBy: getActor(),
         materialId,
       }),
@@ -507,7 +534,9 @@ export const vcApi = {
       body: JSON.stringify({ actor: getActor() }),
     }),
   runtimeConfig: () => request<RuntimeConfigDto>("/v1/vc/runtime-config"),
-  saveRuntimeConfig: (input: { provider: "local" | "openai" | "anthropic"; apiKey?: string; baseUrl?: string; model?: string; pdfVisionMode: "auto" | "all" | "off" }) =>
+  changeMode: (action:"pause"|"resume",revision:string) =>
+    request<RuntimeConfigDto>("/v1/vc/runtime-config",{method:"PUT",body:JSON.stringify({action,revision})}),
+  saveRuntimeConfig: (input: { revision?:string; provider: "local" | "openai" | "anthropic"; apiKey?: string; baseUrl?: string; model?: string; pdfVisionMode: "auto" | "all" | "off" }) =>
     request<RuntimeConfigDto>("/v1/vc/runtime-config", {
       method: "PUT",
       body: JSON.stringify(input),
@@ -536,6 +565,7 @@ export const vcApi = {
       method: "POST",
       body: JSON.stringify({ customRoots }),
     }),
+  inboxReviewFile:(fullPath:string)=>request<{name:string;data:string}>("/v1/vc/intake/wechat/review-file",{method:"POST",body:JSON.stringify({fullPath})}),
   importWeChatFile: (fullPath: string, autoScreen = true, actor?: string) =>
     request<{ dealId: string; companyName: string; screeningRunId: string | null; digest?: ScreeningDigestDto }>("/v1/vc/intake/wechat/import", {
       method: "POST",
@@ -814,6 +844,8 @@ export interface FundSettingsDto {
 }
 
 export interface RuntimeConfigDto {
+  pausedModel?:string;
+  revision:string;
   provider: "local" | "openai" | "anthropic";
   baseUrl: string;
   model: string;
@@ -908,7 +940,7 @@ export interface ArrBasisDto {
 export type TransactionSourcesDto = Record<"askingPreMoney" | "roundRaiseAmount" | "investmentAmount", TransactionSourceDto>;
 
 export interface ValuationInputDto {
-  modelWarning?: "currency_changed" | "invalid_snapshot";
+  modelWarning?: "currency_changed" | "invalid_snapshot" | "oversized_cheque";
   arrBasis?: ArrBasisDto;
   roundRaiseAmount?: number;
   transactionSources?: TransactionSourcesDto;
@@ -967,7 +999,7 @@ export interface ValuationOutputDto {
     expectedExitValue: number;
     retentionFactor: number;
     impliedPostMoney: number;
-    impliedPreMoney: number;
+    impliedPreMoney: number | null;
     impliedPreMoneyLow: number;
     impliedPreMoneyHigh: number;
     requiredOwnershipPct: number | null;
@@ -977,7 +1009,7 @@ export interface ValuationOutputDto {
     probabilityNormalized: boolean;
     expectedExitValue: number;
     impliedPostMoney: number;
-    impliedPreMoney: number;
+    impliedPreMoney: number | null;
     impliedPreMoneyLow: number;
     impliedPreMoneyHigh: number;
     breakdown: Array<{
@@ -1070,7 +1102,7 @@ export interface WaterfallInputDto {
   esopPoolPct: number;
   esopTiming: "pre_money" | "post_money";
   existingInvestorPct: number;
-  safeNote: { amount: number; valuationCap: number | null; discountPct: number } | null;
+  safeNote: { capBasis?: "pre_money" | "post_money"; amount: number; valuationCap: number | null; discountPct: number } | null;
   futureRounds: Array<{ name: string; dilutionPct: number }>;
   liquidationMultiple: number;
   participating: boolean;
@@ -1276,7 +1308,7 @@ export interface FinancialForensicsOutputDto {
     isNegativeWorkingCapital: boolean;
   };
   tornado: {
-    basePreMoney: number;
+    basePreMoney: number | null;
     bars: Array<{
       driverKey: string;
       labelZh: string;
@@ -1470,6 +1502,7 @@ export interface ReserveScenarioResultDto {
   initialCapital: number;
   reserveCapital: number;
   initialCheckSize: number;
+  feasible: boolean;
   initialOwnershipPct: number;
   grossTotalValue: number;
   grossMoic: number;

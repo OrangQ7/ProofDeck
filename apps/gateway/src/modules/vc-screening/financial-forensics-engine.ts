@@ -209,7 +209,7 @@ export interface FinancialForensicsOutput {
     isNegativeWorkingCapital: boolean;
   };
   tornado: {
-    basePreMoney: number;
+    basePreMoney: number | null;
     bars: TornadoBar[];
     topDriversForDd: string[];
   };
@@ -323,12 +323,13 @@ export function buildDefaultForensicsInput(params: {
 }
 
 export function computeVcmTornado(valuationInput: ValuationModelInput): {
-  basePreMoney: number;
+  basePreMoney: number | null;
   bars: TornadoBar[];
   topDriversForDd: string[];
 } {
   const baseOut = evaluateValuationModel(valuationInput);
   const basePre = baseOut.vcm.impliedPreMoney;
+  if (basePre == null) return {basePreMoney:null, bars:[], topDriversForDd:[]};
   const v = valuationInput.vcm;
 
   const tests: Array<{
@@ -344,8 +345,8 @@ export function computeVcmTornado(valuationInput: ValuationModelInput): {
       driverKey: "exit_metric",
       labelZh: "退出年指标 (±20%)",
       labelEn: "Exit metric (±20%)",
-      lowInput: { ...valuationInput, vcm: { ...v, projectedExitMetric: r2(v.projectedExitMetric * 0.8) } },
-      highInput: { ...valuationInput, vcm: { ...v, projectedExitMetric: r2(v.projectedExitMetric * 1.2) } },
+      lowInput: { ...valuationInput, vcm: { ...v, projectedExitMetric: v.projectedExitMetric * 0.8 } },
+      highInput: { ...valuationInput, vcm: { ...v, projectedExitMetric: v.projectedExitMetric * 1.2 } },
       lowLabel: `${r2(v.projectedExitMetric * 0.8)}M`,
       highLabel: `${r2(v.projectedExitMetric * 1.2)}M`,
     },
@@ -353,9 +354,9 @@ export function computeVcmTornado(valuationInput: ValuationModelInput): {
       driverKey: "exit_multiple",
       labelZh: "退出估值倍数 (±20%)",
       labelEn: "Exit Multiple (±20%)",
-      lowInput: { ...valuationInput, vcm: { ...v, exitMultiple: r2(v.exitMultiple * 0.8) } },
-      highInput: { ...valuationInput, vcm: { ...v, exitMultiple: r2(v.exitMultiple * 1.2) } },
-      lowLabel: `${r2(v.exitMultiple * 0.8)}x`,
+      lowInput: { ...valuationInput, vcm: { ...v, exitMultiple: Math.max(0.5, v.exitMultiple * 0.8) } },
+      highInput: { ...valuationInput, vcm: { ...v, exitMultiple: Math.max(0.5, v.exitMultiple * 1.2) } },
+      lowLabel: `${r2(Math.max(0.5, v.exitMultiple * 0.8))}x`,
       highLabel: `${r2(v.exitMultiple * 1.2)}x`,
     },
     {
@@ -388,10 +389,11 @@ export function computeVcmTornado(valuationInput: ValuationModelInput): {
   ];
 
   const bars: TornadoBar[] = tests
-    .map((t) => {
+    .flatMap((t): TornadoBar[] => {
       const lowPre = evaluateValuationModel(t.lowInput).vcm.impliedPreMoney;
       const highPre = evaluateValuationModel(t.highInput).vcm.impliedPreMoney;
-      return {
+      if (lowPre == null || highPre == null) return [];
+      return [{
         driverKey: t.driverKey,
         labelZh: t.labelZh,
         labelEn: t.labelEn,
@@ -401,7 +403,7 @@ export function computeVcmTornado(valuationInput: ValuationModelInput): {
         swing: r2(Math.abs(highPre - lowPre)),
         lowLabel: lowPre <= highPre ? t.lowLabel : t.highLabel,
         highLabel: lowPre <= highPre ? t.highLabel : t.lowLabel,
-      };
+      }];
     })
     .sort((a, b) => b.swing - a.swing);
 
@@ -557,7 +559,7 @@ export function evaluateFinancialForensics(
     (b.dilutedSharesM < b.undilutedSharesM || (b.dilutedSharesM === b.undilutedSharesM && (b.hybridOptionClaimsValue ?? 0) > 0));
   const shares = diluted ? b.dilutedSharesM : b.undilutedSharesM;
   const effectiveSharesM = !inconsistentDilution && shares != null && shares > 0 ? shares : null;
-  const impliedValuePerShare = impliedEquityValue != null && effectiveSharesM != null ? r2(impliedEquityValue / effectiveSharesM) : null;
+  const impliedValuePerShare = impliedEquityValue != null && effectiveSharesM != null ? impliedEquityValue / effectiveSharesM : null;
   const hiddenClaimsRatioPct = b.coreOperatingEv != null && b.coreOperatingEv > 0 && totalNonequityClaims != null
     ? r2(totalNonequityClaims / b.coreOperatingEv * 100) : null;
 

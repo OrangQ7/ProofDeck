@@ -71,7 +71,7 @@ export function CommandPalette({
 
     const actionItems: CommandItem[] = [
       { id: "act:new", group: "actions", label: zh ? "新建项目 / 上传 BP" : "New Deal / Upload Deck", sub: zh ? "支持 PDF / PPTX / XLSX / DOCX" : "PDF, PPTX, XLSX, DOCX", icon: "action", run: () => { onClose(); onNewDeal(); } },
-      { id: "act:intake", group: "actions", label: zh ? "打开微信 / 飞书收件箱" : "Open WeChat / Feishu Intake", sub: zh ? "快速初筛并生成 3 条致命问题" : "Quick-triage inbound BP", icon: "action", run: () => { onClose(); onOpenIntake(); } },
+      { id: "act:intake", group: "actions", label: zh ? "打开材料收件箱" : "Open document inbox", sub: zh ? "快速初筛并生成 3 条致命问题" : "Review a document from a local folder", icon: "action", run: () => { onClose(); onOpenIntake(); } },
       { id: "act:lang", group: "actions", label: zh ? "切换为 English 界面" : "Switch to 中文界面", icon: "action", run: () => { onToggleLocale(); onClose(); } },
     ];
 

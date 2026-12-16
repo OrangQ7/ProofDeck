@@ -16,11 +16,11 @@ export function JudgmentPanel({ data, zh, busy, act, dealId, onFocusRequest, onO
   const subjects = data.judgment ?? [];
   return (
     <section className="panel" style={{ padding: 16, marginBottom: 14 }}>
-      <h3 style={{ margin: "0 0 4px" }}>{zh ? "核实与判断记录" : "Verification & judgment log"}</h3>
+      <h3 style={{ margin: "0 0 4px" }}>{zh ? "核实与判断记录" : "Verification and review notes"}</h3>
       <p style={{ ...small, margin: "0 0 10px" }}>
         {zh
           ? "对照冲突原文记录核实进展、对上会与出价的影响；核实前原口径与闸门不变。"
-          : "Track verification progress and IC/price impact per conflict; original figures stand until verified."}
+          : "Record how each discrepancy affects the investment case. Both figures stay on file until reviewed."}
       </p>
       {subjects.length === 0
         ? <p style={small}>{zh ? "当前没有互相矛盾的关键数字。" : "No conflicting key figures right now."}</p>
@@ -29,6 +29,7 @@ export function JudgmentPanel({ data, zh, busy, act, dealId, onFocusRequest, onO
   );
 }
 
+const REQUEST_STATUS_EN: Record<string, string> = { not_requested: "Not sent", requested: "Requested", received: "Received", verified: "Verified", discrepancy: "Discrepancy", not_applicable: "Not applicable" };
 const REQUEST_STATUS_ZH: Record<string, string> = { not_requested: "未发送", requested: "已发送", received: "已收到", verified: "已核实", discrepancy: "有出入", not_applicable: "不适用" };
 
 export function JudgmentSubject({ subject, data, zh, busy, act, dealId, onFocusRequest, onOpenTool, embedded = false }: { subject: JudgmentSubjectDto; data: DdWorkflowDto; zh: boolean; busy: boolean; act: Act; dealId: string; onFocusRequest: (itemKey: string) => void; onOpenTool?: (tool: "valuation") => void; embedded?: boolean }) {
@@ -71,7 +72,7 @@ export function JudgmentSubject({ subject, data, zh, busy, act, dealId, onFocusR
       <div style={{ ...small, marginTop: 4 }}>
         {linked ? (
           <button type="button" className="cite-chip" onClick={() => onFocusRequest(linked.itemKey)}>
-            {zh ? `对应补件：${linked.titleZh} · ${REQUEST_STATUS_ZH[linked.status] ?? linked.status}${linked.materialTitle ? ` · 资料：${linked.materialTitle}` : ""}，去补件清单处理` : `Request: ${linked.titleEn} · ${linked.status}`}
+            {zh ? `对应补件：${linked.titleZh} · ${REQUEST_STATUS_ZH[linked.status] ?? linked.status}${linked.materialTitle ? ` · 资料：${linked.materialTitle}` : ""}，去补件清单处理` : `Request: ${linked.titleEn} · ${REQUEST_STATUS_EN[linked.status] ?? linked.status}`}
           </button>
         ) : (zh ? "尚无对应补件：可在补件清单里生成或手动添加" : "No linked request yet")}
         {subject.latest?.priceImpact === "revisit_price" && onOpenTool ? (

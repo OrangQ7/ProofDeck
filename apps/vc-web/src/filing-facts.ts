@@ -16,7 +16,9 @@ export function filingRows(data: CompanyWorkspace, zh: boolean) {
       : p.length===4 ? (zh ? p+" 财年" : "FY "+p) : p.replace("-Q"," Q");
     const value = f.unit === "percent" ? f.amount+"%" : formatNativeMoney(f.amount,f.unit,zh);
     const source = e.materialTitle + " · " + (e.locationType==="page" ? "p." : "") + e.locationValue;
-    return [{metric:f.metric,label:labels[f.metric]+" · "+period,value,source,evidenceId:e.id,
+    const title = f.metric === "net_income" && e.locationType === "paragraph" && !/合并|consolidated/i.test(e.quotedText)
+      ? (zh ? "净利润（未注明归属）" : "Net income (attribution unspecified)") : labels[f.metric];
+    return [{metric:f.metric,label:title+" · "+period,value,source,evidenceId:e.id,
       exact:f.amount.toLocaleString("en-US",{maximumFractionDigits:6})+" "+(f.unit==="percent"?"%":f.unit)}];
   });
 }

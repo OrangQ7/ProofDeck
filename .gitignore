@@ -8,3 +8,5 @@ data/
 *.key
 *.pem
 uploads/
+ProofDeck-UK.html
+web-dist/

@@ -1,7 +1,7 @@
 import type { CompanyWorkspace, DashboardDeal, DdWorkflowDto, DrlItemDto, RiskDto } from "./api";
 import { outsideEarlyTemplate } from "./stage-scope";
-import { formatFigure, metricLabel } from "./text";
-import { humanizeRiskText, icImpactLabel, releaseCondition, settledFigure, verifiedNote } from "./judgment-display";
+import { metricLabel } from "./text";
+import { comparedFigures, humanizeRiskText, icImpactLabel, releaseCondition, settledFigure, verifiedNote } from "./judgment-display";
 
 /** Only this run type uses fixed neutral values for every supported criterion. */
 export function isOfflineScreen(model: string | null | undefined): boolean {
@@ -136,7 +136,7 @@ export function rankBriefPriorities(workflow: DdWorkflowDto | null, zh: boolean,
       id: `conflict:${conflict.id}`, tier: 0, weight: 9, blocking: true,
       title: zh ? `待核对口径 · ${metricLabel(conflict.metricKey, true)}（${conflict.periodLabel === "unspecified" ? "未注明期间" : conflict.periodLabel}）` : `Data conflict: ${metricLabel(conflict.metricKey, false)} (${conflict.periodLabel})`,
       why: (() => {
-        const shown = conflict.values?.length ? conflict.values.map((v) => formatFigure(v, zh)).join(zh ? " 与 " : " vs ") : clip(conflict.summary, 60);
+        const shown = conflict.values?.length ? comparedFigures(conflict.values, zh, zh ? " 与 " : " vs ") : clip(conflict.summary, 60);
         return zh ? `不同材料列示的数值为 ${shown}。需核实统计范围和所属期间，核实前暂停上会。` : `Reported figures differ (${shown}). Check definitions and periods before IC.`;
       })(),
       missing: zh ? "能确定以哪个数为准的一手材料（合同、账目或客户名单）" : "Primary evidence that settles which figure is right",
@@ -152,7 +152,8 @@ export function rankBriefPriorities(workflow: DdWorkflowDto | null, zh: boolean,
     const request = linkedRequest(risk, workflow.requests);
     if (request) shownRequests.add(request.id);
     // The register keeps the wording from when the risk was imported; the figures still in use may have changed since.
-    const live = workflow.judgment?.find((s) => s.open && s.key === `conflict:${conflictIdOf(risk.sourceKey)}`)?.sources.map((s) => formatFigure(s.value ?? "?", zh)).join(zh ? " 与 " : " vs ");
+    const sources = workflow.judgment?.find((s) => s.open && s.key === `conflict:${conflictIdOf(risk.sourceKey)}`)?.sources;
+    const live = sources && comparedFigures(sources.map(s => s.value ?? "?"), zh, zh ? " 与 " : " vs ");
     const weight = level(risk.residualLikelihood ?? risk.likelihood) * level(risk.residualImpact ?? risk.impact);
     if (risk.falsePositiveEligible) {
       const reviewer = workflow.riskReviewer?.reviewer;

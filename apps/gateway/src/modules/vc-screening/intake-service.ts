@@ -131,6 +131,7 @@ export class VcIntakeService {
   private readonly seenMessages = new Set<string>();
 
   private readonly inbox: LocalInbox;
+  requireReview=()=>false;
 
   constructor(
     private readonly dataDir: string,
@@ -213,6 +214,10 @@ export class VcIntakeService {
     return { ...res, digest: this.buildScreeningDigest(res.dealId) };
   }
 
+  async reviewFile(path:string){
+    const buffer=await this.inbox.read(path)
+    return {name:basename(path),data:buffer.toString("base64")}
+  }
   async importFromWeChatFile(input: { fullPath: string; autoScreen?: boolean; actor?: string }): Promise<{ dealId: string; companyName: string; screeningRunId: string | null; digest?: ScreeningDigest }> {
     const buffer = await this.inbox.read(input.fullPath);
     const filename = basename(input.fullPath);
@@ -276,6 +281,7 @@ export class VcIntakeService {
   }
 
   async startFeishuListener() {
+    if(this.requireReview())throw new VcImportError("manual_review_required",409,{message:"AI 模式仅支持手动选择材料。Select files manually in AI mode."})
     if (this.feishuProc && !this.feishuProc.killed) return this.feishuStatus();
     const cli = findLarkCli();
     if (!cli) return this.feishuStatus();
@@ -417,6 +423,7 @@ export class VcIntakeService {
   }
 
   private async ingestBufferAsDeal(input: { filename: string; buffer: Buffer; actor: string; autoScreen: boolean; waitForScreen: boolean }) {
+    if(this.requireReview())throw new VcImportError("manual_review_required",409,{message:"AI 模式请在项目库确认发送。Open Deals to review before sending."})
     if (!ALLOWED_EXTS.has(extname(input.filename).toLowerCase())) throw new VcImportError("vc_profile_unsupported_file");
     if (!input.buffer.length || input.buffer.length > MAX_BYTES) throw new VcImportError("vc_intake_size", 413);
     const key = createHash("sha256").update(input.buffer).digest("hex");

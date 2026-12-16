@@ -81,12 +81,12 @@ export function vcScreeningRoutes(repository: VcScreeningRepository, imports: Vc
       bodyLimit: 140 * 1024 * 1024,
       schema: {
         params: Type.Object({ id: Type.String({ format: "uuid" }) }),
-        body: Type.Object({ filename: Type.String({ minLength: 1, maxLength: 500 }), contentBase64: Type.String({ minLength: 1 }), mimeType: Type.Optional(Type.String({ maxLength: 200 })), uploadedBy: Type.String({ minLength: 1, maxLength: 200 }), materialId: Type.Optional(Type.String({ format: "uuid" })) }),
+        body: Type.Object({ filename: Type.String({ minLength: 1, maxLength: 500 }), contentBase64: Type.String({ minLength: 1 }), mimeType: Type.Optional(Type.String({ maxLength: 200 })), uploadedBy: Type.String({ minLength: 1, maxLength: 200 }), aiTicket: Type.Optional(Type.String({format:"uuid"})), materialId: Type.Optional(Type.String({ format: "uuid" })) }),
       },
     }, async (request, reply) => {
       try {
         const buffer = Buffer.from(request.body.contentBase64, "base64");
-        return reply.code(201).send(await imports.uploadMaterial({ dealId: request.params.id, filename: request.body.filename, buffer, uploadedBy: request.body.uploadedBy, ...(request.body.mimeType ? { mimeType: request.body.mimeType } : {}), ...(request.body.materialId ? { materialId: request.body.materialId } : {}) }));
+        return reply.code(201).send(await imports.uploadMaterial({ ...(request.body.aiTicket?{aiTicket:request.body.aiTicket}:{}), dealId: request.params.id, filename: request.body.filename, buffer, uploadedBy: request.body.uploadedBy, ...(request.body.mimeType ? { mimeType: request.body.mimeType } : {}), ...(request.body.materialId ? { materialId: request.body.materialId } : {}) }));
       } catch (error) { return sendImportError(error, reply); }
     });
     app.post("/v1/vc/materials/:id/retry", {

@@ -16,11 +16,32 @@ function table(...lines) {
     return facts.filter(x=>x.metricKey).map(x=>[x.metricKey,x.periodLabel,x.normalizedValueNumeric,x.normalizedUnit]);
   });
 }
+describe("Industry suggestions", () => {
+  const sector = text => extractDealProfile("# Grove\nGrove " + text, "deck.md").sector;
+  it("does not infer an audience from English verb prefixes", () => {
+    assert.equal(sector("builds software. To continue to serve its users, it is expanding."), null);
+    assert.equal(sector("is an AI lab. Our approach is to build a new editor."), null);
+    assert.equal(sector("is an AI lab building an automatic toolbox."), null);
+  });
+  it("retains standalone audience labels next to Chinese characters", () => {
+    assert.equal(sector("是一家ToC应用公司。"), "Consumer");
+    assert.equal(sector("是一家To B的AI公司。"), "B2B AI");
+    assert.equal(sector("provides B2B AI tools."), "B2B AI");
+  });
+});
 const quarter = ["2025 年第三季度报告","项目 本报告期 本报告期比上年同","期增减 年初至报告期末 年初至报告期末比上","年同期增减"];
 const apple = ["CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS (Unaudited)",
   "(In millions, except number of shares, which are reflected in thousands, and per-share amounts)",
   "Three Months Ended Twelve Months Ended", "September 27,", "2025", "September 28,", "2024"];
 describe("Financial disclosure import", () => {
+  it("only counts organisations with evidence of a customer relationship", () => {
+    const customers = text => table(text).filter(row => row[0] === "customer_count").map(row=>row[2]);
+    assert.deepEqual(customers("2024 年 9 月该轮融资，美团等 16 家机构入场。"), []);
+    assert.deepEqual(customers("Fortune 500 customers nearly doubled year over year."), []);
+    assert.deepEqual(customers("公司服务 85 家银行。"), [85]);
+    assert.deepEqual(customers("已有 16 家企业客户。"), [16]);
+    assert.deepEqual(customers("公司服务超过 85 家银行。"), []);
+  });
   it("keeps standalone quarter, cumulative revenue and percent changes separate",()=>{
     assert.deepEqual(table(...quarter,"营业收入（千元） 104,185,734 12.90% 283,071,987 9.28%"),[
       ["revenue","2025-Q3",104185734000,"CNY"],["revenue","2025-YTD09",283071987000,"CNY"]]);

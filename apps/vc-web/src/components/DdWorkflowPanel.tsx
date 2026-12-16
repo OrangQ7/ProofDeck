@@ -206,7 +206,7 @@ function JudgmentDigest({ data, zh }: { data: DdWorkflowDto; zh: boolean }) {
       ) : (
         <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, lineHeight: 1.6 }}>
           {subjects.map((s) => (
-            <li key={s.key}><b>{subjectTitle(s, zh)}</b>：{noteSummary(s.latest, zh)}{s.history.length > 1 ? (zh ? `（共 ${s.history.length} 条记录）` : ` (${s.history.length} records)`) : ""}
+            <li key={s.key}><b>{subjectTitle(s, zh)}</b>{zh ? "：" : " · "}{noteSummary(s.latest, zh)}{s.history.length > 1 ? (zh ? `（共 ${s.history.length} 条记录）` : ` (${s.history.length} records)`) : ""}
               {s.history[1] && s.latest && s.history[1].icImpact !== s.latest.icImpact ? <div><b>{zh ? "判断变化：" : "Changed: "}</b>{icImpactLabel(s.history[1].icImpact, zh)} → {icImpactLabel(s.latest.icImpact, zh)}</div> : null}
             </li>
           ))}
@@ -260,7 +260,7 @@ function ReadinessStrip({ data, zh, compact = false }: { data: DdWorkflowDto; zh
             <span className={`pill ${gatePill}`} title={gate.ruleVersion}>{gateText}</span>
             {gate.gate === "blocked" ? (
               <span style={{ fontSize: 13 }}>
-                <span style={{ color: "var(--muted)", marginRight: 4 }}>{zh ? "阻断项" : "Blocker"}</span>
+                <span style={{ color: "var(--muted)", marginRight: 4 }}>{zh ? "阻断项" : "Blocked by "}</span>
                 <strong>{gateSummary(data, zh).blockers.join(zh ? " · " : " · ")}</strong>
               </span>
             ) : (
@@ -360,10 +360,10 @@ function RiskRegister({ data, zh, busy, act, dealId, onFocusRequest, onOpenTool 
         <div className="banner-error" style={{ marginBottom: 10, fontSize: 12 }}>
           {zh
             ? `${data.unregisteredConflicts!.length} 项未登记的数据冲突已阻断闸门：${data.unregisteredConflicts!.map((c) => `${metricLabel(c.metricKey, true)}（${c.periodLabel}）`).join("、")}。点“从诊断同步”后可在卡片内挂缓释或复核。`
-            : `${data.unregisteredConflicts!.length} unregistered conflict(s) block the gate: ${data.unregisteredConflicts!.map((c) => `${metricLabel(c.metricKey, false)} (${c.periodLabel})`).join(", ")}. Sync them to mitigate or review.`}
+            : `${data.unregisteredConflicts!.length} pending registration · ${data.unregisteredConflicts!.map((c) => `${metricLabel(c.metricKey, false)} (${c.periodLabel})`).join(", ")}. Sync these to the risk register for review.`}
         </div>
       ) : null}
-      {data.risks.length === 0 ? <div className="empty-state">{zh ? "还没有风险条目。点“从诊断同步”或在下方手动添加。" : "No risks yet. Sync from diagnostics or add one below."}</div> : null}
+      {data.risks.length === 0 ? <div className="empty-state">{zh ? "还没有风险条目。点“从诊断同步”或在下方手动添加。" : "No entries in the register yet. Use Sync from diagnostics to add flagged issues."}</div> : null}
       {data.risks.map((risk) => <RiskRow key={risk.id} risk={risk} data={data} zh={zh} busy={busy} act={act} dealId={dealId} onFocusRequest={onFocusRequest} onOpenTool={onOpenTool} />)}
       <div style={{ ...rowStyle, marginTop: 12 }}>
         <input style={{ flex: "1 1 240px" }} placeholder={zh ? "新风险：例如“核心工程师是外包身份”" : "New risk, e.g. core engineers are contractors"} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
@@ -640,7 +640,8 @@ function RequestList({ data, zh, busy, act, dealId, locale, setMsg, focusDrlQuer
   });
   const prioritized = [...activePool].sort((a, b) => {
     const score = (r: DrlItemDto) =>
-      (matchesFocus(r) ? 100 : 0) +
+      (matchesFocus(r) ? 200 : 0) +
+      (r.source === "conflict" && r.status !== "verified" && r.status !== "not_applicable" ? 70 : 0) +
       (r.status === "discrepancy" ? 50 : r.status === "received" ? 30 : r.status === "requested" ? 15 : 0) +
       (r.priority === "P0" ? 10 : 0);
     return score(b) - score(a);
@@ -671,7 +672,7 @@ function RequestList({ data, zh, busy, act, dealId, locale, setMsg, focusDrlQuer
           {hiddenCount > 0 || showAllPriorities ? (
             <button type="button" className="btn-secondary" style={{ fontSize: 12 }} onClick={() => setShowAllPriorities((v) => !v)}>
               {showAllPriorities
-                ? (zh ? "仅看 P0 / 待处理" : "P0 & active only")
+                ? (zh ? "收起至优先事项" : "Show priorities")
                 : (zh ? `展开全部（+${hiddenCount}）` : `Show all (+${hiddenCount})`)}
             </button>
           ) : null}

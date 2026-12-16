@@ -30,26 +30,26 @@ export interface DrlTemplateItem {
 
 /** Generic VC data request list. Keys are stable so a deal's tracked status survives template edits. */
 export const DRL_TEMPLATE: DrlTemplateItem[] = [
-  { itemKey: "tpl:customer-revenue", line: "commercial", priority: "P0", titleZh: "近 24 个月按客户拆分的收入明细", titleEn: "Revenue by customer, last 24 months", purposeZh: "核实客户集中度和大客户依赖", purposeEn: "Verify customer concentration", unblocks: ["retention", "go_to_market"] },
-  { itemKey: "tpl:cohort-retention", line: "commercial", priority: "P0", titleZh: "按月 cohort 的客户数与收入留存原始数据", titleEn: "Monthly cohort logo and revenue retention raw data", purposeZh: "核实 NRR / 流失率说法", purposeEn: "Verify NRR and churn claims", unblocks: ["retention"] },
-  { itemKey: "tpl:customer-references", line: "commercial", priority: "P0", titleZh: "3–5 位可访谈的客户联系人", titleEn: "3–5 customer contacts for reference calls", purposeZh: "独立核实痛点、产品质量和续约意愿", purposeEn: "Independently test pain, product quality and renewal intent", unblocks: ["pain_severity", "product_quality"] },
+  { itemKey: "tpl:customer-revenue", line: "commercial", priority: "P0", titleZh: "近 24 个月按客户拆分的收入明细", titleEn: "Revenue by customer for the past 24 months (anonymised where appropriate)", purposeZh: "核实客户集中度和大客户依赖", purposeEn: "Verify customer concentration", unblocks: ["retention", "go_to_market"] },
+  { itemKey: "tpl:cohort-retention", line: "commercial", priority: "P0", titleZh: "按月 cohort 的客户数与收入留存原始数据", titleEn: "Monthly customer and revenue retention by cohort", purposeZh: "核实 NRR / 流失率说法", purposeEn: "Verify NRR and churn claims", unblocks: ["retention"] },
+  { itemKey: "tpl:customer-references", line: "commercial", priority: "P0", titleZh: "3–5 位可访谈的客户联系人", titleEn: "Introductions to 3–5 customers willing to provide references", purposeZh: "独立核实痛点、产品质量和续约意愿", purposeEn: "Independently test pain, product quality and renewal intent", unblocks: ["pain_severity", "product_quality"] },
   { itemKey: "tpl:pipeline", line: "commercial", priority: "P1", titleZh: "销售管线（阶段、ACV、预计成交时间）", titleEn: "Sales pipeline with stage, ACV and expected close", purposeZh: "核实收入预测的可实现性", purposeEn: "Test whether the revenue plan is reachable", unblocks: ["go_to_market", "growth"] },
   { itemKey: "tpl:management-accounts", line: "financial", priority: "P0", titleZh: "近 24 个月月度管理报表（利润表、资产负债表、现金流）", titleEn: "Monthly management accounts (P&L, balance sheet, cash flow), last 24 months", purposeZh: "核实收入、毛利、烧钱和跑道", purposeEn: "Verify revenue, margin, burn and runway", unblocks: ["growth", "capital_efficiency"] },
-  { itemKey: "tpl:audited-accounts", line: "financial", priority: "P0", titleZh: "已签字的近 2–3 年审计报告", titleEn: "Signed audited financial statements, last 2–3 years", purposeZh: "确认历史财务数字经过独立审计", purposeEn: "Confirm historical numbers are independently audited", unblocks: ["growth"] },
+  { itemKey: "tpl:audited-accounts", line: "financial", priority: "P0", titleZh: "已签字的近 2–3 年审计报告", titleEn: "Signed annual accounts for the past 2–3 years, including audit reports where available", purposeZh: "确认历史财务数字经过独立审计", purposeEn: "Confirm historical numbers are independently audited", unblocks: ["growth"] },
   { itemKey: "tpl:revenue-by-type", line: "financial", priority: "P0", titleZh: "按收入性质拆分：订阅 / 维护 / 授权 / 实施 / 服务", titleEn: "Revenue split by type: subscription / maintenance / licence / implementation / services", purposeZh: "计算经常性收入占比，检查 ARR 口径", purposeEn: "Compute recurring share and test the ARR definition", unblocks: ["business_model", "growth"] },
   { itemKey: "tpl:arr-bridge", line: "financial", priority: "P0", titleZh: "ARR 桥（新增、扩展、收缩、流失）及 ARR 定义", titleEn: "ARR bridge (new, expansion, contraction, churn) and ARR definition", purposeZh: "核实 ARR 构成与口径", purposeEn: "Verify how ARR is built and defined", unblocks: ["growth", "retention"] },
   { itemKey: "tpl:ebitda-adjustments", line: "financial", priority: "P1", titleZh: "EBITDA 调整项清单及每笔“一次性”项目的支持文件", titleEn: "EBITDA adjustments with support for every 'one-off' item", purposeZh: "识别年年出现的“一次性”加回", purposeEn: "Catch 'one-off' add-backs that recur", unblocks: ["capital_efficiency"] },
   { itemKey: "tpl:forecast", line: "financial", priority: "P1", titleZh: "财务预测及关键假设、招聘计划、资金用途", titleEn: "Financial forecast with key assumptions, hiring plan and use of funds", purposeZh: "核对收入计划与销售产能、资金用途是否匹配", purposeEn: "Check revenue plan against sales capacity and use of funds", unblocks: ["capital_efficiency", "go_to_market"] },
   { itemKey: "tpl:valuation-basis", line: "financial", priority: "P0", titleZh: "创始人对本轮估值的预期、依据和参照的可比公司", titleEn: "Founder's valuation expectation for this round, its basis and the comparables used", purposeZh: "先听卖方怎么定价，再和估值体检对照", purposeEn: "Hear the seller's pricing logic before comparing with the valuation check", unblocks: ["deal_attractiveness"] },
   { itemKey: "tpl:cap-table", line: "legal", priority: "P0", titleZh: "完全稀释股权结构表及全部可转换工具（SAFE、可转债、期权）", titleEn: "Fully diluted cap table and all convertible instruments (SAFEs, notes, options)", purposeZh: "核实持股比例和退出分配", purposeEn: "Verify ownership and exit waterfall inputs", unblocks: ["deal_attractiveness"] },
-  { itemKey: "tpl:corporate-documents", line: "legal", priority: "P0", titleZh: "公司章程、股东协议及历轮投资条款", titleEn: "Articles, shareholders' agreement and prior-round term sheets", purposeZh: "核实既有优先权、否决权和保护条款", purposeEn: "Check existing preferences, vetoes and protections", unblocks: ["deal_attractiveness"] },
+  { itemKey: "tpl:corporate-documents", line: "legal", priority: "P0", titleZh: "公司章程、股东协议及历轮投资条款", titleEn: "Articles of association, shareholders' agreement and previous term sheets", purposeZh: "核实既有优先权、否决权和保护条款", purposeEn: "Check existing preferences, vetoes and protections", unblocks: ["deal_attractiveness"] },
   { itemKey: "tpl:ip-assignment", line: "legal", priority: "P0", titleZh: "知识产权清单及发明转让协议（含外包人员）", titleEn: "IP register and invention-assignment agreements (incl. contractors)", purposeZh: "确认核心技术归公司所有", purposeEn: "Confirm the company owns its core technology", unblocks: ["defensibility"] },
   { itemKey: "tpl:material-contracts", line: "legal", priority: "P1", titleZh: "主要客户和供应商合同（控制权变更、排他条款）", titleEn: "Key customer and supplier contracts (change of control, exclusivity)", purposeZh: "识别交易后可能失效的合同", purposeEn: "Find contracts that could fall away after the deal", unblocks: ["competitive_position"] },
   { itemKey: "tpl:litigation-compliance", line: "legal", priority: "P1", titleZh: "未决诉讼、业务牌照与合规认证（如 SOC 2 / ISO 27001）", titleEn: "Pending litigation, licences and compliance certifications (e.g. SOC 2 / ISO 27001)", purposeZh: "识别监管与合规障碍", purposeEn: "Find regulatory and compliance blockers", unblocks: [] },
   { itemKey: "tpl:key-employment", line: "hr", priority: "P0", titleZh: "创始人和核心员工的劳动合同（含竞业限制、通知期）", titleEn: "Employment contracts of founders and key staff (incl. non-compete, notice)", purposeZh: "评估关键人员风险", purposeEn: "Assess key-person risk", unblocks: ["founder_market_fit", "execution_capacity"] },
   { itemKey: "tpl:contractors", line: "hr", priority: "P0", titleZh: "外包 / 兼职核心人员名单及其知识产权转让情况", titleEn: "Outsourced or part-time core staff and their IP assignment status", purposeZh: "核心人员是外包身份时，知识产权和留任都有风险", purposeEn: "Contractor core staff put IP ownership and retention at risk", unblocks: ["execution_capacity", "defensibility"] },
   { itemKey: "tpl:option-pool", line: "hr", priority: "P1", titleZh: "期权池、已授予记录和归属安排", titleEn: "Option pool, grants made and vesting schedules", purposeZh: "核实激励是否足够留住团队", purposeEn: "Check incentives are enough to retain the team", unblocks: ["execution_capacity"] },
-  { itemKey: "tpl:org-chart", line: "hr", priority: "P1", titleZh: "组织架构图、各职能人数和招聘计划", titleEn: "Org chart, headcount by function and hiring plan", purposeZh: "核对销售团队规模与收入计划", purposeEn: "Match sales headcount with the revenue plan", unblocks: ["execution_capacity", "go_to_market"] },
+  { itemKey: "tpl:org-chart", line: "hr", priority: "P1", titleZh: "组织架构图、各职能人数和招聘计划", titleEn: "Organisation chart, headcount by function and hiring plan", purposeZh: "核对销售团队规模与收入计划", purposeEn: "Match sales headcount with the revenue plan", unblocks: ["execution_capacity", "go_to_market"] },
   { itemKey: "tpl:architecture", line: "technology", priority: "P1", titleZh: "技术架构、关键依赖和开源许可证清单", titleEn: "Technical architecture, key dependencies and open-source licences", purposeZh: "评估技术壁垒和许可证风险", purposeEn: "Assess technical moat and licence risk", unblocks: ["product_quality", "defensibility"] },
   { itemKey: "tpl:security", line: "technology", priority: "P1", titleZh: "安全事件记录、渗透测试报告和数据保护制度", titleEn: "Security incidents, pen-test reports and data-protection policies", purposeZh: "评估面向机构客户的安全合规", purposeEn: "Assess security readiness for institutional customers", unblocks: ["product_quality"] },
 ];
@@ -206,7 +206,7 @@ function cleanDocLabel(title: string | null, zh: boolean): string {
 
 /** Words a source must use for a figure to count as that metric, so a founder is never asked about a number the system read into it. */
 const METRIC_WORDS: Record<string, RegExp> = {
-  arr: /\bARR\b|annual(?:ized)? recurring revenue|年度经常性收入|年化经常性收入|年经常性收入/i,
+  arr: /\bARR\b|annual(?:i[sz]ed)? recurring revenue|年度经常性收入|年化经常性收入|年经常性收入/i,
   mrr: /\bMRR\b|monthly recurring revenue|月经常性收入/i,
   revenue: /revenue|sales|turnover|营收|营业收入|收入|销售额/i,
   net_income_adjusted: /扣非净利润|非经常性损益的?净利润/,
@@ -255,17 +255,17 @@ export function conflictRequest(conflict: { id: string; metricKey: string | null
     : key === "headcount" ? "请提供截至期末的在职员工人数说明及部门分布"
     : /^(?:revenue|net_income)(?:_parent|_adjusted|_standalone)?$/.test(key) ? "请提供经审计或管理层口径财务报表及统计口径说明"
     : "请说明统计口径并提供原始明细";
-  const needEn = key === "arr" || key === "mrr" ? "please send the active subscription contract list and monthly MRR, with one-off revenue shown separately"
-    : key === "customer_count" ? "please send the paying customer list at period end"
-    : key === "headcount" ? "please confirm current headcount and functional breakdown"
-    : /^(?:revenue|net_income)(?:_parent|_adjusted|_standalone)?$/.test(key) ? "please share audited or management financial statements and accounting basis"
-    : "please explain the basis and send the source records";
+  const needEn = key === "arr" || key === "mrr" ? "Please reconcile these figures against the schedule of active contracts and monthly recurring revenue. Show one-off fees separately."
+    : key === "customer_count" ? "Please share an anonymised list of paying customers at the end of the period."
+    : key === "headcount" ? "Please confirm headcount by function at the end of the period."
+    : /^(?:revenue|net_income)(?:_parent|_adjusted|_standalone)?$/.test(key) ? "Please share the relevant accounts and explain the reporting basis."
+    : "Please explain the difference and share the supporting records.";
   return {
     itemKey: `conflict:${conflict.id}`,
     line: key === "headcount" ? "hr" : "financial",
     priority: "P0",
     titleZh: said.length ? `${metricZhJoin}在材料中存在差异：${said.map((s) => `${cleanDocLabel(s.materialTitle, true)} 为 ${formatHumanValue(s.value!, true)}`).join("，")}。${needZh}` : `请说明${metricZh}的统计口径，并提供原始数据`,
-    titleEn: said.length ? `${metricEn} differs across materials: ${said.map((s) => `${cleanDocLabel(s.materialTitle, false)} says ${formatHumanValue(s.value!, false)}`).join("; ")}. ${needEn}` : `Please explain how ${metricEn} is defined and send the source data`,
+    titleEn: said.length ? `${metricEn} differs across the documents. ${said.map((s) => `${cleanDocLabel(s.materialTitle, false)} reports ${formatHumanValue(s.value!, false)}`).join(" and ")}. ${needEn}` : `Please explain how ${metricEn} is defined and send the source data`,
     purposeZh: "消除材料间的数据冲突",
     purposeEn: "Resolve a data conflict between materials",
     unblocks: conflict.metricKey ? [conflict.metricKey] : [],
@@ -280,7 +280,8 @@ const LINE_LABEL_EN: Record<DdLine, string> = { commercial: "Commercial", financ
 /** Founder-facing export: the requests only — no scores, risk judgements, purposes or internal notes. */
 export function founderRequestText(items: FounderRequestLine[], locale: "zh" | "en"): string {
   const zh = locale === "zh";
-  const out: string[] = [zh ? "尽调资料请求清单" : "Due diligence information request list", ""];
+  const out: string[] = [zh ? "尽调资料请求清单" : "Due diligence requests", ""];
+  if (!zh) out.push("Please share the items below where available. If a document is unavailable, a short explanation would help.", "");
   let n = 0;
   for (const line of DD_LINES) {
     const group = items.filter((i) => i.line === line);

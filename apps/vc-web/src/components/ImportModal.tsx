@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { geoLabel, stageLabel } from "../text";
 import { getActor } from "../actor";
-import { vcApi, type DashboardDeal, type ProfilePreview } from "../api";
+import { tickets, vcApi, type DashboardDeal, type ProfilePreview } from "../api";
 import { t, type Locale } from "../i18n";
 import { companyKey, importMaterials, type ImportResult } from "../material-import";
 import { STAGE_LATER, STAGE_UNCONFIRMED, TEMPLATE_STAGES, outsideEarlyTemplate } from "../stage-scope";
@@ -56,7 +56,7 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
     vcApi.fundSettings().then(s => { if (live) setCurrency(s.fund.baseCurrency); }).catch(() => {});
     return () => { live = false; };
   }, []);
-  const [autoScreen, setAutoScreen] = useState(true);
+  const [autoScreen, setAutoScreen] = useState(!file || !tickets.has(file));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -81,6 +81,12 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
     setBusy(true);
     setError(null);
     try {
+      if(files.some(f=>tickets.has(f))){
+        const rt=await vcApi.runtimeConfig()
+        if(rt.revision!==preview?.reviewRevision || !rt.hasApiKey){
+          setError(zh?"配置已更改，请取消并重新读取。":"Settings changed. Cancel and read again.");return
+        }
+      }
       const dealId = existing?.id ?? (await vcApi.createCompany({
         ...(companyId ? { existingCompanyId: companyId } : {}),
         name: name.trim(),
@@ -116,9 +122,10 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
           <fieldset className="import-fields" disabled={busy}>
             {file && (
               <div className="import-files">
+                {preview?.reviewRevision&&<small>{zh?"要修改公司或轮次，请取消返回分组页。":"Cancel to edit the company or round in the review."}</small>}
                 <ul>{files.map((item, index) => <li key={index}>{item.name}</li>)}</ul>
                 {preview?.roundSize && (
-                  <small>{zh ? "首份材料识别的融资额（待核对） " : "First file · reported funding, to verify "}
+                  <small>{preview.reviewRevision?(zh?"本组融资额 · 待核对 ":"Group raise · unverified "):zh ? "首份材料识别的融资额（待核对） " : "Reported round size · check against the first document "}
                     {preview.roundSize.amount.toLocaleString("en-US")} {preview.roundSize.currency === "currency_unspecified" ? (zh ? "币种未明" : "currency unknown") : preview.roundSize.currency}
                   </small>
                 )}
@@ -134,7 +141,7 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
             <div className="form-grid">
               <div className="form-field full">
                 <label htmlFor="import-name">{t(locale, "fieldCompany")}</label>
-                <input id="import-name" value={name} onChange={(e) => { setName(e.target.value); setTarget(""); }} autoFocus required />
+                <input id="import-name" readOnly={!!preview?.reviewRevision} value={name} onChange={(e) => { setName(e.target.value); setTarget(""); }} autoFocus required />
               </div>
               {companyId && (
                 <div className="form-field full import-match">
@@ -142,7 +149,7 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
                   <select id="import-target" required value={target} onChange={e => setTarget(e.target.value)}>
                     <option value="">{zh ? "请选择项目或新轮次" : "Select a deal or a new round"}</option>
                     {matches.map(d => (
-                      <option key={d.id} value={d.id}>
+                      <option key={d.id} value={d.id} disabled={!!preview?.reviewRevision&&!!preview.roundName&&!!(d.roundName||d.stage)&&!([d.roundName,d.stage].filter(Boolean).map(v=>v.toLowerCase()).includes(preview.roundName.toLowerCase()))}>
                         {d.companyName} · {captions.get(d.id) ?? stageLabel(d.roundName || d.stage, zh)}
                       </option>
                     ))}
@@ -155,7 +162,7 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
               {create && <>
               <div className="form-field">
                 <label htmlFor="import-stage">{t(locale, "fieldStage")}</label>
-                <select id="import-stage" value={stage} onChange={(e) => changeStage(e.target.value)}>
+                <select id="import-stage" disabled={!!preview?.reviewRevision&&!!preview.roundName} value={stage} onChange={(e) => changeStage(e.target.value)}>
                   {stageOptions.map((option) => <option key={option} value={option}>{stageLabel(option, zh)}</option>)}
                 </select>
                 <small className="muted-copy" style={{ display: "block", marginTop: 4, fontSize: 12 }}>
@@ -166,7 +173,7 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
               </div>
               <div className="form-field">
                 <label htmlFor="import-round">{t(locale, "fieldRound")}</label>
-                <input id="import-round" value={roundName === stage ? stageLabel(stage, zh) : roundName} onChange={(e) => setRoundName(e.target.value)} />
+                <input id="import-round" readOnly={!!preview?.reviewRevision&&!!preview.roundName} value={roundName === stage ? stageLabel(stage, zh) : roundName} onChange={(e) => setRoundName(e.target.value)} />
               </div>
               {!companyId && <>
               <div className="form-field">
@@ -176,7 +183,7 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
               <div className="form-field">
                 <label htmlFor="import-geo">{t(locale, "fieldGeo")}</label>
                 <input id="import-geo" value={geography === preview?.geography ? geoLabel(geography, locale === "zh") : geography}
-                  onChange={(e) => setGeography(e.target.value)} placeholder={locale === "zh" ? "中国 / 新加坡" : "China / Singapore"} />
+                  onChange={(e) => setGeography(e.target.value)} placeholder={locale === "zh" ? "中国 / 新加坡" : "United Kingdom / France"} />
               </div>
               </>}
               <div className="form-field full">
@@ -201,7 +208,7 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
                   checked={autoScreen}
                   onChange={(e) => setAutoScreen(e.target.checked)}
                 />
-                {t(locale, "autoRunLabel")}
+                {t(locale, "autoRunLabel")}{preview?.reviewRevision&&(zh?"（将另行发送证据并计费）":" (extra requests and charges)")}
               </label>
             ) : null}
 

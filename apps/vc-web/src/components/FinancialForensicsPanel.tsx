@@ -163,7 +163,7 @@ function DealForensics({ dealId, locale, onBack }: FinancialForensicsPanelProps)
 
   // Tornado SVG geometry
   const bars = output.tornado.bars;
-  const basePre = output.tornado.basePreMoney;
+  const basePre = output.tornado.basePreMoney ?? 0;
   const minVal = Math.min(basePre, ...bars.map((b) => b.lowPreMoney));
   const maxVal = Math.max(basePre, ...bars.map((b) => b.highPreMoney));
   const span = Math.max(0.01, maxVal - minVal);
@@ -284,12 +284,14 @@ function DealForensics({ dealId, locale, onBack }: FinancialForensicsPanelProps)
               {zh ? "哪些假设最影响估值" : "What moves the valuation most"}
             </div>
             <span className="tag">
-              {showTrialCharts
+              {output.tornado.basePreMoney != null && showTrialCharts
                 ? (zh ? `VC 法试算 ${fmtM(basePre, valCur)}` : `VC trial ${fmtM(basePre, valCur)}`)
                 : (zh ? "仅供试算" : "Trial only")}
             </span>
           </div>
-          {!showTrialCharts ? (
+          {output.tornado.basePreMoney == null ? (
+            <p role="alert">{zh ? "当前 VC 法无法支持本轮融资，暂停敏感性试算。" : "Infeasible VC round. Sensitivities withheld."}</p>
+          ) : !showTrialCharts ? (
             <div style={{ padding: "18px 14px", borderRadius: 10, background: "var(--surface-2, var(--bg-subtle))", fontSize: 12.5, lineHeight: 1.6, color: "var(--ink-secondary)" }}>
               <div style={{ fontWeight: 600, color: "var(--ink-primary)", marginBottom: 6 }}>
                 {zh ? "逐项调整估值页中的退出和稀释假设" : "Sensitivity to exit and dilution assumptions"}
@@ -311,6 +313,7 @@ function DealForensics({ dealId, locale, onBack }: FinancialForensicsPanelProps)
                   : "Ranked by total high-to-low spread. Assumptions may include defaults."}
               </div>
               <button type="button" className="btn-secondary" onClick={() => setShowTrialCharts(false)}>{zh ? "收起试算" : "Hide trial"}</button>
+              {bars.length < 5 && <small>{zh ? "已省略无法支持本轮融资的敏感性区间。" : "Ranges with infeasible endpoints are omitted."}</small>}
               <svg viewBox={`0 0 ${chartW} ${bars.length * 36 + 34}`} style={{ width: "100%", height: "auto", overflow: "visible" }}>
                 <line x1={baseX} y1={4} x2={baseX} y2={bars.length * 36 + 10} stroke="var(--ink)" strokeDasharray="3 3" strokeWidth={1.2} opacity={0.5} />
                 {bars.map((b, idx) => {
@@ -377,7 +380,7 @@ function DealForensics({ dealId, locale, onBack }: FinancialForensicsPanelProps)
                 </div>
                 <div style={{ padding: 8, borderRadius: 8, background: "var(--surface-2)" }}>
                   <div style={{ fontSize: 11, color: "var(--muted)" }}>{zh ? "每股隐含价值" : "Value / Share"}</div>
-                  <div style={{ fontSize: 16, fontWeight: 700 }}>{evB.impliedValuePerShare != null ? `${cur}${evB.impliedValuePerShare.toFixed(2)}` : "—"}</div>
+                  <div style={{ fontSize: 16, fontWeight: 700 }}>{evB.impliedValuePerShare != null ? `${cur}${evB.impliedValuePerShare.toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:6})}` : "—"}</div>
                 </div>
                 <div style={{ padding: 8, borderRadius: 8, background: "var(--surface-2)" }}>
                   <div style={{ fontSize: 11, color: "var(--muted)" }}>{zh ? "非股权索取权占经营 EV" : "Claims / EV"}</div>

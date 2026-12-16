@@ -54,7 +54,7 @@ export class VcCompanyWorkspaceService {
 
   /** Dated facts can appear in the brief without becoming annual model inputs.
    * Do not collapse a quarter, year-to-date total or parent attribution into another scope. */
-  private filingFacts(dealId: string) {
+  private supportedFacts(dealId: string) {
     type Fact = { metric: string; period: string; amount: number; unit: string; evidenceId: string };
     const rows = this.sqlite.prepare(`
       SELECT c.metric_key metric, c.period_label period, c.normalized_value_numeric amount,
@@ -64,8 +64,21 @@ export class VcCompanyWorkspaceService {
       WHERE c.deal_id=? AND dm.deal_id=c.deal_id AND dm.deleted_at IS NULL AND c.deleted_at IS NULL
         AND c.disabled_at IS NULL AND l.deleted_at IS NULL AND ei.disabled_at IS NULL AND l.relationship='supports'
         AND c.claim_type NOT IN ('inference','analyst_note') AND c.normalized_value_numeric IS NOT NULL
-        AND c.metric_key IN ('revenue','net_income','net_income_parent','net_income_adjusted','gross_margin')
+        AND c.metric_key IN ('revenue','net_income','net_income_parent','net_income_adjusted','gross_margin',
+                             'customer_count','net_revenue_retention','churn')
       ORDER BY ei.block_index, c.id`).all(dealId) as (Fact & { quote: string; source: string })[];
+    // Quote only unambiguous observations. Don't reparse a paragraph after
+    // extraction rejected a ranking, a bound or an individual product segment.
+    const operatingFacts: Fact[] = [];
+    for (const key of ["gross_margin","customer_count","net_revenue_retention","churn","revenue"]) {
+      const hits = rows.filter(r=>r.metric === key);
+      const hit = hits[0];
+      if (!hit || hits.some(r=>r.unit!==hit.unit || r.amount!==hit.amount || r.period!==hit.period)) continue;
+      if (key === "customer_count" ? hit.unit!=="count" || !Number.isInteger(hit.amount) || hit.amount<0
+        : key === "revenue" ? !/^(CNY|USD|EUR|GBP|SGD)$/.test(hit.unit) : hit.unit!=="percent") continue;
+      const {metric,period,amount,unit,evidenceId} = hit;
+      operatingFacts.push({metric,period,amount,unit,evidenceId});
+    }
     const buckets = new Map<string, typeof rows>();
     for (const r of rows) {
       if (!/^(?:FY)?20\d\d(?:-Q[1-4]|-YTD(?:03|06|09)|-(?:0[1-9]|1[0-2])-(?:3|6|9)M|-FY)?$/.test(r.period)) continue;
@@ -93,15 +106,17 @@ export class VcCompanyWorkspaceService {
       : p.includes("-Q") ? Number(p.slice(-1))*3 : Number(p.slice(5,7));
     const rank = (p: string) => p.length === 4 ? 200 : endMonth(p)*10 +
       (p.includes("YTD") || /-[69]M$/.test(p) ? 1 : 0);
-    const periods = facts.filter(f=>f.metric==="revenue").map(f=>f.period).sort((a,b)=>rank(b)-rank(a));
+    // Choose the period before suppressing disputed figures. A disagreement
+    // about revenue must not displace this year's profit or gross margin.
+    const periods = [...buckets.keys()].filter(k=>k.startsWith("revenue|"+year)).map(k=>k.slice(8)).sort((a,b)=>rank(b)-rank(a));
     const active = periods[0];
-    if (!active) return [];
+    if (!active) return { filingFacts: [], operatingFacts };
     const keys = ["revenue","net_income_parent","net_income","net_income_adjusted","gross_margin"];
     const main = facts.filter(f=>f.period===active).sort((a,b)=>keys.indexOf(a.metric)-keys.indexOf(b.metric));
     // Include the separately reported quarter with partial totals; do not add it to the cumulative figure.
     const q = periods.find(p => /-Q[1-4]$|-3M$/.test(p) && endMonth(p) === endMonth(active));
     const quarter = active.length > 4 && q && q !== active ? facts.filter(f=>f.period===q && f.metric==="revenue") : [];
-    return [...main, ...quarter];
+    return { filingFacts: [...main, ...quarter], operatingFacts };
   }
 
   /** Only display dated, supported MRR observations in one currency. A conflict or
@@ -159,7 +174,13 @@ export class VcCompanyWorkspaceService {
       });
       return { id: String(row.id), status: String(row.status), model: textOrNull(row.model), rubricVersionId: String(row.rubric_version_id), rubricVersion: Number(row.version), rubricStage: String(row.rubric_stage), rubricName: String(row.rubric_name), rubricContentHash: textOrNull(row.rubric_content_hash), createdAt: new Date(Number(row.created_at)).toISOString(), completedAt: row.completed_at == null ? null : new Date(Number(row.completed_at)).toISOString(), score: numberOrNull(row.screening_score), coverage: numberOrNull(row.evidence_coverage), fundFit: textOrNull(row.fund_fit), suggestedResult: textOrNull(row.suggested_result), summary: textOrNull(row.summary), criteria, modules: modules.map((item) => ({ dimensionKey: String(item.dimension_key), status: String(item.status), error: textOrNull(item.error_message), risks: read<{ criticalRisks?: string[] }>(item.output_json, {}).criticalRisks ?? [] })) };
     });
-    return { deal, company, runs, evidence, originalTransaction: originalTransaction(evidence), filingFacts: this.filingFacts(dealId), mrrHistory: this.mrrHistory(dealId), conflicts: intelligence.conflicts.filter((item) => item.status === "open"), missing: intelligence.missing.filter((item) => item.status === "unknown"), timeline: this.repository.timeline(dealId) };
+    const importReviews=(this.sqlite.prepare("SELECT dm.title,sv.id, json_extract(sv.metadata,'$.importReview') review FROM source_versions sv JOIN deal_materials dm ON dm.id=sv.deal_material_id AND dm.current_version=sv.version WHERE dm.deal_id=? AND dm.deleted_at IS NULL AND json_valid(sv.metadata) AND json_extract(sv.metadata,'$.importReview') IS NOT NULL ORDER BY dm.created_at").all(dealId) as {title:string;id:string;review:string}[]).map(x=>({title:x.title,id:x.id,review:JSON.parse(x.review)}))
+    const termsEvidence=evidence.filter(item=>{
+      const doc=importReviews.find(row=>row.id===item.sourceVersionId)
+      const quote=item.quotedText.normalize("NFKC").replace(/\s+/g," ").trim()
+      return !doc?.review.facts.some((f:{metric:string;basis:string;quote:string})=>["valuation","funding_raised"].includes(f.metric)&&["third_party","forecast","historical","unclear"].includes(f.basis)&&(quote.includes(f.quote)||f.quote.includes(quote)))
+    })
+    return { deal, company, runs, evidence, importReviews, originalTransaction: originalTransaction(termsEvidence, deal), ...this.supportedFacts(dealId), mrrHistory: this.mrrHistory(dealId), conflicts: intelligence.conflicts.filter((item) => item.status === "open"), missing: intelligence.missing.filter((item) => item.status === "unknown"), timeline: this.repository.timeline(dealId) };
   }
 
   updateNextAction(dealId: string, input: { nextAction: string; actor: string; reason: string }) {

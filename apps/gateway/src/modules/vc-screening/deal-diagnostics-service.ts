@@ -12,6 +12,7 @@
  */
 
 import type Database from "better-sqlite3";
+import { conflictValues, rawConflictValue } from "../../../../shared/conflict-values.js";
 import type { VcCompanyWorkspaceService } from "./workspace-service.js";
 import { CLAIM_STANDS, extractAllClaimFields, reportedStep } from "./claim-service.js";
 import { citationsStand, independentEvidence } from "./evidence-service.js";
@@ -245,7 +246,7 @@ export function runDealDiagnostics(params: {
     valuation: "估值", funding_raised: "融资金额",
   };
   const fmtDiagValueZh = (raw: string): string => {
-    const s = raw.trim();
+    const s = raw.trim().replace(/ count$/, "");
     const pct = /^(-?[\d,]+(?:\.\d+)?)\s*(%|percent)$/i.exec(s);
     if (pct) return `${pct[1]}%`;
     const m = /^(-?[\d,]+(?:\.\d+)?)\s*(CNY|RMB|USD|GBP|EUR|SGD)(\/year|\/month)?$/i.exec(s);
@@ -266,15 +267,23 @@ export function runDealDiagnostics(params: {
     if (conflict.conflictKind === "value_mismatch") {
       const mZh = DIAG_METRIC_ZH[conflict.metricKey.toLowerCase()] ?? conflict.metricKey.toUpperCase();
       const periodSuffix = conflict.periodLabel && conflict.periodLabel !== "unspecified" ? `（${conflict.periodLabel}）` : "";
-      const valuesZh = conflict.values?.length ? conflict.values.map(fmtDiagValueZh).join(" vs ") : conflict.summary;
+      const metricEn = /^(arr|mrr|nrr)$/i.test(conflict.metricKey)
+        ? conflict.metricKey.toUpperCase() : conflict.metricKey.replace(/_/g, " ");
+      const reconcileEn = conflict.verified
+        ? (conflict.verified.independent ? "An analyst has verified the figure. Review the remaining risks separately."
+          : "Reconciled against company documents. Independent verification is outstanding.")
+        : /^(arr|mrr)$/i.test(conflict.metricKey)
+          ? "Check active contracts against recurring invoices and exclude one-off fees."
+          : "Check the definitions and reporting dates against the underlying records.";
+      const valuesZh = conflict.values?.length ? conflictValues(conflict.values, fmtDiagValueZh) : conflict.summary;
       sanityChecks.push({
         id: `sanity-impossible-conflict-${conflict.id}`,
         tier: "reconcile",
         category: "financial_consistency",
         titleZh: `数据冲突：${mZh}${periodSuffix}`,
-        titleEn: `Figures to reconcile: ${conflict.metricKey}${conflict.periodLabel && conflict.periodLabel !== "unspecified" ? ` (${conflict.periodLabel})` : ""}`,
+        titleEn: `Figures to reconcile: ${metricEn}${conflict.periodLabel && conflict.periodLabel !== "unspecified" ? ` (${conflict.periodLabel})` : ""}`,
         detailZh: `材料列示的数值不同：${valuesZh}。${conflict.verified ? `${conflict.verified.independent ? `人工已核实为 ${conflict.verified.stated}` : `对账后暂用 ${conflict.verified.stated}，依据是公司自己的材料，合同和流水待独立核实`}。风险状态以尽调登记为准。` : conflict.metricKey.toLowerCase() === "arr" ? "核对合同与订阅明细，区分经常性订阅和一次性实施服务。一次性费用不计入 ARR。" : "先核对统计口径、期间与原始凭证。"}`,
-        detailEn: `Values differ (${conflict.summary}). Reconcile definitions and periods against primary records.`,
+        detailEn: reconcileEn,
       });
     }
   }
@@ -443,7 +452,7 @@ export function runDealDiagnostics(params: {
   let postRoundRunwayMonths: number | null = null;
   let cashStatus: CashValleyAssessment["status"] = "insufficient_data";
   let cashSummaryZh = "请补充同一币种的现金余额、月均净现金消耗和整轮融资金额，并核对分月现金流预测。";
-  let cashSummaryEn = "Request cash and monthly net burn in the same currency, the full round amount and a monthly cash flow forecast.";
+  let cashSummaryEn = "Confirm the cash balance, monthly net burn and round size in one currency. Obtain a monthly cash flow forecast.";
   if (cash && burn && cash.currency === burn.currency && burn.value > 0) {
     cashBalance = cash.value;
     monthlyBurn = burn.value;
@@ -729,7 +738,7 @@ export class VcDealAnalyticsService {
         periodLabel: c.periodLabel,
         summary: c.summary,
         conflictKind: c.conflictKind,
-        values: c.members.map((m) => `${m.normalizedValueNumeric?.toLocaleString("en-US") ?? "?"}${m.normalizedUnit && m.normalizedUnit !== "count" ? ` ${m.normalizedUnit}` : ""}`),
+        values: c.members.map(rawConflictValue),
         verified: c.metricKey === "arr" ? this.verifiedArr(dealId, c.members.map((m) => ({ id: m.id, value: m.normalizedValueNumeric ?? 0 }))) : null,
       })),
       fxRate: this.fxRate(dealId),
@@ -769,6 +778,11 @@ export class VcDealAnalyticsService {
     const requested = comp.deal.requestedCheckSize != null && comp.deal.requestedCheckSize > 0;
     // An assumed cheque must never displace a smaller round disclosed by the company.
     if (!requested && quoted.roundRaiseAmount) defaults.investmentAmount = Math.min(defaults.investmentAmount, quoted.roundRaiseAmount.amount);
+    const chequeConflict = requested && quoted.roundRaiseAmount != null
+      && defaults.investmentAmount > quoted.roundRaiseAmount.amount;
+    // Preserve the quoted primary amount. An oversized cheque cannot buy more
+    // than this round. Use a marked placeholder until an analyst revises it.
+    if (chequeConflict) defaults.investmentAmount = quoted.roundRaiseAmount!.amount;
     const roundQuote = quoted.roundRaiseAmount && quoted.roundRaiseAmount.amount >= defaults.investmentAmount
       ? quoted.roundRaiseAmount : undefined;
     const shared = {
@@ -777,7 +791,7 @@ export class VcDealAnalyticsService {
       transactionSources: {
         askingPreMoney: quoted.askingPreMoney?.source ?? assumption,
         roundRaiseAmount: roundQuote?.source ?? assumption,
-        investmentAmount: requested ? { kind: "deal_check" as const } : assumption,
+        investmentAmount: requested && !chequeConflict ? { kind: "deal_check" as const } : assumption,
       },
     };
     defaults.arrBasis = arr.basis;
@@ -819,7 +833,7 @@ export class VcDealAnalyticsService {
           if (parsed.comps?.metricValue === parsed.currentArr) input.comps = { ...input.comps, metricValue: defaults.comps.metricValue, metricLabel: defaults.comps.metricLabel };
         }
         if (parsed.currency === defaults.currency) {
-          if (sources.investmentAmount.kind === "assumption" && typeof parsed.investmentAmount === "number" && parsed.investmentAmount > 0) {
+          if (!chequeConflict && sources.investmentAmount.kind === "assumption" && typeof parsed.investmentAmount === "number" && parsed.investmentAmount > 0) {
             input.investmentAmount = parsed.investmentAmount;
           }
           for (const field of ["askingPreMoney", "roundRaiseAmount", "investmentAmount"] as const) {
@@ -831,8 +845,14 @@ export class VcDealAnalyticsService {
           }
         }
         if (input.roundRaiseAmount! < input.investmentAmount) {
-          input.roundRaiseAmount = input.investmentAmount;
-          sources.roundRaiseAmount = assumption;
+          if (sources.roundRaiseAmount.kind !== "assumption") {
+            input.investmentAmount = input.roundRaiseAmount!;
+            sources.investmentAmount = assumption;
+            input.modelWarning = "oversized_cheque";
+          } else {
+            input.roundRaiseAmount = input.investmentAmount;
+            sources.roundRaiseAmount = assumption;
+          }
         }
         if (!validValuationAssumptions(input)) throw new Error("vc_valuation_inputs_invalid");
         persisted = true;
@@ -841,6 +861,8 @@ export class VcDealAnalyticsService {
       }
     }
 
+    if (chequeConflict && input.transactionSources?.investmentAmount.kind !== "analyst" && !input.modelWarning)
+      input.modelWarning = "oversized_cheque";
     return { input, output: evaluateValuationModel(input), persisted };
   }
 
@@ -860,6 +882,8 @@ export class VcDealAnalyticsService {
       fundSize: current.fundSize,
     };
 
+    if (current.modelWarning === "oversized_cheque" && merged.investmentAmount === current.investmentAmount)
+      throw new Error("vc_transaction_amounts_invalid");
     delete merged.modelWarning;
     merged.currency = current.currency;
     const round = merged.roundRaiseAmount ?? merged.investmentAmount;

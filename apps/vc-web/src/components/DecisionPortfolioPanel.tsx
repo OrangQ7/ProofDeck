@@ -281,7 +281,7 @@ function DealDecisionEditor({ dealId, locale, points }: DecisionPortfolioPanelPr
             </strong>
             <div>{zh
               ? "初始概率由初筛分值映射或采用预设值，未经历史样本校准。分支占比和回报倍数为情景假设。按单笔投资计算毛回报，不扣管理费与业绩报酬，未与估值或条款模型联动。"
-              : "Initial probabilities use scores or defaults without empirical calibration. Stage probabilities and exit multiples model gross single-deal sensitivity (before fees and carry) for IC discussion, not linked to the valuation or waterfall model."}</div>
+              : "Starting probabilities come from scores or defaults and have not been tested against historical outcomes. Explore how changing them affects this deal’s gross return before fees and carry. The valuation and waterfall models are separate."}</div>
             <div>{zh ? "每阶段将市场、产品、团队、融资四项概率相乘，假设阶段内各项条件独立。若共用同一风险来源，可能重复计入。保存后，简报会列出情景及依据。"
               : "Each stage multiplies four conditionally independent factors. Shared risks may be double-counted. Save to include this scenario in the memo."}</div>
             {dirty && <div>{zh ? "编辑前 → 当前试算" : "Before edit → draft"} · {multiple(dealData.tree.pwMoi)} → {multiple(tree.pwMoi)}</div>}
@@ -294,10 +294,10 @@ function DealDecisionEditor({ dealId, locale, points }: DecisionPortfolioPanelPr
           <section className="panel" style={{ padding: 14, borderLeft: "3px solid var(--accent-cobalt, #2B4C9B)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
               <strong style={{ fontSize: 13 }}>
-                {zh ? "优先核查的假设 · 按期望倍数变动幅度排序" : "Top 3 Sensitivity Assumptions to Verify First"}
+                {zh ? "优先核查的假设 · 按期望倍数变动幅度排序" : "Which assumptions matter most?"}
               </strong>
               <span className={`pill ${tree.passesHurdle ? "pill-proceed" : "pill-reject"} tabular`} style={{ fontSize: 11 }}>
-                {zh ? "概率加权毛回报" : "Gross PW-MOI"} {multiple(tree.pwMoi)} · {hurdleText(tree, zh)}
+                {zh ? "概率加权毛回报" : "Probability-weighted gross multiple"} {multiple(tree.pwMoi)} · {hurdleText(tree, zh)}
               </span>
             </div>
             <div style={{ display: "grid", gap: 6 }}>
@@ -308,9 +308,9 @@ function DealDecisionEditor({ dealId, locale, points }: DecisionPortfolioPanelPr
                 return (
                   <div key={k} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, fontSize: 12, background: "var(--surface-sunken, #f8f9fb)", padding: "7px 10px", borderRadius: 6 }}>
                     <div>
-                      <strong>#{idx + 1} {zh ? v.labelZh : v.labelEn}</strong>
+                      <strong>#{idx + 1} {zh ? v.labelZh : v.labelEn}</strong>{" "}
                       <span className="company-sub" style={{ marginLeft: 8 }}>
-                        {zh ? `变动幅度 ${multiple(v.voiSwing)}` : `Swing ${multiple(v.voiSwing)}`}
+                        {zh ? `变动幅度 ${multiple(v.voiSwing)}` : `Change in return ${multiple(v.voiSwing)}`}
                         {v.evpi > 0 ? (zh ? ` · 信息价值上限 ${multiple(v.evpi)}` : ` · EVPI cap ${multiple(v.evpi)}`) : ""}
                       </span>
                       <div className="company-sub" style={{ fontSize: 11, marginTop: 2 }}>
@@ -321,13 +321,14 @@ function DealDecisionEditor({ dealId, locale, points }: DecisionPortfolioPanelPr
                       type="button"
                       className={added ? "btn-ghost" : "btn-secondary"}
                       disabled={added || dirty}
+                      title={zh ? "加入尽调资料清单" : "Add to the due diligence request list (DRL)"}
                       style={{ fontSize: 11, padding: "4px 8px", whiteSpace: "nowrap" }}
                       onClick={() =>
                         void pushToDrl(
                           k,
                           v.dimension,
-                          zh ? `核实「${v.labelZh}」关键假设` : `Verify ${v.labelEn} key assumption`,
-                          zh ? `${v.recommendedDdZh}（单因子毛期望倍数波动 ${multiple(v.voiSwing)}）` : `${v.recommendedDdEn} (PW-MOI swing ${multiple(v.voiSwing)})`,
+                          zh ? `核实「${v.labelZh}」关键假设` : `Check the assumption for ${v.labelEn}`,
+                          zh ? `${v.recommendedDdZh}（单因子毛期望倍数波动 ${multiple(v.voiSwing)}）` : `${v.recommendedDdEn} (change in expected gross multiple ${multiple(v.voiSwing)})`,
                         )
                       }
                     >
@@ -338,7 +339,7 @@ function DealDecisionEditor({ dealId, locale, points }: DecisionPortfolioPanelPr
               })}
             </div>
             <p className="company-sub" style={{ fontSize: 11, margin: "8px 0 0" }}>
-              {zh ? tree.methodologyNoteZh : tree.methodologyNoteEn}
+              {zh ? tree.methodologyNoteZh : tree.methodologyNoteEn.replace(/\brealized\b/g, "realised")}
             </p>
           </section>
 
@@ -472,7 +473,7 @@ function DealDecisionEditor({ dealId, locale, points }: DecisionPortfolioPanelPr
                   {tree.voiRanking.map((v, idx) => (
                     <div key={`${v.stage}-${v.dimension}`} style={{ border: "1px solid var(--border-rule)", borderRadius: 6, padding: "7px 10px" }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
-                        <strong>#{idx + 1} {zh ? v.labelZh : v.labelEn}</strong>
+                        <strong>#{idx + 1} {zh ? v.labelZh : v.labelEn}</strong>{" "}
                         <span className="pill pill-neutral tabular" style={{ fontSize: 11 }}>
                           {multiple(v.pwMoiLow)} – {multiple(v.pwMoiHigh)} (Δ{multiple(v.voiSwing)})
                         </span>

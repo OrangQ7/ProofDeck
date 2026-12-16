@@ -20,12 +20,13 @@ import type { Locale } from "../i18n";
 import { dimensionLabel } from "./DimensionRadar";
 import { arrLine, groundedRange, groundedTransaction, sourceLabel, trialReasons, valuationGrounding } from "../transaction-display";
 import { coverageHelp, memoSections, reviewRecord, riskReview } from "../memo-review";
-import { gateSummary, settledFigure, sourceLines, subjectTitle, verifiedNote } from "../judgment-display";
+import { conflictSummary, gateSummary, humanizeRiskText, reviewTime, settledFigure, sourceLines, subjectTitle, verifiedNote } from "../judgment-display";
 import { describeDilution, waterfallTermsLabel } from "../waterfall-scenario";
 import { outsideEarlyTemplate } from "../stage-scope";
-import { compactNumber, criterionLabel, formatFigure, geoLabel, isPublicFilingTitle, metricLabel, rationaleLabel, stageLabel } from "../text";
+import { criterionLabel, geoLabel, isPublicFilingTitle, metricLabel, rationaleLabel, stageLabel } from "../text";
 
 interface IcMemoModalProps {
+  followup?: string;
   locale: Locale;
   data: CompanyWorkspace;
   run: WorkspaceRun | null;
@@ -46,12 +47,17 @@ function verdictLabel(verdict: string | null | undefined, zh: boolean): string {
     watch_requires_review: "Needs Review",
     watch: "Watch / Request Info",
     reject: "Pass / Reject",
-    check_only: "Extract & check only",
+    check_only: "Source review only",
   };
   return (zh ? mapZh[verdict] : mapEn[verdict]) ?? verdict;
 }
 
-function fitLabel(fit: string | null | undefined, zh: boolean): string {
+function fitLabel(fit: string | null | undefined, zh: boolean, offline: boolean): string {
+  if (offline && !zh && fit !== "out_of_scope") {
+    if (fit === "fail") return "Outside mandate rules";
+    if (fit === "pass") return "Meets mandate rules";
+    return "To be assessed";
+  }
   if (fit === "pass") return zh ? "通过" : "Pass";
   if (fit === "fail") return zh ? "不通过" : "Fail";
   if (fit === "out_of_scope") return zh ? "不套早期模板" : "Outside template";
@@ -60,6 +66,26 @@ function fitLabel(fit: string | null | undefined, zh: boolean): string {
 
 function cleanSpacing(text: string): string {
   return text.replace(/(\d+(?:\.\d+)?)(USD|CNY|EUR|GBP)(M|K)?\b/g, "$1 $2$3");
+}
+
+function riskLabel(risk: DdWorkflowDto["risks"][number], zh: boolean, diagnostics?: DealDiagnosticsReportDto | null) {
+  if (zh || !risk.sourceKey) return risk.title;
+  // Only translate built-in labels. Preserve any custom wording entered by the analyst.
+  const finding = diagnostics?.sanityChecks.find(s => risk.sourceKey === "sanity:" + s.id)
+    ?? diagnostics?.termSheetFlags.find(s => risk.sourceKey === "term:" + s.code)
+    ?? diagnostics?.privateCleanupFlags.find(s => risk.sourceKey === "cleanup:" + s.code);
+  if (finding && risk.title === finding.titleZh) return finding.titleEn;
+  return humanizeRiskText(risk.title, false);
+}
+
+function reviewStatusText(count: number, level: "critical" | "significant") {
+  const status = level === "critical" ? "Blocked" : "Conditional";
+  return `${status} (${count} open ${level} ${count === 1 ? "risk" : "risks"})`;
+}
+
+function conflictPeriod(p: string, zh: boolean) {
+  if (zh) return "（" + (p === "unspecified" ? "未注明期间" : p) + "）";
+  return " (" + (p === "unspecified" ? "period unspecified" : p) + ")";
 }
 
 function metricLabelZh(key: string): string {
@@ -95,13 +121,14 @@ export function buildMarkdownMemo(
       .join(" ");
 
   const isOfflineHeuristic = !run || isOfflineScreen(run.model);
+  const sep = zh ? "：" : ": ";
   const gate = ddWorkflow?.riskGate;
   const gateText = !gate
     ? "—"
     : gate.gate === "blocked"
-      ? zh ? `阻断（${gate.openCritical} 项未缓释严重风险）` : `Blocked (${gate.openCritical} open critical)`
+      ? zh ? `阻断（${gate.openCritical} 项未缓释严重风险）` : reviewStatusText(gate.openCritical, "critical")
       : gate.gate === "conditional"
-        ? zh ? `有条件（${gate.openSignificant} 项未缓释重大风险）` : `Conditional (${gate.openSignificant} open significant)`
+        ? zh ? `有条件（${gate.openSignificant} 项未缓释重大风险）` : reviewStatusText(gate.openSignificant, "significant")
         : zh ? "暂未登记阻断项" : "No blockers on record";
 
   const filingOnly = filingWithoutTerms(data, valuation);
@@ -110,23 +137,23 @@ export function buildMarkdownMemo(
   const openRisks = (ddWorkflow?.risks ?? []).filter((r) => !r.excludedFromGate && (r.residualRating === "critical" || r.residualRating === "significant"));
 
   const lines: string[] = [
-    `# ${deal.companyName} — ${zh ? "投委会初筛简报" : "IC Screening Memo"}`,
+    `# ${deal.companyName} — ${zh ? "投委会初筛简报" : "Investment committee screening memo"}`,
     "",
     ...(materialWarning ? ["> **" + materialWarning + "**", ""] : []),
     `| ${zh ? "字段" : "Field"} | ${zh ? "内容" : "Value"} |`,
     `|---|---|`,
-    `| ${zh ? "阶段 / 赛道 / 地域" : "Stage / Sector / Geo"} | ${[deal.stage ? stageLabel(deal.stage, zh) : null, deal.sector, deal.geography ? geoLabel(deal.geography, zh) : null].filter(Boolean).join(" / ") || "—"} |`,
+    `| ${zh ? "阶段 / 赛道 / 地域" : "Stage / sector / location"} | ${[deal.stage ? stageLabel(deal.stage, zh) : null, deal.sector, deal.geography ? geoLabel(deal.geography, zh) : null].filter(Boolean).join(" / ") || "—"} |`,
     isOfflineHeuristic
-      ? (zh ? "| 处理方式 | 本地规则提取 · 商业判断由团队复核 |" : "| Mode | Local evidence extraction · analyst review required |")
-      : `| ${zh ? "系统建议" : "System Verdict"} | **${verdictLabel(deal.suggestedResult, zh)}**${deal.suggestionReason ? `（${deal.suggestionReason}）` : ""} |`,
-    `| ${zh ? "风险闸门" : "Live Risk Gate"} | **${gateText}**${ddWorkflow ? ` · ${zh ? "上会完整性" : "IC Readiness"} ${ddWorkflow.icReadiness.completeCount}/9` : ""} |`,
+      ? (zh ? "| 处理方式 | 本地规则提取 · 商业判断由团队复核 |" : "| Mode | Source review only · analyst assessment required |")
+      : `| ${zh ? "系统建议" : "System Verdict"} | **${verdictLabel(deal.suggestedResult, zh)}**${deal.suggestionReason ? (zh ? `（${deal.suggestionReason}）` : ` (${deal.suggestionReason})`) : ""} |`,
+    `| ${zh ? "风险闸门" : "IC status"} | **${gateText}**${ddWorkflow ? ` · ${zh ? "上会完整性" : "IC readiness"} ${ddWorkflow.icReadiness.completeCount}/9` : ""} |`,
     !run ? `| ${zh ? "有效原文片段" : "Active excerpts"} | ${data.evidence.filter(e => !e.disabledAt && !e.publicLead).length} |` : isOfflineHeuristic
       ? `| ${zh ? "引用覆盖率" : "Citation coverage"} | ${Math.round(deal.evidenceCoverage ?? 0)}% |`
       : deal.screeningScore != null && Math.abs(rank - deal.screeningScore) < 0.05
       ? `| ${zh ? "初筛分 / 覆盖率" : "Score / Coverage"} | **${rank.toFixed(1)}** / ${Math.round(deal.evidenceCoverage ?? 0)}% |`
       : `| ${zh ? "排序分 / 原始分 / 覆盖率" : "Rank / Raw / Coverage"} | **${rank.toFixed(1)}** / ${deal.screeningScore?.toFixed(1) ?? "—"} / ${Math.round(deal.evidenceCoverage ?? 0)}% |`,
-    `| ${zh ? "基金匹配 / 规则版本" : "Fund Fit / Rubric"} | ${fitLabel(dealFitValue, zh)} / ${run ? `${run.rubricStage} v${run.rubricVersion}` : (zh ? "仅抽取与核对" : "Extract & check only")} |`,
-    `| ${zh ? "生成时间" : "Generated"} | ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC |`,
+    `| ${zh ? "基金匹配 / 规则版本" : "Mandate fit / criteria"} | ${fitLabel(dealFitValue, zh, isOfflineHeuristic)} / ${run ? `${run.rubricStage} v${run.rubricVersion}` : (zh ? "仅抽取与核对" : "Source review only")} |`,
+    `| ${zh ? "生成时间" : "Generated"} | ${reviewTime(new Date().toISOString(), zh)} |`,
     "",
     ...(run ? [coverageHelp(zh),""] : []),
     ...(memoFacts(data,zh).length ? [
@@ -135,24 +162,24 @@ export function buildMarkdownMemo(
     ] : []),
     ...(ddWorkflow
       ? [
-          `## ${zh ? "实时尽调进度与风险登记册" : "Live DD & Risk Register"}`,
-          `- **${zh ? "风险闸门" : "Risk Gate"}**：${gateText}`,
-          `- **${zh ? "资料清单 (DRL)" : "Data Request List (DRL)"}**：${zh ? `总计 ${ddWorkflow.requests.length} 项（已核实 ${ddWorkflow.requestCounts.verified} · 已收到 ${ddWorkflow.requestCounts.received} · 已发送 ${ddWorkflow.requestCounts.requested} · 未发送 ${ddWorkflow.requestCounts.not_requested}）` : `${ddWorkflow.requests.length} total (verified ${ddWorkflow.requestCounts.verified}, received ${ddWorkflow.requestCounts.received}, sent ${ddWorkflow.requestCounts.requested}, open ${ddWorkflow.requestCounts.not_requested})`}`,
+          `## ${zh ? "实时尽调进度与风险登记册" : "Due diligence and open risks"}`,
+          ...(zh ? [`- **风险闸门**：${gateText}`] : []),
+          `- **${zh ? "资料清单 (DRL)" : "Document requests"}**${sep}${zh ? `总计 ${ddWorkflow.requests.length} 项（已核实 ${ddWorkflow.requestCounts.verified} · 已收到 ${ddWorkflow.requestCounts.received} · 已发送 ${ddWorkflow.requestCounts.requested} · 未发送 ${ddWorkflow.requestCounts.not_requested}）` : `${ddWorkflow.requests.length} total (${ddWorkflow.requestCounts.verified} verified, ${ddWorkflow.requestCounts.received} received, ${ddWorkflow.requestCounts.requested} sent, ${ddWorkflow.requestCounts.not_requested} unsent)`}`,
           ...ddWorkflow.risks.filter((risk) => risk.excludedFromGate).map((risk) =>
-            `- **${zh ? "历史误报已排除" : "Historical false positive excluded"}** · ${risk.title} · ${risk.reviewHistory?.find((review) => review.action === "exclude")?.reviewer ?? "—"}`),
-          ...(ddWorkflow.unregisteredConflicts ?? []).map((c) => `- **[${zh ? "严重风险 · 未登记冲突" : "CRITICAL · unregistered conflict"}]** ${metricLabel(c.metricKey, zh)}（${c.periodLabel}）`),
+            `- **${zh ? "历史误报已排除" : "Historical false positive excluded"}** · ${riskLabel(risk, zh, diagnostics)} · ${risk.reviewHistory?.find((review) => review.action === "exclude")?.reviewer ?? "—"}`),
+          ...(ddWorkflow.unregisteredConflicts ?? []).map((c) => `- **[${zh ? "严重风险 · 未登记冲突" : "CRITICAL · unregistered conflict"}]** ${metricLabel(c.metricKey, zh)}${conflictPeriod(c.periodLabel, zh)}`),
           ...(openRisks.length
-            ? openRisks.map((r) => `- **[${r.residualRating === "critical" ? (zh ? "严重风险" : "CRITICAL") : (zh ? "重大风险" : "SIGNIFICANT")}]** ${r.title}（${riskReview(r, ddWorkflow, zh)}）`)
+            ? openRisks.map((r) => `- **[${r.residualRating === "critical" ? (zh ? "严重风险" : "CRITICAL") : (zh ? "重大风险" : "SIGNIFICANT")}]** ${riskLabel(r, zh, diagnostics)}${zh ? "（" : " ("}${riskReview(r, ddWorkflow, zh)}${zh ? "）" : ")"}`)
             : [(ddWorkflow.unregisteredConflicts ?? []).length
-              ? `- ${zh ? "风险登记册里尚无已登记的严重/重大风险；上面的冲突还没导入登记册，但已计入闸门。" : "No registered critical/significant risks; the conflicts above are not yet registered but already count in the gate."}`
-              : `- ${zh ? "风险登记册中暂无未缓释的严重/重大风险。" : "No open critical/significant risks in register."}`]),
+              ? `- ${zh ? "风险登记册里尚无已登记的严重/重大风险；上面的冲突还没导入登记册，但已计入闸门。" : "These discrepancies block investment committee review even before they enter the risk register."}`
+              : `- ${zh ? "风险登记册中暂无未缓释的严重/重大风险。" : "No critical or significant risks are currently recorded."}`]),
           "",
-          `### ${zh ? "判断依据：什么改变了我们的判断？" : "Basis: what changed our judgment?"}`,
+          `### ${zh ? "判断依据：什么改变了我们的判断？" : "Evidence and analyst review"}`,
           ...((ddWorkflow.judgment ?? []).length
             ? (ddWorkflow.judgment ?? []).flatMap((subject) => [
                 `- **${subjectTitle(subject, zh)}**${subject.open ? "" : (zh ? "（冲突已关闭）" : " (conflict closed)")}`,
-                ...sourceLines(subject, zh).map((line) => `  - ${zh ? "原始说法" : "Source"}：${line}`),
-                `  - ${zh ? "人工结论" : "Analyst"}：${reviewRecord(subject, zh)}`,
+                ...sourceLines(subject, zh).map((line) => `  - ${zh ? "原始说法" : "Source"}${sep}${line}`),
+                `  - ${zh ? "人工结论" : "Analyst"}${sep}${reviewRecord(subject, zh)}`,
               ])
             : [`- ${zh ? "当前未登记待解决的数字冲突。" : "No open discrepancies recorded."}`]),
           "",
@@ -161,24 +188,22 @@ export function buildMarkdownMemo(
     ...(isOfflineHeuristic ? [] : [
     `## ${zh ? "核心亮点" : "Key Strengths"}`,
     ...(strengths.length
-      ? strengths.map((s) => `- **${criterionLabel(s.label, zh)} (${s.rawScore}/4${s.verified ? "" : zh ? "，未核实" : ", unverified"})**：${s.rationale} ${citeText(s.evidenceIds)}`)
+      ? strengths.map((s) => `- **${criterionLabel(s.label, zh)} (${s.rawScore}/4${s.verified ? "" : zh ? "，未核实" : ", unverified"})**${sep}${s.rationale} ${citeText(s.evidenceIds)}`)
       : [`- ${zh ? "暂无 ≥3 分项。" : "None."}`]),
     "",
     ]),
-    `## ${zh ? "风险警示与数据冲突" : "Red Flags & Data Conflicts"}`,
+    `## ${zh ? "风险警示与数据冲突" : "Discrepancies and other risks"}`,
     ...(data.conflicts.length
       ? data.conflicts.map(
           (c) =>
-            `- **[${zh ? "数据冲突" : "CONFLICT"}] ${zh ? metricLabelZh(c.metricKey) : c.metricKey.toUpperCase()}（${c.periodLabel === "unspecified" ? (zh ? "未注明期间" : "unspecified") : c.periodLabel}）**：${c.members
-              .map((m) => `${m.normalizedValueNumeric != null ? formatFigure(`${m.normalizedValueNumeric} ${m.normalizedUnit ?? ""}`.trim(), zh) : m.claimText.slice(0, 30)} (${m.evidence[0]?.materialTitle ?? ""})`)
-              .join(" vs ")}${verifiedNote(ddWorkflow, c.id) ? (zh ? ` → ${settledFigure(verifiedNote(ddWorkflow, c.id)!, zh)}` : ` → ${settledFigure(verifiedNote(ddWorkflow, c.id)!, zh)}`) : ""}`
+            `- **[${zh ? "数据冲突" : "CONFLICT"}] ${metricLabel(c.metricKey, zh)}${conflictPeriod(c.periodLabel, zh)}**${sep}${conflictSummary(c, zh, true)}${verifiedNote(ddWorkflow, c.id) ? ` → ${settledFigure(verifiedNote(ddWorkflow, c.id)!, zh)}` : ""}`
         )
       : []),
     ...(deal.redFlags.length ? deal.redFlags.slice(0, 5).map((f) => `- **[${zh ? "红旗" : "RED FLAG"}]** ${f}`) : []),
-    ...(!isOfflineHeuristic && concerns.length ? concerns.map((c) => `- **${criterionLabel(c.label, zh)} (${c.rawScore}/4)**：${c.rationale} ${citeText(c.evidenceIds)}`) : []),
-    ...(!data.conflicts.length && !deal.redFlags.length && !concerns.length ? [`- ${zh ? "尚无已登记的风险提示，仍需核查。" : "No flags recorded. Review is still required."}`] : []),
+    ...(!isOfflineHeuristic && concerns.length ? concerns.map((c) => `- **${criterionLabel(c.label, zh)} (${c.rawScore}/4)**${sep}${c.rationale} ${citeText(c.evidenceIds)}`) : []),
+    ...(!data.conflicts.length && !deal.redFlags.length && !concerns.length ? [`- ${zh ? "尚无已登记的风险提示，仍需核查。" : "No flags recorded. The source documents still require review."}`] : []),
     "",
-    `## ${filingOnly ? (zh ? "分析范围" : "Scope") : zh ? "估值体检与要价反推" : "Valuation Sanity Check"}`,
+    `## ${filingOnly ? (zh ? "分析范围" : "Scope") : zh ? "估值体检与要价反推" : "Valuation basis"}`,
     ...(filingOnly ? ["- " + scopeNote(zh)] : valuation
       ? [
           `- ${groundedTransaction(valuation, zh)}`,
@@ -189,7 +214,7 @@ export function buildMarkdownMemo(
             return `  - ${names[index]} · ${sourceLabel(source, zh)}${source?.citation ? ` · ${source.citation}` : ""}`;
           }),
           `  - ${arrLine(valuation, zh, { publicFiling: hasPublicFiling })}`,
-          ...(trialReasons(valuation, zh).length && valuationGrounding(valuation, zh).range ? [`- **${zh ? "仅试算，不判断贵贱" : "Trial only"}**：${trialReasons(valuation, zh).join("；")}`] : []),
+          ...(trialReasons(valuation, zh).length && valuationGrounding(valuation, zh).range ? [`- **${zh ? "仅试算，不判断贵贱" : "Trial only"}**${sep}${trialReasons(valuation, zh).join(zh ? "；" : " · ")}`] : []),
           `- **${groundedRange(valuation, zh)}**`,
           ...valuation.footballField
             .filter((b) => b.enabled && valuationGrounding(valuation, zh).range)
@@ -202,13 +227,13 @@ export function buildMarkdownMemo(
       "## " + section.heading, ...section.lines.map(line => "- " + line.replace(/[\r\n]+/g, " ").replace(/</g, "&lt;")), "",
     ]),
     ...(filingOnly && !diagnostics?.termSheetFlags.length && !diagnostics?.sanityChecks.length ? [] : [
-    `## ${zh ? "交易条款排雷与现金谷底" : "Term Sheet & Cash Valley Diagnostics"}`,
+    `## ${zh ? "交易条款排雷与现金谷底" : "Cash runway and investment terms"}`,
     ...(diagnostics
       ? [
-          `- **${zh ? "现金谷底校验" : "Cash Valley"}**：${cleanSpacing(zh ? diagnostics.cashValley.summaryZh : diagnostics.cashValley.summaryEn)}`,
+          `- **${zh ? "现金谷底校验" : "Cash runway"}**${sep}${cleanSpacing(zh ? diagnostics.cashValley.summaryZh : diagnostics.cashValley.summaryEn)}`,
           ...(diagnostics.termSheetFlags.length
             ? diagnostics.termSheetFlags.map((f) => `- **[${zh ? ({ critical: "高风险", warning: "提醒", info: "提示" })[f.severity] : f.severity.toUpperCase()} · ${zh ? "交易条款" : "Term Sheet"}]** ${zh ? f.titleZh : f.titleEn}: ${cleanSpacing(zh ? f.explanationZh : f.explanationEn)} [${f.evidence.materialTitle} · ${f.evidence.locationValue}]`)
-            : [`- ${zh ? "已扫描的材料未命中相关条款规则，仍需复核协议原文。" : "No toxic liquidation/ratchet clauses detected in primary files."}`]),
+            : [`- ${zh ? "已扫描的材料未命中相关条款规则，仍需复核协议原文。" : "No term sheet provisions were flagged by the automated checks. Review the underlying agreement before drawing conclusions."}`]),
           ...diagnostics.sanityChecks.map((s) => `- **[${zh ? ({ impossible: "数值超界", implausible: "异常值", improbable: "待核查", reconcile: "待对账" })[s.tier] : s.tier.toUpperCase()}]** ${zh ? s.titleZh : s.titleEn}: ${cleanSpacing(zh ? s.detailZh : s.detailEn)}`),
         ]
       : [`- ${zh ? "暂无诊断数据。" : "No diagnostics available."}`]),
@@ -225,7 +250,7 @@ export function buildMarkdownMemo(
     "",
     ]),
     `---`,
-    `*${zh ? "本简报按项目材料整理。最终投资决策由合伙人做出。" : "Generated by ProofDeck evidence-constrained engine. Final investment decisions remain human-owned."}*`,
+    `*${zh ? "本简报按项目材料整理。最终投资决策由合伙人做出。" : "Prepared with ProofDeck for internal review. The investment team must verify the source documents."}*`,
   ];
   return lines.join("\n");
 }
@@ -234,7 +259,7 @@ export function IcMemoModal(props: IcMemoModalProps) {
   return <MemoForRun key={props.data.deal.id + "/" + (props.run?.id ?? "unscored")} {...props} />;
 }
 
-function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
+function MemoForRun({ locale, data, run, onClose, followup="" }: IcMemoModalProps) {
   const zh = locale === "zh";
   const [copied, setCopied] = useState(false);
   const [rawView, setRawView] = useState(false);
@@ -304,10 +329,13 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
   const materialWarning = failedCount ? (zh
     ? "有 " + failedCount + " 份材料解析失败，核对结果不完整。请补交可读取的版本。"
     : "Unreadable files: " + failedCount + ". Review is incomplete. Request readable copies.") : "";
-  const markdown = useMemo(
+  const baseMarkdown = useMemo(
     () => buildMarkdownMemo(locale, data, run, currentValuation, diagnostics, ddWorkflow, approvedModel, draft, decision, materialWarning),
     [locale, data, run, currentValuation, diagnostics, ddWorkflow, approvedModel, draft, decision, materialWarning],
   );
+  const draftLabel = zh?"给创始人的补件追问 · 未发送":"Draft request to the founder · unsent";
+  const quoted = followup.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\r?\n/g,"\n> ");
+  const markdown = followup ? baseMarkdown.replace(/\n/,()=>"\n\n## "+draftLabel+"\n\n> "+quoted+"\n\n") : baseMarkdown;
   const rank = computeRankingScore(data.deal);
   const citations = data.evidence.filter(e=>!e.disabledAt && !e.publicLead).length;
   const disclosures = memoFacts(data,zh);
@@ -325,12 +353,14 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
     const gateStr = !gate
       ? "—"
       : gate.gate === "blocked"
-        ? zh ? `阻断（${gate.openCritical} 项严重风险）` : `Blocked (${gate.openCritical} critical)`
+        ? zh ? `阻断（${gate.openCritical} 项严重风险）` : reviewStatusText(gate.openCritical, "critical")
         : gate.gate === "conditional"
-          ? zh ? `有条件（${gate.openSignificant} 项重大风险）` : `Conditional (${gate.openSignificant} significant)`
+          ? zh ? `有条件（${gate.openSignificant} 项重大风险）` : reviewStatusText(gate.openSignificant, "significant")
           : zh ? "暂未登记阻断项" : "No blockers on record";
+    const sep = zh ? "：" : ": ";
+    const issuer = zh ? `【${deal.companyName}】` : deal.companyName + " · ";
     const fatalQuestions = [
-      ...data.conflicts.map((c) => zh ? `核实 ${metricLabelZh(c.metricKey)}（${c.periodLabel === "unspecified" ? "未注明期间" : c.periodLabel}）口径冲突` : `Reconcile ${c.metricKey} (${c.periodLabel}) conflict`),
+      ...data.conflicts.map((c) => zh ? `核实 ${metricLabelZh(c.metricKey)}（${c.periodLabel === "unspecified" ? "未注明期间" : c.periodLabel}）口径冲突` : `Reconcile ${metricLabel(c.metricKey, false)}${conflictPeriod(c.periodLabel, false)}: ${conflictSummary(c, false)}`),
       ...deal.redFlags.slice(0, 3),
       ...(isOfflineHeuristic ? [] : run?.criteria ?? []).filter((c) => c.rawScore !== null && c.rawScore <= 1).map((c) => `${criterionLabel(c.label, zh)} (${c.rawScore}/4)`),
     ].slice(0, 3);
@@ -339,15 +369,15 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
       : null;
     return [
       isOfflineHeuristic
-        ? `【${deal.companyName}】${zh ? "本地规则提取 · 人工复核" : "Local extraction · analyst review"}`
-        : `【${deal.companyName}】${verdictLabel(deal.suggestedResult, zh)} · ${zh ? "排序分" : "Rank"} ${rank.toFixed(1)} · ${zh ? "覆盖率" : "Coverage"} ${Math.round(deal.evidenceCoverage ?? 0)}%`,
+        ? `${issuer}${zh ? "本地规则提取 · 人工复核" : "Source review only · analyst assessment required"}`
+        : `${issuer}${verdictLabel(deal.suggestedResult, zh)} · ${zh ? "排序分" : "Rank"} ${rank.toFixed(1)} · ${zh ? "覆盖率" : "Coverage"} ${Math.round(deal.evidenceCoverage ?? 0)}%`,
       materialWarning,
-      `- ${zh ? "风险闸门" : "Risk Gate"}：${gateStr}`,
-      valLine ? `- ${zh ? "估值快照" : "Valuation"}：${valLine}` : null,
+      `- ${zh ? "风险闸门" : "IC status"}${sep}${gateStr}`,
+      valLine ? `- ${zh ? "估值快照" : "Valuation"}${sep}${valLine}` : null,
       ...(ddWorkflow?.judgment ?? []).filter(s => s.open && s.latest).map(s => "- " + subjectTitle(s, zh) + " · " + reviewRecord(s, zh)),
       ...sections.map(s => "- " + s.heading + " · " + s.lines.slice(0, 3).join(" / ") + (s.lines.length > 3 ? zh ? "（详见简报）" : " (see memo)" : "")),
       fatalQuestions.length
-        ? `- ${zh ? "核心追问" : "Key Questions"}：\n${fatalQuestions.map((q, i) => `  ${i + 1}. ${q}`).join("\n")}`
+        ? `- ${zh ? "核心追问" : "Key questions"}${sep}\n${fatalQuestions.map((q, i) => `  ${i + 1}. ${q}`).join("\n")}`
         : null,
     ].filter(Boolean).join("\n");
   }, [data, ddWorkflow, run, currentValuation, rank, zh, isOfflineHeuristic, sections, materialWarning]);
@@ -363,7 +393,7 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
     }
   };
   const copyPartnerBrief = async () => {
-    if (!await copyText(partnerBrief)) return;
+    if (!await copyText(partnerBrief+(followup?"\n\n"+draftLabel+"\n"+followup:""))) return;
     setCopiedBrief(true);
     setTimeout(() => setCopiedBrief(false), 1800);
   };
@@ -399,40 +429,33 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
     const rowsRight = runCriteria.slice(half).map(rowHtml).join("");
     const gateHtml = ddWorkflow
       ? `<div style="margin:12px 0;padding:10px 14px;border-radius:6px;background:${ddWorkflow.riskGate.gate === "blocked" ? "#FBEAEA" : "#f6f7f9"};border:1px solid ${ddWorkflow.riskGate.gate === "blocked" ? "#F1C9C8" : "#E2E6EC"}">
-           <strong>${zh ? "实时尽调与风险闸门" : "Live DD & Risk Gate"}:</strong>
+           <strong>${zh ? "实时尽调与风险闸门" : "IC status"}:</strong>
            ${ddWorkflow.riskGate.gate === "blocked" ? (zh ? `阻断（${ddWorkflow.riskGate.openCritical} 项严重风险未缓释）` : "Blocked") : ddWorkflow.riskGate.gate === "conditional" ? (zh ? "有条件" : "Conditional") : (zh ? "暂未登记阻断项" : "No blockers on record")}
-           · DRL: ${ddWorkflow.requestCounts.verified}/${ddWorkflow.requests.length} ${zh ? "已核实" : "verified"} · ${zh ? "上会完整性" : "IC Readiness"} ${ddWorkflow.icReadiness.completeCount}/9
+           · ${zh ? "DRL" : "Documents"}: ${ddWorkflow.requestCounts.verified}/${ddWorkflow.requests.length} ${zh ? "已核实" : "verified"} · ${zh ? "上会完整性" : "IC readiness"} ${ddWorkflow.icReadiness.completeCount}/9
          </div>`
       : "";
     const esc = (text: string) => text.replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]!);
     const gateInfo = gateSummary(ddWorkflow, zh);
     const printBasisHtml = ddWorkflow ? `
       ${gateInfo.blockers.length || openRisks.length ? `<h2>${zh ? "待处理风险" : "Open risks"}</h2><ul>${[
-        ...openRisks.map(r => r.title + " · " + riskReview(r, ddWorkflow, zh)),
+        ...openRisks.map(r => riskLabel(r, zh, diagnostics) + " · " + riskReview(r, ddWorkflow, zh)),
         ...gateInfo.blockers.filter(b => b.startsWith(zh ? "未登记冲突" : "Unregistered")),
       ].map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}
-      <h2>${zh ? "判断依据：什么改变了我们的判断？" : "Basis: what changed our judgment?"}</h2>
+      <h2>${zh ? "判断依据：什么改变了我们的判断？" : "Evidence and analyst review"}</h2>
       ${(ddWorkflow.judgment ?? []).length ? (ddWorkflow.judgment ?? []).map((subject) => `
         <div style="margin:0 0 10px"><strong>${esc(subjectTitle(subject, zh))}${subject.open ? "" : zh ? "（冲突已关闭）" : " (conflict closed)"}</strong>
-        <ul style="margin:4px 0">${sourceLines(subject, zh, 160).map((line) => `<li>${zh ? "原始说法" : "Source"}：${esc(line)}</li>`).join("")}
-        <li><strong>${zh ? "人工结论" : "Analyst"}：</strong>${esc(reviewRecord(subject, zh))}</li></ul></div>`).join("") : `<p>${zh ? "当前未登记待解决的数字冲突。" : "No open discrepancies recorded."}</p>`}` : "";
-    const verdictColor = data.deal.suggestedResult === "proceed" ? "#1A6A4E" : data.deal.suggestedResult === "reject" ? "#9E2B28" : "#94590B";
-    const verdictBg = data.deal.suggestedResult === "proceed" ? "#dcfce7" : data.deal.suggestedResult === "reject" ? "#F1C9C8" : "#FBF1E1";
+        <ul style="margin:4px 0">${sourceLines(subject, zh, 160).map((line) => `<li>${zh ? "原始说法：" : "Source: "}${esc(line)}</li>`).join("")}
+        <li><strong>${zh ? "人工结论：" : "Analyst: "}</strong>${esc(reviewRecord(subject, zh))}</li></ul></div>`).join("") : `<p>${zh ? "当前未登记待解决的数字冲突。" : "No open discrepancies recorded."}</p>`}` : "";
+    const verdictColor = isOfflineHeuristic ? "#94590B" : data.deal.suggestedResult === "proceed" ? "#1A6A4E" : data.deal.suggestedResult === "reject" ? "#9E2B28" : "#94590B";
+    const verdictBg = isOfflineHeuristic ? "#FBF1E1" : data.deal.suggestedResult === "proceed" ? "#dcfce7" : data.deal.suggestedResult === "reject" ? "#F1C9C8" : "#FBF1E1";
     const topStrengthsHtml = strengths.length
-      ? `<ul>${strengths.map((s) => `<li><strong>${esc(criterionLabel(s.label, zh))} (${s.rawScore}/4${s.verified ? "" : zh ? "，未核实" : ", unverified"})</strong>：${esc(rationaleLabel(s.rationale, zh))}</li>`).join("")}</ul>`
+      ? `<ul>${strengths.map((s) => `<li><strong>${esc(criterionLabel(s.label, zh))} (${s.rawScore}/4${s.verified ? "" : zh ? "，未核实" : ", unverified"})</strong>${zh ? "：" : ": "}${esc(rationaleLabel(s.rationale, zh))}</li>`).join("")}</ul>`
       : `<p class="muted">${zh ? "暂无 ≥3 分项。" : "None."}</p>`;
-    const fmtPrintVal = (metricKey: string, m: { normalizedValueNumeric: number | null; normalizedUnit: string | null; claimText: string }) => {
-      if (m.normalizedValueNumeric == null) return m.claimText.slice(0, 24);
-      const u = (m.normalizedUnit ?? "").trim();
-      if (/^percent$/i.test(u)) return `${m.normalizedValueNumeric}%`;
-      if (/^count$/i.test(u)) return `${compactNumber(m.normalizedValueNumeric)}${zh ? (metricKey.toLowerCase() === "headcount" ? " 人" : metricKey.toLowerCase() === "customer_count" ? " 家" : "") : ""}`;
-      return formatFigure(`${m.normalizedValueNumeric} ${u}`.trim(), zh);
-    };
     const riskItemsHtml = [
-      ...data.conflicts.map((c) => `<li><strong>[${zh ? "冲突" : "CONFLICT"}] ${esc(metricLabel(c.metricKey, zh))}</strong>（${esc(c.periodLabel === "unspecified" ? (zh ? "未注明期间" : "unspecified") : c.periodLabel)}）：${esc(c.members.map((m) => fmtPrintVal(c.metricKey, m)).join(" vs "))}</li>`),
+      ...data.conflicts.map((c) => `<li><strong>[${zh ? "冲突" : "CONFLICT"}] ${esc(metricLabel(c.metricKey, zh))}</strong>${esc(conflictPeriod(c.periodLabel,zh))}${zh ? "：" : ": "}${esc(conflictSummary(c, zh))}</li>`),
       ...data.deal.redFlags.slice(0, 4).map((f) => `<li><strong>[${zh ? "红旗" : "FLAG"}]</strong> ${esc(f)}</li>`),
     ];
-    const topRisksHtml = riskItemsHtml.length ? `<ul>${riskItemsHtml.join("")}</ul>` : `<p class="muted">${zh ? "尚无已登记的风险提示，仍需核查。" : "No flags recorded. Review is still required."}</p>`;
+    const topRisksHtml = riskItemsHtml.length ? `<ul>${riskItemsHtml.join("")}</ul>` : `<p class="muted">${zh ? "尚无已登记的风险提示，仍需核查。" : "No flags recorded. The source documents still require review."}</p>`;
     const valHtml = filingOnly ? `<div class="card">${scopeNote(zh)}</div>` : currentValuation
       ? `<div class="card">
            <div class="card-title">${zh ? "估值体检与交易结构" : "Valuation & Transaction Basis"}</div>
@@ -484,14 +507,15 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
           <h1>${esc(data.deal.companyName)}</h1>
           <div class="meta">${esc([stageDisplay, data.deal.sector, data.deal.geography ? geoLabel(data.deal.geography, zh) : null].filter(Boolean).join(" · "))}</div>
         </div>
-        <div class="verdict-pill">${esc(isOfflineHeuristic ? (zh ? "人工复核" : "Analyst review") : verdictLabel(data.deal.suggestedResult, zh))}</div>
+        <div class="verdict-pill">${esc(isOfflineHeuristic ? (zh ? "人工复核" : "Review required") : verdictLabel(data.deal.suggestedResult, zh))}</div>
       </div>
+      ${followup ? '<h2>'+esc(draftLabel)+'</h2><blockquote style="white-space:pre-wrap">'+esc(followup)+'</blockquote>' : ""}
       ${materialWarning ? "<p><strong>" + esc(materialWarning) + "</strong></p>" : ""}
       <div class="kpis">
         <div class="kpi-box">
           <span>${zh ? "初筛处理方式" : "Screening review"}</span>
-          <strong>${esc(isOfflineHeuristic ? (zh ? "人工复核" : "Analyst review") : verdictLabel(data.deal.suggestedResult, zh))}</strong>
-          <small>${zh ? `基金匹配：${fitLabel(data.deal.fundFit, zh)}` : `Fund fit: ${fitLabel(data.deal.fundFit, zh)}`}</small>
+          <strong>${esc(isOfflineHeuristic ? (zh ? "人工复核" : "Review required") : verdictLabel(data.deal.suggestedResult, zh))}</strong>
+          <small>${zh ? `基金匹配：${fitLabel(data.deal.fundFit, zh, isOfflineHeuristic)}` : `Fund fit: ${fitLabel(data.deal.fundFit, zh, isOfflineHeuristic)}`}</small>
         </div>
         <div class="kpi-box">
           <span>${zh ? "材料事实与覆盖" : "Evidence & Coverage"}</span>
@@ -501,16 +525,16 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
         <div class="kpi-box">
           <span>${zh ? "估值与条款状态" : "Valuation Status"}</span>
           <strong>${esc(filingOnly ? (zh ? "仅核对披露" : "Disclosure review") : currentValuation ? groundedTransaction(currentValuation, zh).split(" · ")[0]! : (zh ? "未配置" : "Not set"))}</strong>
-          <small>${esc(filingOnly ? "—" : currentValuation ? groundedRange(currentValuation, zh).split("：")[0]! : "—")}</small>
+          <small>${esc(filingOnly ? "—" : currentValuation ? groundedRange(currentValuation, zh).split(zh ? "：" : ". ")[0]! : "—")}</small>
         </div>
       </div>
-      ${isOfflineHeuristic ? `<div style="margin:0 0 10px;padding:8px 12px;border-radius:6px;background:#FFFDF5;border:1px solid #FDE68A;color:#78350F;font-size:11px"><strong>${zh ? "离线抽数模式：" : "Offline Coverage Mode: "}</strong>${zh ? "已提取原文出处与数据差异，商业判断由团队复核。" : "Evidence and discrepancies extracted by local rules. Analyst review required."}</div>` : ""}
+      ${isOfflineHeuristic ? `<div style="margin:0 0 10px;padding:8px 12px;border-radius:6px;background:#FFFDF5;border:1px solid #FDE68A;color:#78350F;font-size:11px"><strong>${zh ? "离线抽数模式：" : "Source review. "}</strong>${zh ? "已提取原文出处与数据差异，商业判断由团队复核。" : "Evidence and discrepancies extracted by rules. Analyst review required."}</div>` : ""}
       ${gateHtml}
       <div class="muted">${run ? coverageHelp(zh) : ""}</div>
       ${disclosures.length ? '<div class="card">'+(zh?"财务披露 · 待核实":"Financial disclosures · unverified")+disclosures.map(row=>'<div>'+esc(row)+'</div>').join("")+'</div>' : ""}
       <div class="two-col" ${isOfflineHeuristic ? 'style="grid-template-columns:1fr"' : ""}>
         ${isOfflineHeuristic ? "" : `<div class="card"><div class="card-title">${zh ? "初筛亮点" : "Key strengths"}</div>${topStrengthsHtml}</div>`}
-        <div class="card"><div class="card-title" style="color:#B42318;border-left-color:#B42318">${zh ? "数据冲突与红旗警示" : "Conflicts & Red Flags"}</div>${topRisksHtml}</div>
+        <div class="card"><div class="card-title" style="color:#B42318;border-left-color:#B42318">${zh ? "数据冲突与红旗警示" : "Discrepancies and other risks"}</div>${topRisksHtml}</div>
       </div>
       ${valHtml}
       ${printBasisHtml}
@@ -518,9 +542,10 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
       ${excludedCount ? `<p class="muted">${zh ? "已排除的历史误报" : "Historical false positives excluded"} · ${excludedCount}</p>` : ""}
       ${isOfflineHeuristic ? "" : `<h2>${zh ? "八维度评分明细" : "8-Dimension Breakdown"}</h2>
       <div class="score-cols"><table>${scoreHead}<tbody>${rows}</tbody></table><table>${scoreHead}<tbody>${rowsRight}</tbody></table></div>`}
-      <div class="footer"><span>${zh ? "ProofDeck 投资核查工作台 · 内部投委会议使用 · 情景假设须独立复核" : "CONFIDENTIAL · FOR INTERNAL IC USE · VERIFY SCENARIO ASSUMPTIONS"}</span><span>${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC</span></div>
-      <script>window.onload=()=>window.print()</script></body></html>`);
+      <div class="footer"><span>${zh ? "ProofDeck 投资核查工作台 · 内部投委会议使用 · 情景假设须独立复核" : "INTERNAL REVIEW · VERIFY ALL SCENARIO ASSUMPTIONS"}</span><span>${reviewTime(new Date().toISOString(), zh)}</span></div>
+      </body></html>`);
     win.document.close();
+    win.focus();win.print();
   };
 
   const filingOnly = filingWithoutTerms(data, currentValuation);
@@ -534,7 +559,7 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
       <div className="modal-panel" style={{ maxWidth: 780, maxHeight: "88vh", display: "flex", flexDirection: "column" }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <h2>{zh ? "投委会简报草稿" : "IC Memo Draft"}</h2>
+            <h2>{zh ? "投委会简报草稿" : "Draft investment committee memo"}</h2>
             <div className="company-sub">{data.deal.companyName} · {run ? `${run.rubricStage} v${run.rubricVersion}` : (zh ? "事实抽取与核对简报" : "Evidence & fact-check brief")}</div>
           </div>
           <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
@@ -558,18 +583,19 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
           <pre className="memo-preview">{markdown}</pre>
         ) : (
           <div style={{ overflowY: "auto", padding: "16px 20px", display: "grid", gap: 14, fontSize: 13 }}>
+            {followup && <div className="question-proof"><strong>{draftLabel}</strong><div>{followup}</div></div>}
             {materialWarning && <div role="alert" className="banner-error">{materialWarning}</div>}
             {isOfflineHeuristic ? (
               <div style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid #F0D9AE", background: "#FBF1E1", color: "#7E4D0A", fontSize: 12 }}>
-                <strong>{run ? (zh ? "离线覆盖度试筛：" : "Offline coverage mode: ") : (zh ? "尚未初筛。" : "Not screened. ")}</strong>
-                {zh ? "原文和数据差异由本地规则提取。请按核实记录判断，未运行大模型。" : "Local rules surfaced evidence and discrepancies. No model evaluation was performed."}
+                <strong>{run ? (zh ? "离线覆盖度试筛：" : "Source review. ") : (zh ? "尚未初筛。" : "Not screened. ")}</strong>
+                {zh ? "原文和数据差异由规则提取。请按核实记录判断，未运行大模型。" : "Figures were extracted using rules. No AI investment assessment was performed."}
               </div>
             ) : null}
             {/* Summary KPI Strip */}
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10, background: "var(--surface-sunken, #f6f7f9)", padding: 12, borderRadius: 8, border: "1px solid var(--border-rule)" }}>
               <div>
-                <div className="company-sub" style={{ fontSize: 11 }}>{zh ? "系统建议" : "Verdict"}</div>
-                <strong>{isOfflineHeuristic ? (zh ? "人工复核" : "Analyst review") : verdictLabel(data.deal.suggestedResult, zh)}</strong>
+                <div className="company-sub" style={{ fontSize: 11 }}>{zh ? "系统建议" : isOfflineHeuristic ? "Status" : "Verdict"}</div>
+                <strong>{isOfflineHeuristic ? (zh ? "人工复核" : "Review required") : verdictLabel(data.deal.suggestedResult, zh)}</strong>
               </div>
               <div>
                 <div className="company-sub" style={{ fontSize: 11 }}>{!run ? (zh ? "有效原文片段" : "Active excerpts") : isOfflineHeuristic ? (zh ? "引用覆盖率" : "Citation coverage") : zh ? "评分 / 完整度" : "Score / Coverage"}</div>
@@ -577,10 +603,10 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
               </div>
               <div>
                 <div className="company-sub" style={{ fontSize: 11 }}>{zh ? "基金匹配" : "Fund Fit"}</div>
-                <strong>{fitLabel(modalFitValue, zh)}</strong>
+                <strong>{fitLabel(modalFitValue, zh, isOfflineHeuristic)}</strong>
               </div>
               <div>
-                <div className="company-sub" style={{ fontSize: 11 }}>{zh ? "上会完整性" : "IC Readiness"}</div>
+                <div className="company-sub" style={{ fontSize: 11 }}>{zh ? "上会完整性" : "IC readiness"}</div>
                 <strong className="tabular">{ddWorkflow ? `${ddWorkflow.icReadiness.completeCount}/9` : "—"}</strong>
               </div>
             </div>
@@ -588,7 +614,7 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
             {run && <div className="muted-copy" style={{ fontSize: 12 }}>{coverageHelp(zh)}</div>}
             {disclosures.length > 0 && <section><h4>{zh ? "财务披露 · 待核实" : "Financial disclosures · unverified"}</h4>
               {disclosures.map(row=><div key={row}>{row}</div>)}</section>}
-            {/* Live DD & Risk Gate Strip */}
+            {/* IC status Strip */}
             {ddWorkflow ? (
               <div
                 style={{
@@ -600,11 +626,11 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                   <strong>
-                    {zh ? "实时风险闸门：" : "Live Risk Gate: "}
+                    {zh ? "实时风险闸门：" : "IC status: "}
                     {ddWorkflow.riskGate.gate === "blocked"
-                      ? zh ? `阻断（${ddWorkflow.riskGate.openCritical} 项未缓释严重风险）` : `Blocked (${ddWorkflow.riskGate.openCritical} open critical)`
+                      ? zh ? `阻断（${ddWorkflow.riskGate.openCritical} 项未缓释严重风险）` : reviewStatusText(ddWorkflow.riskGate.openCritical, "critical")
                       : ddWorkflow.riskGate.gate === "conditional"
-                        ? zh ? `有条件（${ddWorkflow.riskGate.openSignificant} 项未缓释重大风险）` : `Conditional (${ddWorkflow.riskGate.openSignificant} open significant)`
+                        ? zh ? `有条件（${ddWorkflow.riskGate.openSignificant} 项未缓释重大风险）` : reviewStatusText(ddWorkflow.riskGate.openSignificant, "significant")
                         : zh ? "暂未登记阻断项" : "No blockers on record"}
                   </strong>
                   <span className="company-sub" style={{ fontSize: 12 }}>
@@ -615,7 +641,7 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
             {openRisks.length > 0 ? (
                   <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 12 }}>
                     {openRisks.map((r) => (
-                      <li key={r.id}><strong>{r.title}</strong>（{riskReview(r, ddWorkflow, zh)}）</li>
+                      <li key={r.id}><strong>{riskLabel(r, zh, diagnostics)}</strong>{zh ? "（" : " ("}{riskReview(r, ddWorkflow, zh)}{zh ? "）" : ")"}</li>
                     ))}
                   </ul>
                 ) : null}
@@ -625,7 +651,7 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
                   </ul>
                 ) : null}
                 <div style={{ marginTop: 10, fontSize: 12 }}>
-                  <strong>{zh ? "判断依据：什么改变了我们的判断？" : "Basis: what changed our judgment?"}</strong>
+                  <strong>{zh ? "判断依据：什么改变了我们的判断？" : "Evidence and analyst review"}</strong>
                   {(ddWorkflow.judgment ?? []).length ? (ddWorkflow.judgment ?? []).map((subject) => (
                     <div key={subject.key} style={{ marginTop: 4 }}>
                       <div><b>{subjectTitle(subject, zh)}{subject.open ? "" : zh ? "（冲突已关闭）" : " (conflict closed)"}</b></div>
@@ -639,17 +665,17 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
               </div>
             ) : null}
 
-            {/* Conflicts & Red Flags */}
+            {/* Discrepancies and other risks */}
             {data.conflicts.length > 0 || data.deal.redFlags.length > 0 ? (
               <div>
                 <h3 style={{ margin: "0 0 6px", fontSize: 13.5, color: "var(--reject-fg)" }}>
-                  {zh ? "数据冲突与红旗警示" : "Data Conflicts & Red Flags"}
+                  {zh ? "数据冲突与红旗警示" : "Discrepancies and other risks"}
                 </h3>
                 <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
                   {data.conflicts.map((c) => (
                     <li key={c.id}>
-                      <strong>{zh ? metricLabelZh(c.metricKey) : c.metricKey.toUpperCase()}</strong>（{c.periodLabel === "unspecified" ? (zh ? "未注明期间" : "unspecified") : c.periodLabel}）：
-                      {c.members.map((m) => m.normalizedValueNumeric != null ? formatFigure(`${m.normalizedValueNumeric} ${m.normalizedUnit ?? ""}`.trim(), zh) : m.claimText.slice(0, 30)).join(" vs ")}
+                      <strong>{metricLabel(c.metricKey,zh)}</strong>{conflictPeriod(c.periodLabel,zh)}{zh ? "：" : ": "}
+                      {conflictSummary(c, zh)}
                       {verifiedNote(ddWorkflow, c.id) ? <b>{zh ? ` → ${settledFigure(verifiedNote(ddWorkflow, c.id)!, zh)}` : ` → ${settledFigure(verifiedNote(ddWorkflow, c.id)!, zh)}`}</b> : null}
                     </li>
                   ))}
@@ -665,7 +691,7 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
               <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
                 {strengths.map((s) => (
                   <li key={s.criterionKey}>
-                    <strong>{criterionLabel(s.label, zh)} ({s.rawScore}/4{s.verified ? "" : zh ? "，未核实" : ", unverified"})</strong>：{s.rationale}
+                    <strong>{criterionLabel(s.label, zh)} ({s.rawScore}/4{s.verified ? "" : zh ? "，未核实" : ", unverified"})</strong>{zh ? "：" : ": "}{s.rationale}
                   </li>
                 ))}
               </ul>
@@ -675,11 +701,11 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
             {/* Valuation */}
             {filingOnly ? <p>{scopeNote(zh)}</p> : currentValuation ? (
               <div>
-                <h3 style={{ margin: "0 0 6px", fontSize: 13.5 }}>{zh ? "估值体检与要价反推" : "Valuation Sanity Check"}</h3>
+                <h3 style={{ margin: "0 0 6px", fontSize: 13.5 }}>{zh ? "估值体检与要价反推" : "Valuation basis"}</h3>
                 <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
                   <li><strong>{groundedTransaction(currentValuation, zh)}</strong></li>
                   <li>{arrLine(currentValuation, zh, { publicFiling: hasPublicFilingModal })}</li>
-                  {trialReasons(currentValuation, zh).length ? <li><strong>{zh ? "仅试算，不判断贵贱：" : "Trial only: "}</strong>{trialReasons(currentValuation, zh).join("；")}</li> : null}
+                  {trialReasons(currentValuation, zh).length && valuationGrounding(currentValuation, zh).range ? <li><strong>{zh ? "仅试算，不判断贵贱：" : "Trial only: "}</strong>{trialReasons(currentValuation, zh).join(zh ? "；" : " · ")}</li> : null}
                   <li>
                     {groundedRange(currentValuation, zh)}
                   </li>
@@ -749,7 +775,7 @@ function filingWithoutTerms(data: CompanyWorkspace, valuation?: ValuationOutputD
 
 function scopeNote(zh: boolean) {
   return zh ? "当前仅核对披露数据。缺少可核实的投前报价，不推算本轮交易倍数或入场股比。"
-    : "Disclosure review only. No substantiated pre-money ask for a transaction multiple or entry stake.";
+    : "No supported pre-money valuation is available. The memo excludes entry multiples and ownership estimates.";
 }
 
 function memoFacts(data: CompanyWorkspace, zh: boolean) {

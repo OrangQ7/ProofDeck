@@ -74,7 +74,7 @@ export interface CompsInputs {
 }
 
 export interface ValuationModelInput {
-  modelWarning?: "currency_changed" | "invalid_snapshot";
+  modelWarning?: "currency_changed" | "invalid_snapshot" | "oversized_cheque";
   currency: string;
   stage: string;
   /** Founder's asking Pre-Money Valuation (currency millions) */
@@ -154,7 +154,7 @@ export interface ValuationModelOutput {
     expectedExitValue: number;
     retentionFactor: number;
     impliedPostMoney: number;
-    impliedPreMoney: number;
+    impliedPreMoney: number | null;
     impliedPreMoneyLow: number;
     impliedPreMoneyHigh: number;
     requiredOwnershipPct: number | null;
@@ -164,7 +164,7 @@ export interface ValuationModelOutput {
     probabilityNormalized: boolean;
     expectedExitValue: number;
     impliedPostMoney: number;
-    impliedPreMoney: number;
+    impliedPreMoney: number | null;
     impliedPreMoneyLow: number;
     impliedPreMoneyHigh: number;
     breakdown: Array<{
@@ -263,12 +263,12 @@ export function computeFailureAdjustedDiscountRate(baseDiscountRate: number, ann
 
 export function normalizeStageKey(stage: string): string {
   const s = stage.toLowerCase().replace(/[\s-]+/g, "_");
-  if (s.includes("pre_seed") || s.includes("preseed") || s.includes("angel")) return "pre_seed";
-  if (s.includes("pre_a")) return "pre_a";
+  if (s.includes("pre_seed") || s.includes("preseed") || s.includes("angel") || s.includes("天使")) return "pre_seed";
+  if (s.includes("pre_a") || s.includes("pre_series_a") || s.includes("prea")) return "pre_a";
   if (s.includes("seed")) return "seed";
   if (s.includes("series_b") || s.includes("b轮") || s === "b") return "series_b";
   if (s.includes("series_a") || s.includes("a轮") || s === "a") return "series_a";
-  if (s.includes("growth") || s.includes("series_c") || s.includes("c轮")) return "growth";
+  if (s.includes("growth") || /(?:series_?[c-z](?:\b|_)|[c-z]轮|^[c-z]$)/i.test(s)) return "growth";
   return "seed";
 }
 
@@ -354,6 +354,10 @@ export function buildDefaultValuationInput(params: {
 export function validValuationAssumptions(input: ValuationModelInput): boolean {
   const within = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max;
   const money = (n: number) => within(n, 0, 1e9);
+  const raise = input.roundRaiseAmount ?? input.investmentAmount;
+  if (!money(input.askingPreMoney) || input.askingPreMoney <= 0 ||
+      !money(input.investmentAmount) || input.investmentAmount <= 0 ||
+      !money(raise) || raise < input.investmentAmount) return false;
   const v = input.vcm;
   const c = input.comps;
   if (!money(input.stageMedianPreMoney) || input.stageMedianPreMoney < 0.1
@@ -374,6 +378,14 @@ export function validValuationAssumptions(input: ValuationModelInput): boolean {
 }
 
 export function evaluateValuationModel(input: ValuationModelInput): ValuationModelOutput {
+  if (!Number.isFinite(input.askingPreMoney) || input.askingPreMoney <= 0 ||
+      !Number.isFinite(input.investmentAmount) || input.investmentAmount <= 0 ||
+      (input.roundRaiseAmount !== undefined && (!Number.isFinite(input.roundRaiseAmount) ||
+      input.roundRaiseAmount < input.investmentAmount))) throw new Error("vc_transaction_amounts_invalid");
+  if (!Array.isArray(input.scenarios) || !input.scenarios.length ||
+    input.scenarios.some(s => !Number.isFinite(s.probability) || s.probability < 0 || s.probability > 1) ||
+    Math.abs(input.scenarios.reduce((sum, s) => sum + s.probability, 0) - 1) > 1e-8)
+    throw new Error("vc_scenario_probabilities_invalid");
   const currency = input.currency || "USD";
   const askingPreMoney = Math.max(0, Number(input.askingPreMoney) || 0);
   const investmentAmount = Math.max(0, Number(input.investmentAmount) || 0);
@@ -392,7 +404,7 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
     const rawWeightSum = input.scorecardDimensions.reduce((acc, d) => acc + Math.max(0, d.weight), 0) || 1;
     dimensions = input.scorecardDimensions.map((d) => {
       const w = Math.max(0, d.weight) / rawWeightSum;
-      const mult = round2(scoreToMultiplier(d.score));
+      const mult = scoreToMultiplier(d.score);
       return {
         dimensionKey: d.dimensionKey,
         label: d.label,
@@ -401,10 +413,10 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
         multiplier: mult,
       };
     });
-    overallMultiplier = round2(dimensions.reduce((acc, d) => acc + d.weight * d.multiplier, 0));
+    overallMultiplier = dimensions.reduce((acc, d) => acc + d.weight * d.multiplier, 0);
   } else {
     const fallbackScore = input.screeningScore ?? 50;
-    overallMultiplier = round2(scoreToMultiplier(fallbackScore));
+    overallMultiplier = scoreToMultiplier(fallbackScore);
     dimensions = [
       {
         dimensionKey: "overall",
@@ -416,9 +428,9 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
     ];
   }
 
-  const scorecardMid = round2(stageMedian * overallMultiplier);
-  const scorecardLow = round2(scorecardMid * 0.85);
-  const scorecardHigh = round2(scorecardMid * 1.15);
+  const scorecardMid = stageMedian * overallMultiplier;
+  const scorecardLow = scorecardMid * 0.85;
+  const scorecardHigh = scorecardMid * 1.15;
 
   // 2. Venture Capital Method (VCM)
   const vcmIn = input.vcm;
@@ -429,16 +441,19 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
 
   const rho = computeFailureAdjustedDiscountRate(vcmIn.baseDiscountRate, vcmIn.annualFailureRate);
   const targetCcm = Math.pow(1 + rho, exitYears);
-  const expectedExitValue = round2(projectedExitMetric * exitMultiple);
-  const vcmPostMoney = round2((expectedExitValue * retention) / targetCcm);
-  const vcmPreMoney = round2(Math.max(0, vcmPostMoney - roundRaiseAmount));
+  // All values are millions. Use unrounded economic values for every decision.
+  const expectedExitValue = projectedExitMetric * exitMultiple;
+  const vcmPostMoney = expectedExitValue * retention / targetCcm;
+  const supportsRound = (post: number) => Number.isFinite(post) &&
+    post - roundRaiseAmount > Number.EPSILON * 8 * Math.max(post, roundRaiseAmount);
+  const vcmPreMoney = supportsRound(vcmPostMoney) ? vcmPostMoney - roundRaiseAmount : null;
 
   // Sensitivity band: +/- 15% exit multiple & +/- 3% annual failure rate
   const rhoLow = computeFailureAdjustedDiscountRate(vcmIn.baseDiscountRate, Math.max(0, vcmIn.annualFailureRate - 0.03));
   const rhoHigh = computeFailureAdjustedDiscountRate(vcmIn.baseDiscountRate, Math.min(0.95, vcmIn.annualFailureRate + 0.03));
-  const vcmPreHigh = round2(Math.max(0, ((expectedExitValue * 1.15 * retention) / Math.pow(1 + rhoLow, exitYears)) - roundRaiseAmount));
-  const vcmPreLow = round2(Math.max(0, ((expectedExitValue * 0.85 * retention) / Math.pow(1 + rhoHigh, exitYears)) - roundRaiseAmount));
-  const requiredOwnershipPct = vcmPostMoney > 0 ? round2((investmentAmount / vcmPostMoney) * 100) : null;
+  const vcmPreHigh = Math.max(0, ((expectedExitValue * 1.15 * retention) / Math.pow(1 + rhoLow, exitYears)) - roundRaiseAmount);
+  const vcmPreLow = Math.max(0, ((expectedExitValue * 0.85 * retention) / Math.pow(1 + rhoHigh, exitYears)) - roundRaiseAmount);
+  const requiredOwnershipPct = vcmPreMoney !== null ? investmentAmount / vcmPostMoney * 100 : null;
 
   // Reverse-Engineering Asking Price
   const ownershipAtAsk = askingPostMoney > 0 ? investmentAmount / askingPostMoney : 0;
@@ -472,19 +487,17 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
     return {
       key: s.key,
       label: s.label,
-      probability: round2(prob),
-      exitValue: round2(ev),
+      probability: prob,
+      exitValue: ev,
       exitYears: yrs,
-      futureDilution: round2(dil),
-      discountedContribution: round2(pvContribution),
+      futureDilution: dil,
+      discountedContribution: pvContribution,
     };
   });
 
-  scenExpectedExit = round2(scenExpectedExit);
-  scenPostMoney = round2(scenPostMoney);
-  const scenPreMoney = round2(Math.max(0, scenPostMoney - roundRaiseAmount));
-  const scenPreLow = round2(scenPreMoney * 0.80);
-  const scenPreHigh = round2(scenPreMoney * 1.20);
+  const scenPreMoney = supportsRound(scenPostMoney) ? scenPostMoney - roundRaiseAmount : null;
+  const scenPreLow = (scenPreMoney ?? 0) * 0.80;
+  const scenPreHigh = (scenPreMoney ?? 0) * 1.20;
 
   // 4. ICM / ECM Median & IQR Comps Valuation
   const compsIn = input.comps;
@@ -498,11 +511,11 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
 
   const minorityFactor = compsIn.isMaComps ? clamp(1 - (Number(compsIn.minorityDiscountPct) || 0), 0.3, 1) : 1;
   const illiqFactor = clamp(1 - (Number(compsIn.illiquidityDiscountPct) || 0), 0.3, 1);
-  const totalDiscountFactor = round2(minorityFactor * illiqFactor);
+  const totalDiscountFactor = minorityFactor * illiqFactor;
 
-  const effectiveP25 = round2(rawP25 * totalDiscountFactor);
-  const effectiveMedian = round2(rawMedian * totalDiscountFactor);
-  const effectiveP75 = round2(rawP75 * totalDiscountFactor);
+  const effectiveP25 = percentile(cleanPeers, 0.25) * totalDiscountFactor;
+  const effectiveMedian = percentile(cleanPeers, 0.50) * totalDiscountFactor;
+  const effectiveP75 = percentile(cleanPeers, 0.75) * totalDiscountFactor;
 
   const metricVal = Math.max(0, Number(compsIn.metricValue) || 0);
   // Multiples calculate EV. Never treat a missing bridge as zero net debt.
@@ -537,24 +550,24 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
       mid: scorecardMid,
       high: scorecardHigh,
       enabled: true,
-      note: `${overallMultiplier}x of ${stageMedian}${currency}M stage median`,
+      note: `${overallMultiplier.toFixed(4)}x of ${stageMedian}${currency}M stage median`,
     },
     {
       method: "vcm",
       label: "VC Method (VCM)",
       low: vcmPreLow,
-      mid: vcmPreMoney,
+      mid: vcmPreMoney ?? 0,
       high: vcmPreHigh,
-      enabled: expectedExitValue > 0,
+      enabled: vcmPreMoney !== null,
       note: `ρ=${round2(rho * 100)}% (${round2(targetCcm)}x CCM), ${Math.round((1 - retention) * 100)}% future dilution`,
     },
     {
       method: "scenarios",
       label: "4-Scenario Expected",
       low: scenPreLow,
-      mid: scenPreMoney,
+      mid: scenPreMoney ?? 0,
       high: scenPreHigh,
-      enabled: scenPostMoney > 0,
+      enabled: scenPreMoney !== null,
       note: `Expected exit ${scenExpectedExit}${currency}M across 4 power-law outcomes`,
     },
     {
@@ -564,7 +577,7 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
       mid: compsMid,
       high: compsHigh,
       enabled: equityComparable,
-      note: equityComparable ? `Effective ${effectiveP25}x–${effectiveP75}x (Median ${effectiveMedian}x) × ${metricVal}${currency}M ${compsIn.metricLabel} + pre-round net cash` : "Missing comparable inputs or EV-to-equity bridge",
+      note: equityComparable ? `Effective ${effectiveP25.toFixed(4)}x–${effectiveP75.toFixed(4)}x (Median ${effectiveMedian.toFixed(4)}x) × ${metricVal}${currency}M ${compsIn.metricLabel} + pre-round net cash` : "Missing comparable inputs or EV-to-equity bridge",
     },
   ];
 
@@ -577,12 +590,15 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
   let suppressed = false;
   let suppressionReason: string | null = null;
 
-  if (basisMismatchWarning) {
+  if (vcmPreMoney === null || scenPreMoney === null) {
+    suppressed = true;
+    suppressionReason = "至少一种方法的隐含投后估值不足以支持本轮融资，暂停综合估值。 / Financing infeasible under at least one method.";
+  } else if (basisMismatchWarning) {
     suppressed = true;
     suppressionReason = "可比倍数与目标指标口径不一致（LTM vs Forward），已禁止硬合成综合估值价，请先统一口径后再比较。";
-  } else if (input.transactionSources && (!usableMetric || usesDefaultPeers(cleanPeers) || !equityComparable
+  } else if (input.modelWarning || !input.transactionSources || !usableMetric || usesDefaultPeers(cleanPeers) || !equityComparable
     || !["USD", "CNY", "RMB", "GBP", "EUR", "SGD"].includes(currency)
-    || input.transactionSources.roundRaiseAmount.kind === "assumption")) {
+    || input.transactionSources.roundRaiseAmount.kind === "assumption") {
     suppressed = true;
     suppressionReason = "缺少可靠收入、同口径可比倍数、净现金或整轮募资金额，暂不合成投前估值。";
   } else if (activeBands.length < 2) {
@@ -591,11 +607,11 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
   }
 
   if (activeBands.length > 0 && !suppressed) {
-    consensusLow = round2(percentile(activeBands.map((b) => b.low).sort((a, b) => a - b), 0.5));
-    consensusMid = round2(percentile(activeBands.map((b) => b.mid).sort((a, b) => a - b), 0.5));
-    consensusHigh = round2(percentile(activeBands.map((b) => b.high).sort((a, b) => a - b), 0.5));
+    consensusLow = percentile(activeBands.map((b) => b.low).sort((a, b) => a - b), 0.5);
+    consensusMid = percentile(activeBands.map((b) => b.mid).sort((a, b) => a - b), 0.5);
+    consensusHigh = percentile(activeBands.map((b) => b.high).sort((a, b) => a - b), 0.5);
 
-    const comparableAsk = !input.transactionSources || (input.arrBasis?.kind === "verified"
+    const comparableAsk = !!input.transactionSources && (input.arrBasis?.kind === "verified"
       && !input.arrBasis.fxRate && Object.values(input.transactionSources).every((source) => source.kind === "analyst" || source.kind === "deal_check"));
     if (comparableAsk && askingPreMoney > 0 && consensusMid > 0) {
       askingDeltaPct = round2(((askingPreMoney - consensusMid) / consensusMid) * 100);
@@ -631,7 +647,7 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
       failureAdjustedDiscountRate: round2(rho * 100),
       targetCcm: round2(targetCcm),
       expectedExitValue,
-      retentionFactor: round2(retention),
+      retentionFactor: retention,
       impliedPostMoney: vcmPostMoney,
       impliedPreMoney: vcmPreMoney,
       impliedPreMoneyLow: vcmPreLow,
@@ -674,14 +690,14 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
       ownershipAtAskPct: round2(ownershipAtAsk * 100),
       dilutedOwnershipAtExitPct: round2(dilutedOwnershipAtExit * 100),
       targetMoic,
-      requiredExitValue: round2(requiredExitValue),
-      requiredExitRevenue: requiredExitRevenue == null ? null : round2(requiredExitRevenue),
+      requiredExitValue: requiredExitValue,
+      requiredExitRevenue: requiredExitRevenue == null ? null : requiredExitRevenue,
       impliedAnnualGrowthPct,
     },
     returnTheFund: input.fundSize != null && input.fundSize > 0 && dilutedOwnershipAtExit > 0
       ? {
         fundSize: input.fundSize,
-        requiredExitValue: round2(input.fundSize / dilutedOwnershipAtExit),
+        requiredExitValue: input.fundSize / dilutedOwnershipAtExit,
         fundMultipleAtExpectedExit: expectedExitValue > 0 ? round2((expectedExitValue * dilutedOwnershipAtExit) / input.fundSize) : null,
         returnsFundAtExpectedExit: expectedExitValue > 0 && expectedExitValue * dilutedOwnershipAtExit >= input.fundSize,
         basis: "gross_proceeds_vs_committed_capital",

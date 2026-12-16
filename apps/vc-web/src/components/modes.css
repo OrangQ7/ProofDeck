@@ -1,0 +1,33 @@
+.pd-modes{display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px;margin:14px 0 20px;padding:12px 16px;background:white;border:1px solid #d8e3eb;border-radius:12px;color:#213952;font-size:13px;line-height:1.55}
+.pd-modes button{display:inline-flex;justify-content:center;align-items:center;gap:7px;padding:7px 0;border:none;background:none;color:#335571;font:inherit;font-weight:600;cursor:pointer}
+.pd-modes button:disabled{cursor:default;opacity:.6}
+.pd-modes button:hover:not(:disabled){color:#007665}
+.pd-pick{display:grid;grid-template-columns:1fr 1fr;padding:4px;border-radius:10px;background:#eaf0f5;position:relative;isolation:isolate}
+.pd-pick::before{content:"";position:absolute;inset:4px 50% 4px 4px;width:calc(50% - 4px);border-radius:7px;background:#153c5c;box-shadow:0 2px 5px #12385024;z-index:-1;transition:transform .22s cubic-bezier(.2,.75,.25,1),background .18s}
+.pd-pick[data-active=ai]::before{transform:translateX(100%);background:#006b5d}
+.pd-pick[data-active=none]::before{display:none}
+.pd-pick button{padding:8px 15px;font-size:14px;transition:color .16s;white-space:nowrap}
+.pd-pick button[aria-pressed=true],.pd-pick button[aria-pressed=true]:hover:not(:disabled){color:white}
+.pd-summary{flex:1 1 250px;color:#506779;overflow-wrap:anywhere}
+.pd-modes [role=alert]{width:100%;color:#9a3328;overflow-wrap:anywhere}
+.pd-modes dialog{margin:auto;padding:0;border:none;border-radius:16px;box-shadow:0 18px 70px #1028403b;color:#163448;width:min(450px,94vw);max-height:92dvh;overflow:auto}
+.pd-modes dialog::backdrop,.pd-backup::backdrop{background:#0c253969}
+.pd-modes form{display:grid;gap:13px;padding:24px}
+.pd-modes form>div:first-child,.pd-modes footer{display:flex;justify-content:space-between;align-items:center;gap:15px}
+.pd-modes form h2{margin:0;font-size:20px}
+.pd-modes form p{margin:0;color:#55697b;font-size:13px;line-height:1.6}
+.pd-modes form label{display:grid;gap:5px;color:#24435b;font-weight:600;font-size:13px}
+.pd-modes form input,.pd-modes form select{border:1px solid #cad6df;border-radius:7px;width:100%;min-width:0;padding:9px 11px;font-size:14px;font-weight:400;background:#fff;color:#153146}
+.pd-modes footer{justify-content:flex-end}
+.pd-modes footer button[type=submit],.pd-modes footer button[type=submit]:hover:not(:disabled){background:#00695b;color:white;border-radius:7px;padding:10px 18px}
+.pd-backup{margin:auto;width:96vw;height:95dvh;max-height:95dvh;max-width:96vw;background:#fff;padding:0;border:0;border-radius:12px;color:#163448}
+.pd-backup[open]{display:flex;flex-direction:column}
+.pd-backup>div{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;gap:12px;font-size:13px;flex-wrap:wrap}
+.pd-backup button{color:#11534e;border:0;background:#ebf7f4;border-radius:6px;cursor:pointer;padding:7px 12px}
+.pd-backup iframe{flex:1;width:100%;border:0;min-height:0}
+@media(max-width:620px){.pd-modes{gap:6px 14px;padding:10px}.pd-pick{width:100%}.pd-summary{flex-basis:100%}.pd-pick button{padding:9px 5px}.pd-modes form{padding:18px}}
+@media(prefers-reduced-motion:reduce){.pd-pick::before,.pd-pick button{transition:none}}
+
+.case-cover .pd-instant {background:transparent;color:#c3f6e6;font-size:13px;font-weight:600;padding:10px 0 0;border:0;cursor:pointer}
+.case-cover .pd-instant:hover{text-decoration:underline}
+.pd-backup>div span{margin-right:auto}

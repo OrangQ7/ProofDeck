@@ -158,6 +158,7 @@ export interface ReserveScenarioResult {
   initialCapital: number;
   reserveCapital: number;
   initialCheckSize: number;
+  feasible: boolean;
   initialOwnershipPct: number;
   grossTotalValue: number;
   grossMoic: number;
@@ -698,7 +699,8 @@ function evaluateReserveScenario(
     initialCapital: Math.round(initialCapital),
     reserveCapital: Math.round(reserveCapital),
     initialCheckSize: Math.round(initialCheckSize),
-    initialOwnershipPct: round(initialOwnershipPct, 2),
+    feasible: initialCheckSize < input.avgEntryPostMoney,
+    initialOwnershipPct,
     grossTotalValue,
     grossMoic,
     netTvpi,
@@ -707,6 +709,7 @@ function evaluateReserveScenario(
 }
 
 export function simulateVcPortfolio(input: PortfolioSimulatorInput): PortfolioSimulatorOutput {
+  if (portfolioInputIssue(input)) throw new Error("invalid_portfolio_parameters");
   const p = clamp(input.outlierRate, 0, 1 - clamp(input.writeOffRate, 0, 0.95));
   const counts = [...new Set([10, 15, 20, 30, 50, 75, 100, input.portfolioCount])].sort((a, b) => a - b);
   const outlierCaptureCurve: OutlierCapturePoint[] = counts.map((n) => {
@@ -760,7 +763,7 @@ export function simulateVcPortfolio(input: PortfolioSimulatorInput): PortfolioSi
   const irrBoostBps = Math.round((withSubLineIrr - unleveredIrr) * 10_000);
   const change = (irrBoostBps > 0 ? "+" : "") + irrBoostBps;
   const subscriptionLineAlert =
-    subMonths > 0
+    currentScenario.feasible && subMonths > 0
       ? {
           severity: subMonths >= 6 ? ("warning" as const) : ("info" as const),
           estimatedIrrBoostBps: irrBoostBps,

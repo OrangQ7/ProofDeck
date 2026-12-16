@@ -1,0 +1,11 @@
+**
+!package.json
+!package-lock.json
+!.npmrc
+!apps/
+!apps/**
+!examples/
+!examples/**
+!web.mjs
+!LICENSE
+!NOTICE

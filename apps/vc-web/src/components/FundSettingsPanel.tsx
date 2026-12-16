@@ -1,3 +1,4 @@
+import { webTrial } from "../case-mode";
 import { CheckCircle2, Cpu, KeyRound, Layers, Save, Sliders } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -11,7 +12,7 @@ type SettingsTab = "runtime" | "mandate" | "rubric";
 const csvList = (value: string) => value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
 
 export function FundSettingsPanel({ locale }: { locale: Locale }) {
-  const [tab, setTab] = useState<SettingsTab>("runtime");
+  const [tab, setTab] = useState<SettingsTab>(webTrial ? "mandate" : "runtime");
   const [settings, setSettings] = useState<FundSettingsDto | null>(null);
   const [fund, setFund] = useState<FundSettingsDto["fund"] | null>(null);
   const [selectedRubricId, setSelectedRubricId] = useState<string | null>(null);
@@ -53,15 +54,15 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
     setMsg(null);
     try {
       const saved = await vcApi.saveRuntimeConfig({
-        provider: runtime.provider,
+        revision:runtime.revision, provider: runtime.provider,
         ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
         baseUrl: runtime.baseUrl,
         model: runtime.model,
         pdfVisionMode: runtime.pdfVisionMode,
       });
-      setRuntime(saved);
+      setRuntime(saved); window.dispatchEvent(new Event("pd-runtime"));
       setApiKeyInput("");
-      setMsg(locale === "zh" ? `模型已热更新为 ${saved.model}（PDF 多模态：${saved.pdfVisionMode}）。` : `Runtime updated to ${saved.model}.`);
+      setMsg(locale === "zh" ? `已应用（尚未验证连接） ${saved.model}（PDF 多模态：${saved.pdfVisionMode}）。` : `Applied, connection untested · ${saved.model}.`);
     } catch (err) {
       setMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -162,9 +163,9 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
     <div>
       <header className="page-head">
         <div>
-          <h1 className="page-title">{locale === "zh" ? "基金与模型设置" : "Fund & Model Settings"}</h1>
+          <h1 className="page-title">{locale === "zh" ? "基金设置" : "Fund settings"}</h1>
           <div className="ws-sub">
-            {locale === "zh"
+            {webTrial ? (locale==="zh"?"按基金策略和评分标准核对材料。此版本仅使用规则抽取。":"Review the fund mandate and screening criteria. This trial uses rules only.") : locale === "zh"
               ? "在线配置大模型 API、PDF 多模态图表解析、基金硬红线与分阶段评分权重。"
               : "Configure AI models, multimodal PDF parsing, fund mandate, and versioned rubrics."}
           </div>
@@ -174,10 +175,10 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
       {msg ? <div className="status-toast">{msg}</div> : null}
 
       <nav className="ws-tabs" role="tablist">
-        <button type="button" className={`ws-tab ${tab === "runtime" ? "is-active" : ""}`} onClick={() => setTab("runtime")}>
+{!webTrial &&         <button type="button" className={`ws-tab ${tab === "runtime" ? "is-active" : ""}`} onClick={() => setTab("runtime")}>
           <Cpu size={14} style={{ marginRight: 6, verticalAlign: -2 }} />
           {locale === "zh" ? "模型与 PDF 视觉配置" : "AI Model & PDF Vision"}
-        </button>
+        </button>}
         <button type="button" className={`ws-tab ${tab === "mandate" ? "is-active" : ""}`} onClick={() => setTab("mandate")}>
           <Sliders size={14} style={{ marginRight: 6, verticalAlign: -2 }} />
           {locale === "zh" ? "基金策略与硬红线" : "Fund Mandate"}
@@ -199,10 +200,11 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
                 {locale === "zh" ? "已配置 Key" : "API Key set"}
               </span>
             ) : (
-              <span className="pill pill-watch">{locale === "zh" ? "未配置 Key（离线模式）" : "No API Key"}</span>
+              <span className="pill pill-watch">{runtime.pausedModel ? (locale==="zh"?"AI 已暂停 · 保存离线配置会清除密钥":"AI paused · Save local to clear key") : (locale === "zh" ? "未配置 Key（离线模式）" : "No API Key")}</span>
             )}
           </div>
 
+          <p style={{lineHeight:1.65,fontSize:14}}>{locale==="zh"?"选用模型后，项目库导入会先逐份识别，再按公司和轮次分组。确认发送后，正文将交给所选服务，费用由你的 API 账户承担。切回本地并保存可清除密钥。":"AI reviews each file before grouping by company and round. Confirm before sending text to your provider. Your API account is billed. Apply Local to clear your key."}</p>
           <div className="form-grid" style={{ marginTop: 0 }}>
             <div className="form-field">
               <label>{locale === "zh" ? "模型供应商" : "Provider"}</label>
@@ -210,17 +212,18 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
                 value={runtime.provider}
                 onChange={(e) => {
                   const provider = e.target.value as RuntimeConfigDto["provider"];
+                  setApiKeyInput("");setMsg(null);
                   setRuntime({
                     ...runtime,
                     provider,
-                    baseUrl: provider === "openai" ? (runtime.baseUrl || "https://api.openai.com/v1") : provider === "anthropic" ? "" : "",
+                    hasApiKey:false,pdfVisionMode:"off",baseUrl: provider === "openai" ? "https://api.openai.com/v1" : provider === "anthropic" ? "https://api.anthropic.com" : "",
                     model: provider === "openai" ? "gpt-6.1-terra" : provider === "anthropic" ? "claude-sonnet-4-6" : "local-evidence-constrained-v1",
                   });
                 }}
               >
-                <option value="openai">OpenAI / 兼容 API（推荐）</option>
+                <option value="openai">{locale === "zh" ? "OpenAI / 兼容 API（推荐）" : "OpenAI or compatible API"}</option>
                 <option value="anthropic">Anthropic Claude API</option>
-                <option value="local">Local（仅流程测试，不打真实分）</option>
+                <option value="local">{locale === "zh" ? "Local（仅流程测试，不打真实分）" : "Local evidence review · no model scoring"}</option>
               </select>
             </div>
 
@@ -242,7 +245,7 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
                 <div className="form-field full">
                   <label>
                     <KeyRound size={12} style={{ marginRight: 5, verticalAlign: -1 }} aria-hidden="true" />
-                    {locale === "zh" ? "API Key（本地保存，留空则保持当前 Key）" : "API Key (stored locally; leave blank to keep current)"}
+                    {locale === "zh" ? "API Key（仅本次运行，切换服务请重新输入）" : "API key · held in memory until shutdown"}
                   </label>
                   <input
                     type="password"
@@ -250,7 +253,7 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
                     autoComplete="off"
                     value={apiKeyInput}
                     onChange={(e) => setApiKeyInput(e.target.value)}
-                    placeholder={runtime.hasApiKey ? "••••••••••••••••（已保存，输入新 Key 可覆盖）" : "sk-…"}
+                    placeholder={runtime.hasApiKey ? (locale === "zh" ? "••••••••••••••••（本次运行有效，可替换）" : "Active for this session") : "sk-…"}
                   />
                 </div>
                 <div className="form-field full">
@@ -260,7 +263,7 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
                     spellCheck={false}
                     autoComplete="off"
                     value={runtime.baseUrl}
-                    onChange={(e) => setRuntime({ ...runtime, baseUrl: e.target.value })}
+                    onChange={(e) => {setRuntime({ ...runtime, hasApiKey:false, baseUrl: e.target.value });setMsg(null)}}
                     placeholder="https://api.openai.com/v1"
                   />
                 </div>
@@ -270,7 +273,7 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
             <div className="form-field full">
               <label>{locale === "zh" ? "PDF 多模态图表解析模式" : "Multimodal PDF Chart Vision"}</label>
               <select
-                value={runtime.pdfVisionMode}
+                disabled={runtime.provider==="local"} value={runtime.pdfVisionMode}
                 onChange={(e) => setRuntime({ ...runtime, pdfVisionMode: e.target.value as RuntimeConfigDto["pdfVisionMode"] })}
               >
                 <option value="auto">{locale === "zh" ? "Auto（推荐）：仅对图表页/扫描页调用视觉解析，省钱提速" : "Auto (recommended): Vision on sparse/chart pages only"}</option>
@@ -306,15 +309,15 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
               />
             </div>
             <div className="form-field">
-              <label>{locale === "zh" ? "单笔下限" : "Check size min"} ({fund.baseCurrency})</label>
+              <label>{locale === "zh" ? "单笔下限" : "Minimum cheque"} ({fund.baseCurrency})</label>
               <input type="number" value={fund.checkSizeMin ?? ""} onChange={(e) => setFund({ ...fund, checkSizeMin: e.target.value ? Number(e.target.value) : null })} />
             </div>
             <div className="form-field">
-              <label>{locale === "zh" ? "单笔上限" : "Check size max"} ({fund.baseCurrency})</label>
+              <label>{locale === "zh" ? "单笔上限" : "Maximum cheque"} ({fund.baseCurrency})</label>
               <input type="number" value={fund.checkSizeMax ?? ""} onChange={(e) => setFund({ ...fund, checkSizeMax: e.target.value ? Number(e.target.value) : null })} />
             </div>
             <div className="form-field">
-              <label>{locale === "zh" ? "默认拟投金额" : "Default check size"}</label>
+              <label>{locale === "zh" ? "默认拟投金额" : "Default cheque"}</label>
               <input type="number" value={fund.defaultCheckSize ?? ""} onChange={(e) => setFund({ ...fund, defaultCheckSize: e.target.value ? Number(e.target.value) : null })} />
             </div>
             <div className="form-field">

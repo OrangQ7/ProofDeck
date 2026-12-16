@@ -31,7 +31,7 @@ export function arrBasisLabel(basis: ArrBasisDto | undefined, zh: boolean, opts?
   }
   if (basis.kind === "fx_missing") {
     const figure = formatNativeMoney(basis.originalAmount ?? 0, basis.originalCurrency, zh);
-    return zh ? `缺汇率：材料披露 ${figure}，暂未折算为基金币种；请在「估值」页填写汇率` : `No exchange rate: materials state ${figure}; enter FX rate in Valuation to convert`;
+    return zh ? `缺汇率：材料披露 ${figure}，暂未折算为基金币种；请在「估值」页填写汇率` : `The source reports ${figure}. Enter an exchange rate in Valuation to convert it.`;
   }
   if (basis.kind === "analyst") return zh ? "分析师手动输入" : "Entered by analyst";
   const metric = basis.metric === "mrr" ? "MRR × 12" : basis.metric === "revenue" ? (zh ? "营业收入" : "Revenue") : "ARR";
@@ -85,22 +85,22 @@ export function valuationGrounding(output: ValuationOutputDto | null | undefined
   const ask = validCurrency && positive(output.askingPreMoney) && (askKind === "company_stated" || askKind === "analyst");
   const missing: string[] = [];
   if (!validCurrency) missing.push(zh ? "基金币种缺失或暂不支持，请在基金设置核对" : "Review the missing or unsupported currency in fund settings");
-  if (!kind || kind === "assumption" || (!positive(output.currentArr) && kind !== "fx_missing" && kind !== "unverified_conflict")) missing.push(zh ? "未取得可用于估值的 ARR 或全年营收" : "no usable ARR or annual revenue for valuation");
+  if (!kind || kind === "assumption" || (!positive(output.currentArr) && kind !== "fx_missing" && kind !== "unverified_conflict")) missing.push(zh ? "未取得可用于估值的 ARR 或全年营收" : "confirm annual recurring revenue or annual turnover");
   if (kind !== "fx_missing" && !conversionSafe) missing.push(zh ? "历史汇率与收入币种不匹配，请重新填写" : "The recorded FX pair does not match the revenue currency");
   if (kind === "fx_missing") missing.push(zh ? "收入币种与基金币种不同，还没填汇率" : "no exchange rate for the revenue currency");
-  if (kind === "unverified_conflict") missing.push(zh ? "ARR / 收入在材料间有冲突，尚未核实" : "ARR / revenue conflicts across materials");
-  if (!raiseGrounded(output)) missing.push(zh ? "整轮募资金额待核对" : "total raise is missing or smaller than the cheque");
+  if (kind === "unverified_conflict") missing.push(zh ? "ARR / 收入在材料间有冲突，尚未核实" : "reconcile the conflicting revenue figures");
+  if (!raiseGrounded(output)) missing.push(zh ? "整轮募资金额待核对" : "check the round size and proposed investment in the model currency");
   if (output.comps?.enabled !== true || output.comps.peerCount < 2) missing.push(zh ? "缺少有效可比倍数" : "insufficient comparable multiples");
   else if (output.comps.basisMismatchWarning) missing.push(zh ? "可比倍数与目标指标的期间不一致" : "peer and company periods differ");
-  else if (output.comps.equityComparable !== true) missing.push(zh ? "需填融资前净现金，将企业价值折算为股权价值" : "pre-round net cash is needed to bridge EV to equity");
-  if (output.peersAssumed !== false) missing.push(zh ? "可比公司倍数仍为默认值" : "comparable multiples are model defaults");
+  else if (output.comps.equityComparable !== true) missing.push(zh ? "需填融资前净现金，将企业价值折算为股权价值" : "confirm pre-round net cash");
+  if (output.peersAssumed !== false) missing.push(zh ? "可比公司倍数仍为默认值" : "replace the default multiples with comparable company data");
   const consensus = output.consensus;
   if (!missing.length && (!consensus || consensus.suppressed || !positive(consensus.mid)
     || !Number.isFinite(consensus.low) || !Number.isFinite(consensus.high) || consensus.low > consensus.mid || consensus.mid > consensus.high)) {
     missing.push(zh ? "综合估值依据不足，请核对模型输入" : "insufficient data for a valid range");
   }
   const range = arr && missing.length === 0;
-  if (!ask) missing.push(zh ? "材料没有给出本轮投前报价" : "no pre-money ask in the materials");
+  if (!ask) missing.push(zh ? "材料没有给出本轮投前报价" : "no usable pre-money ask in the model currency");
   return { arr, ask, range, missing };
 }
 
@@ -133,13 +133,13 @@ export function chequeText(output: ValuationOutputDto, zh: boolean): string {
 export function arrLine(output: ValuationOutputDto, zh: boolean, opts?: { publicFiling?: boolean }): string {
   const metricName = output.arrBasis?.metric === "revenue" ? (zh ? "营业收入" : "Revenue") : "ARR";
   if (!supportedCurrency(output.currency)) return zh ? "基金币种缺失或暂不支持，未折算收入" : "Revenue unavailable in this fund currency";
-  if (output.arrBasis?.kind === "unverified_conflict") return zh ? `${metricName}：材料间有冲突，尚未核实，不填数字` : `${metricName}: sources conflict and are unverified; no figure used`;
+  if (output.arrBasis?.kind === "unverified_conflict") return zh ? `${metricName}：材料间有冲突，尚未核实，不填数字` : `${metricName} figures conflict. No single figure has been adopted.`;
   if (valuationGrounding(output, zh).arr) return `${metricName} ${output.currency} ${millions(output.currentArr!)}M · ${arrBasisLabel(output.arrBasis, zh, opts)}`;
   if (output.arrBasis?.originalCurrency && output.arrBasis.kind !== "fx_missing" && positive(output.currentArr)) {
     return zh ? "收入汇率口径待核对，未采用折算金额" : "The exchange rate requires review. Converted revenue withheld.";
   }
   if (output.arrBasis?.kind === "fx_missing") return `${metricName} · ${arrBasisLabel(output.arrBasis, zh, opts)}`;
-  return zh ? `${metricName}：材料未给出` : `${metricName}: not in the materials`;
+  return zh ? `${metricName}：材料未给出` : `No supported ${metricName} figure is available for the model.`;
 }
 
 /** Transaction line that never states a default pre-money or a default cheque as if it were the deal's. */
@@ -159,8 +159,14 @@ function partialTransaction(output: ValuationOutputDto, zh: boolean): string {
 /** Model range line, or the reason no range is shown. */
 export function groundedRange(output: ValuationOutputDto, zh: boolean): string {
   const g = valuationGrounding(output, zh);
-  if (!g.range) return `${zh ? "缺依据，不出估值" : "No valuation without evidence"}：${g.missing.filter((m) => !/报价|ask/.test(m)).join(zh ? "；" : "; ")}`;
+  if (!g.range) {
+    const reasons = g.missing.filter((m) => !/报价|ask/.test(m));
+    if (zh) return "缺依据，不出估值：" + reasons.join("；");
+    return "Valuation range withheld. " + reasons.map(reason => reason[0]!.toUpperCase() + reason.slice(1) + ".").join(" ");
+  }
   if (output.consensus.suppressed) return output.consensus.suppressionReason ?? (zh ? "口径不一致，未合成综合价" : "Consensus suppressed");
   const trial = trialReasons(output, zh).length > 0;
-  return `${zh ? (trial ? "模型试算区间" : "模型估值区间") : trial ? "Trial model range" : "Model range"}：${output.currency} ${output.consensus.low}M – ${output.consensus.high}M（${zh ? "中位" : "Mid"} ${output.consensus.mid}M）`;
+  const bounds = `${output.currency} ${Number(output.consensus.low.toFixed(6))}M – ${Number(output.consensus.high.toFixed(6))}M`;
+  return zh ? `${trial ? "模型试算区间" : "模型估值区间"}：${bounds}（中位 ${Number(output.consensus.mid.toFixed(6))}M）`
+    : `${trial ? "Illustrative range" : "Model range"} ${bounds} (midpoint ${Number(output.consensus.mid.toFixed(6))}M)`;
 }

@@ -17,6 +17,8 @@ export type EsopTiming = "pre_money" | "post_money";
 export type LiquidationSeniority = "senior" | "pari_passu";
 
 export interface SafeNoteInput {
+  /** Legacy contracts use a pre-money cap. Only a single instrument is modelled. */
+  capBasis?: "pre_money" | "post_money";
   amount: number;
   valuationCap: number | null;
   discountPct: number;
@@ -203,6 +205,9 @@ export function validateWaterfallInput(input: WaterfallModelInput): void {
       !bounded(input.priorLiquidationStack) || !["senior", "pari_passu"].includes(input.seniority) ||
       typeof input.participating !== "boolean") throw new Error("vc_invalid_waterfall_terms");
   if (input.safeNote !== null && (!input.safeNote || !positive(input.safeNote.amount) ||
+      (input.safeNote.capBasis !== undefined && !["pre_money","post_money"].includes(input.safeNote.capBasis)) ||
+      (input.safeNote.capBasis === "post_money" && (input.safeNote.valuationCap == null ||
+        input.safeNote.valuationCap <= input.safeNote.amount)) ||
       (input.safeNote.valuationCap !== null && !positive(input.safeNote.valuationCap)) ||
       !bounded(input.safeNote.discountPct, 0.6))) throw new Error("vc_invalid_waterfall_safe");
   for (const rounds of [input.futureRounds, ...(input.localFutureRounds !== undefined ? [input.localFutureRounds] : [])]) {
@@ -235,9 +240,12 @@ export function evaluateWaterfallModel(input: WaterfallModelInput): WaterfallMod
   if (input.safeNote && input.safeNote.amount > 0) {
     const discVal = preMoney * (1 - clamp(input.safeNote.discountPct || 0, 0, 0.6));
     const capVal = input.safeNote.valuationCap && input.safeNote.valuationCap > 0 ? input.safeNote.valuationCap : Infinity;
-    safeConversionVal = Math.min(discVal, capVal);
-    // SAFE converts immediately prior to new round at safeConversionVal
-    const safePreFrac = input.safeNote.amount / (safeConversionVal + input.safeNote.amount);
+    // Convert a post-money cap to the equivalent pre-money basis before
+    // comparing to the discounted round price. Assumes one instrument only.
+    const amount = input.safeNote.amount;
+    const capPre = input.safeNote.capBasis === "post_money" ? capVal - amount : capVal;
+    safeConversionVal = Math.min(discVal, capPre);
+    const safePreFrac = amount / (safeConversionVal + amount);
     safePostFrac = safePreFrac * (preMoney / postMoney);
   }
 

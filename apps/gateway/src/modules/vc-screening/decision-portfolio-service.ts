@@ -318,6 +318,7 @@ export class VcDecisionPortfolioService {
     const merged: PortfolioSimulatorInput = { ...current.input, ...patch };
     const issue = portfolioInputIssue(merged);
     if (issue) throw new Error("invalid_portfolio_" + issue);
+    if (!simulateVcPortfolio(merged).currentScenario.feasible) throw new Error("invalid_portfolio_ownership");
     this.sqlite
       .prepare(
         `INSERT INTO vc_fund_portfolio_sim (profile_id, sim_input_json, updated_at)

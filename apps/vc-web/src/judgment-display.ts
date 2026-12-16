@@ -1,5 +1,19 @@
-import { focusQuote, formatFigure, sourceLabel } from "./text";
-import type { DdWorkflowDto, JudgmentIcImpact, JudgmentNoteDto, JudgmentPriceImpact, JudgmentStatus, JudgmentSubjectDto } from "./api";
+import { focusQuote, formatFigure, sourceLabel, metricLabel } from "./text";
+import { conflictValues, rawConflictValue } from "../../shared/conflict-values";
+import type { ClaimConflict, DdWorkflowDto, JudgmentIcImpact, JudgmentNoteDto, JudgmentPriceImpact, JudgmentStatus, JudgmentSubjectDto } from "./api";
+
+export function comparedFigures(values: string[], zh: boolean, separator = " vs "): string {
+  return conflictValues(values, raw => formatFigure(raw, zh), separator);
+}
+
+export function conflictSummary(conflict: ClaimConflict, zh: boolean, withSources = false, separator = " vs "): string {
+  const { members, metricKey } = conflict;
+  const values = members.map(m => m.normalizedValueNumeric == null ? m.claimText : rawConflictValue(m));
+  return conflictValues(values, raw => {
+    const suffix = !zh || !raw.endsWith(" count") ? "" : metricKey === "headcount" ? " 人" : metricKey === "customer_count" ? " 家" : "";
+    return formatFigure(raw, zh) + suffix;
+  }, separator, withSources ? members.map(m => m.evidence.map(e => e.materialTitle)) : undefined);
+}
 
 const METRIC_LABELS_ZH: Record<string, string> = {
   customer_count: "客户数",
@@ -21,6 +35,27 @@ const METRIC_LABELS_ZH: Record<string, string> = {
 export function humanizeRiskText(raw: string, zh: boolean): string {
   let text = raw.trim();
   if (!text) return text;
+  if (!zh) {
+    // These are the original generated labels persisted in the risk register.
+    // Leave free-form analyst notes and source quotations untouched.
+    const title = /^数据冲突：([^（]+)(?:（([^）]+)）)?$/u.exec(text);
+    if (title) {
+      const key = Object.keys(METRIC_LABELS_ZH).find(k => METRIC_LABELS_ZH[k] === title[1])
+        ?? (title[1] === "付费客户数" ? "customer_count" : title[1]);
+      return "Conflicting figures for " + metricLabel(key, false) + (title[2] ? " (" + title[2] + ")" : "");
+    }
+    const detail = /^材料列示的数值不同：(.+?)。(.+)$/u.exec(text);
+    if (detail) {
+      const values = detail[1]!.replaceAll("/年","/yr").replaceAll("/月","/mo")
+        .replace(/([\d.]+) 亿元/g, "CNY $1 × 100m").replace(/([\d.]+) 万元/g, "CNY $1 × 10,000");
+      if (detail[2] === "先核对统计口径、期间与原始凭证。")
+        return values + ". Check reporting dates, definitions and underlying records.";
+      if (detail[2] === "核对合同与订阅明细，区分经常性订阅和一次性实施服务。一次性费用不计入 ARR。")
+        return values + ". Reconcile contracts with active subscriptions and exclude one-off implementation fees from ARR.";
+    }
+    if (text === "本轮资金不足以覆盖到下一个里程碑") return "Insufficient funding to reach the next milestone";
+    if (text === "融资后跑道偏紧") return "Limited cash runway after the round";
+  }
   if (zh) {
     text = text
       .replace(/不可调和的数据冲突[:：]?\s*/g, "数据口径冲突：")
@@ -59,8 +94,9 @@ export const priceImpactLabel = (s: JudgmentPriceImpact, zh: boolean) =>
 
 export function subjectTitle(subject: JudgmentSubjectDto, zh: boolean): string {
   const raw = (subject.metricKey ?? subject.key).toLowerCase();
-  const metric = zh ? (METRIC_LABELS_ZH[raw] ?? raw.toUpperCase()) : raw.toUpperCase();
-  return subject.periodLabel ? `${metric}（${subject.periodLabel}）` : metric;
+  const metric = zh ? (METRIC_LABELS_ZH[raw] ?? raw.toUpperCase()) : metricLabel(raw, false);
+  if (!subject.periodLabel || subject.periodLabel === "unspecified") return metric;
+  return zh ? `${metric}（${subject.periodLabel}）` : `${metric} (${subject.periodLabel})`;
 }
 
 /** The analyst's verified figure for an open conflict, if the latest record verifies one. The gate is separate and stays as it is. */
@@ -81,16 +117,29 @@ export function sourceLines(subject: JudgmentSubjectDto, zh: boolean, quoteMax =
   return subject.sources.map((s) => `${formatFigure(s.value, zh)} · ${sourceLabel(s.materialTitle ?? (zh ? "未知材料" : "unknown"), s.location, zh)} · “${focusQuote(s.quote, s.value, quoteMax)}”`);
 }
 
+const londonTime = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+  timeZone: "Europe/London", timeZoneName: "short",
+});
+
+export function reviewTime(timestamp: string, zh: boolean): string {
+  const date = new Date(timestamp);
+  if (zh || !Number.isFinite(date.getTime())) return timestamp.slice(0, 16).replace("T", " ") + (timestamp.endsWith("Z") ? " UTC" : "");
+  return londonTime.format(date);
+}
+
 export function noteSummary(note: JudgmentNoteDto | null, zh: boolean): string {
-  if (!note) return zh ? "尚无人工记录：系统不替人选数字，原口径与阻断保持不变" : "No analyst record yet: no figure is chosen, the block stands";
+  if (!note) return zh ? "尚无人工记录：系统不替人选数字，原口径与阻断保持不变" : "Awaiting review. Both figures remain on record.";
+  const author = !zh && note.author === "分析师" ? "Analyst" : note.author;
+  const time = zh ? note.createdAt.slice(0, 16).replace("T", " ") : reviewTime(note.createdAt, false);
   const lapsed = note.status === "verified" && note.evidenceWithdrawn;
   const state = lapsed
     ? (zh ? `原结论 ${note.verifiedValue} 已失效：它引用的原文已作废或被改写，需要重新核实` : `The earlier figure ${note.verifiedValue} no longer stands: the passage it cites was withdrawn. Verify again`)
     : note.status === "verified" ? settledFigure(note, zh) : judgmentStatusLabel(note.status, zh);
   const next = note.nextStep ? (zh ? ` · 下一步：${note.nextStep}` : ` · Next: ${note.nextStep}`) : "";
   // What was concluded from a withdrawn passage is history, and must not read as the current view.
-  if (lapsed) return `${state}${zh ? "。当时的记录，已不作数：" : ". Earlier record, no longer in force: "}${note.finding} · ${icImpactLabel(note.icImpact, zh)} · ${priceImpactLabel(note.priceImpact, zh)} — ${note.author} ${note.createdAt.slice(0, 16).replace("T", " ")}`;
-  return `${state} · ${note.finding} · ${icImpactLabel(note.icImpact, zh)} · ${priceImpactLabel(note.priceImpact, zh)}${next} — ${note.author} ${note.createdAt.slice(0, 16).replace("T", " ")}`;
+  if (lapsed) return `${state}${zh ? "。当时的记录，已不作数：" : ". Earlier record, no longer in force: "}${note.finding} · ${icImpactLabel(note.icImpact, zh)} · ${priceImpactLabel(note.priceImpact, zh)} — ${author} ${time}`;
+  return `${state} · ${note.finding} · ${icImpactLabel(note.icImpact, zh)} · ${priceImpactLabel(note.priceImpact, zh)}${next} — ${author} ${time}`;
 }
 
 /** Gate line plus the named blockers, shared by the IC preview, Markdown and print. */
@@ -99,10 +148,10 @@ export function gateSummary(workflow: DdWorkflowDto | null, zh: boolean): { line
   const g = workflow.riskGate;
   const line = g.gate === "blocked"
     ? (zh ? `风险闸门：阻断（${g.openCritical} 项未缓释严重风险）` : `Risk gate: blocked (${g.openCritical} critical)`)
-    : g.gate === "conditional" ? (zh ? "风险闸门：有条件" : "Risk gate: conditional") : (zh ? "风险闸门：通过" : "Risk gate: clear");
+    : g.gate === "conditional" ? (zh ? "风险闸门：有条件" : "Risk gate: conditional") : (zh ? "风险闸门：通过" : "No blockers on record");
   const blockers = [
     ...workflow.risks.filter((r) => !r.excludedFromGate && r.residualRating === "critical").map((r) => humanizeRiskText(r.title, zh)),
-    ...(workflow.unregisteredConflicts ?? []).map((c) => `${zh ? "未登记冲突：" : "Unregistered conflict: "}${/^(arr|mrr|nrr)$/i.test(c.metricKey) ? c.metricKey.toUpperCase() : humanizeRiskText(c.metricKey, zh)}${zh ? `（${c.periodLabel}）` : ` (${c.periodLabel})`}${c.values?.length ? ` ${c.values.map((v) => formatFigure(v, zh)).join(" vs ")}` : ""}`),
+    ...(workflow.unregisteredConflicts ?? []).map((c) => `${zh ? "未登记冲突：" : "Unregistered conflict: "}${metricLabel(c.metricKey, zh)}${zh ? `（${c.periodLabel}）` : ` (${c.periodLabel})`}${c.values?.length ? ` ${comparedFigures(c.values, zh)}` : ""}`),
   ];
   return { line, blockers };
 }

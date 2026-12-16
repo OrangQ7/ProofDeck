@@ -155,7 +155,8 @@ export function WaterfallDiagnosticsPanel({
   const fmtM = (n: number) => cur + Number(n.toFixed(6)) + "M";
   const axisMoney = (n: number) => cur + Number(n.toPrecision(4)) + "M";
   const sources = evidence.filter((item) => !item.disabledAt && !item.publicLead && item.evidenceType !== "analyst_note");
-  const validConversion = !draft.safeNote || draft.safeNote.amount > 0;
+  const validConversion = !draft.safeNote || (draft.safeNote.amount > 0 &&
+    (draft.safeNote.capBasis !== "post_money" || (draft.safeNote.valuationCap ?? 0) > draft.safeNote.amount));
   const readyToSave = !invalid && validConversion && (draft.termsStatus !== "verified" || termEvidenceFields.every((field) =>
     sources.some((item) => item.id === draft.termEvidence?.[field])));
   const sourceLabels = {
@@ -651,6 +652,15 @@ export function WaterfallDiagnosticsPanel({
               {draft.safeNote && (
                 <>
                   <label className="field-label">
+                    <span>{zh ? "转换估值上限口径" : "Valuation cap basis"}</span>
+                    <select value={draft.safeNote.capBasis ?? "pre_money"} onChange={e =>
+                      updateDraft({...draft, safeNote:{...draft.safeNote!,capBasis:e.target.value as "pre_money" | "post_money"}})}>
+                      <option value="pre_money">{zh ? "投前（旧记录默认）" : "Pre-money (legacy default)"}</option>
+                      <option value="post_money">{zh ? "投后 SAFE" : "Post-money SAFE"}</option>
+                    </select>
+                    <small>{zh ? "只模拟单张转换工具。请按合同复核期权池、利息、多张 SAFE 及最惠条款。" : "Single instrument only. Review pool, interest, multiple SAFEs and MFN terms separately."}</small>
+                  </label>
+                  <label className="field-label">
                     <span>{zh ? `转换本金 (${cur}M)` : `Principal (${cur}M)`}</span>
                     <input type="number" min={0} step={0.01} value={draft.safeNote.amount} onChange={(e) =>
                       updateDraft({ ...draft, safeNote: { ...draft.safeNote!, amount: Number(e.target.value) } })} />
@@ -667,7 +677,7 @@ export function WaterfallDiagnosticsPanel({
                   </label>
                 </>
               )}
-              {!validConversion && <small role="status">{zh ? "请填写大于零的转换本金。" : "Enter a principal greater than zero."}</small>}
+              {!validConversion && <small role="status">{zh ? "本金须为正，投后上限须高于本金。" : "Use a positive principal and a post-money cap above principal."}</small>}
               <label className="field-label">
                 <span>{zh ? "清算顺位" : "Liquidation seniority"}</span>
                 <select disabled={saving || loading} value={draft.seniority} onChange={(e) => updateDraft({

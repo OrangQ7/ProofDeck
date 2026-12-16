@@ -8,7 +8,17 @@
   },
   "scripts": {
     "start": "node --import tsx start.mjs",
-    "test": "node --import tsx --test tests/demo.test.mjs tests/workspace.test.mjs tests/intake.test.mjs"
+    "uk": "node --import tsx start.mjs --uk",
+    "share": "node --import tsx scripts/build-uk-share.mjs ProofDeck-Demo.html",
+    "test": "node --import tsx --test tests/demo.test.mjs tests/workspace.test.mjs tests/intake.test.mjs tests/conflict-values.test.mjs tests/uk-financial.test.mjs tests/uk-memo.test.mjs tests/uk-case.test.mjs",
+    "web": "node --import tsx web.mjs",
+    "web:build": "node --import tsx web.mjs --build",
+    "web:serve": "node --import tsx web.mjs --serve",
+    "test:ai": "node --import tsx --test tests/ai-import.test.mjs",
+    "test:web": "node --import tsx --test tests/web.test.mjs",
+    "test:finance": "node --import tsx --test tests/finance-audit.test.mjs",
+    "test:all": "node --import tsx --test --test-concurrency=3 tests/*.test.mjs",
+    "demo:cn": "node --import tsx export-cn.mjs && node bundle-cn.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.91.1",

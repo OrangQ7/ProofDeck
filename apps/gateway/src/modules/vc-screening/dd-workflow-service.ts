@@ -3,6 +3,7 @@
  * revenue quality inputs and the IC plan. Logic lives in dd-workflow-engine.ts.
  */
 import { randomUUID } from "node:crypto";
+import { rawConflictValue } from "../../../../shared/conflict-values.js";
 
 import type Database from "better-sqlite3";
 
@@ -566,7 +567,7 @@ export class VcDdWorkflowService {
       const ev = m.evidence[0];
       return {
         claimId: m.id,
-        value: m.normalizedValueNumeric == null ? null : `${new Intl.NumberFormat("en-US").format(m.normalizedValueNumeric)}${m.normalizedUnit && m.normalizedUnit !== "count" ? ` ${m.normalizedUnit}` : ""}`,
+        value: m.normalizedValueNumeric == null ? null : rawConflictValue(m).replace(/ count$/, ""),
         quote: (ev?.quotedText ?? m.claimText).replace(/\s+/g, " ").slice(0, 400),
         materialTitle: ev?.materialTitle ?? null,
         location: ev ? `${ev.locationType}:${ev.locationValue}` : null,
@@ -796,7 +797,7 @@ export class VcDdWorkflowService {
     const registered = new Set(risks.map((r) => sourceConflictId(r.sourceKey)).filter(Boolean));
     const unregisteredConflicts = comp.conflicts.filter((c) => !registered.has(c.id))
       .map((c) => ({ id: c.id, metricKey: c.metricKey, periodLabel: c.periodLabel, summary: c.summary,
-        values: c.members.map((m) => (m.normalizedValueNumeric == null ? "?" : `${new Intl.NumberFormat("en-US").format(m.normalizedValueNumeric)}${m.normalizedUnit && m.normalizedUnit !== "count" ? ` ${m.normalizedUnit}` : ""}`)) }));
+        values: c.members.map(rawConflictValue) }));
     const gate = riskGate([
       ...risks.filter((r) => !r.excludedFromGate).map((r) => r.residualRating),
       ...unregisteredConflicts.map(() => "critical" as const),
