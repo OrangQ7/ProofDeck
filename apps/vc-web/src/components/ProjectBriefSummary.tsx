@@ -12,6 +12,7 @@ import { arrBasisLabel, chequeGrounded, transactionGrounded, trialReasons, valua
 function fmtMoneyM(val: number | null | undefined, currency: string): string {
   if (val == null || !Number.isFinite(val)) return "—";
   const sym = currency === "CNY" || currency === "RMB" ? "¥" : currency === "GBP" ? "£" : currency === "EUR" ? "€" : currency === "USD" ? "$" : `${currency} `;
+  if (Math.abs(val) >= 1000) return sym + Number((val / 1000).toPrecision(4)).toLocaleString("en-US", { maximumSignificantDigits: 4 }) + "B";
   return Math.abs(val) < 0.01
     ? `${sym}${(val * 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 })}`
     : `${sym}${Number(val.toPrecision(4))}M`;
@@ -139,6 +140,11 @@ export function ProjectBriefSummary({
   const hasConsensus = grounding.range && !incomeConflict && Boolean(valuation && valuation.consensus.high > valuation.consensus.low);
   const askPre = grounding.ask && valuation ? valuation.askingPreMoney : null;
   const sourcePre = !conflictMetrics.has("valuation") && askPre == null ? data.originalTransaction?.pre : undefined;
+  // When valuation finishes loading the displayed amount may change currency.
+  // Preserve the citation to the original terms, without overriding an analyst's input.
+  const askSource = valuation?.transactionSources?.askingPreMoney;
+  const askEvidence = sourcePre?.evidenceId ?? (!conflictMetrics.has("valuation") &&
+    askSource?.kind === "company_stated" ? askSource.evidenceId : undefined);
   const sourceRound = !conflictMetrics.has("funding_raised") ? data.originalTransaction?.round : undefined;
   const reportedOnly = outOfEarlyScope && !!data.filingFacts?.length && !sourcePre && !sourceRound && askPre == null;
   const analystAsk = valuation?.transactionSources?.askingPreMoney?.kind === "analyst";
@@ -523,8 +529,8 @@ export function ProjectBriefSummary({
             </span>
           </div>
 
-          {sourcePre || sourceRound ? <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:10}}>
-            {sourcePre ? <button type="button" className="btn-secondary" onClick={()=>onInspect?.(sourcePre.evidenceId)}>{zh?"核对投前原文":"Verify ask"}</button> : null}
+          {askEvidence || sourceRound ? <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:10}}>
+            {askEvidence ? <button type="button" className="btn-secondary" onClick={()=>onInspect?.(askEvidence)}>{zh?"核对投前原文":"Verify ask"}</button> : null}
             {sourceRound ? <button type="button" className="btn-secondary" onClick={()=>onInspect?.(sourceRound.evidenceId)}>{zh?"整轮披露 ":"Reported round "}{formatNativeMoney(sourceRound.amount,sourceRound.currency,zh)}</button> : null}
           </div> : null}
           {simPre != null && effectivePre != null ? (

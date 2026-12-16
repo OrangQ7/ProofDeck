@@ -125,7 +125,12 @@ const STAGE_ZH: Record<string, string> = {
 export function stageLabel(stage: string | null | undefined, zh = true): string {
   const s = String(stage ?? "").trim();
   if (!s) return zh ? "待确认" : "Unconfirmed";
-  if (!zh) return s;
+  if (!zh) {
+    if (s === "阶段未确认") return "Unconfirmed";
+    if (s === "B 轮及以后") return "Series B or later";
+    if (s === "已上市") return "Listed";
+    return s;
+  }
   return STAGE_ZH[s.toLowerCase()] ?? s;
 }
 

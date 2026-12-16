@@ -1,28 +1,50 @@
-import { AlertCircle, X } from "lucide-react";
+import { roundLabels } from "../round-labels";
+import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { geoLabel } from "../text";
+import { geoLabel, stageLabel } from "../text";
 import { getActor } from "../actor";
-import { vcApi, type ProfilePreview } from "../api";
+import { vcApi, type DashboardDeal, type ProfilePreview } from "../api";
 import { t, type Locale } from "../i18n";
-import { confirmPdfVisionIfNeeded } from "../privacy";
-import { STAGE_LATER, STAGE_UNCONFIRMED, TEMPLATE_STAGES, hasTemplate, outsideEarlyTemplate } from "../stage-scope";
+import { companyKey, importMaterials, type ImportResult } from "../material-import";
+import { STAGE_LATER, STAGE_UNCONFIRMED, TEMPLATE_STAGES, outsideEarlyTemplate } from "../stage-scope";
 
 interface ImportModalProps {
   locale: Locale;
-  file: File | null;
+  files: File[];
+  deals: DashboardDeal[];
   preview: ProfilePreview | null;
   onClose: () => void;
-  onCreated: (dealId: string) => Promise<void>;
+  onCreated: (dealId: string, result?: ImportResult) => Promise<void>;
 }
 
-export function ImportModal({ locale, file, preview, onClose, onCreated }: ImportModalProps) {
+export function ImportModal({ locale, files, deals, preview, onClose, onCreated }: ImportModalProps) {
+  const file = files[0];
+  const zh = locale === "zh";
   const [name, setName] = useState(preview?.name ?? (file ? file.name.replace(/\.[^.]+$/, "").split(/[_\-—–|（(]/)[0].trim() : ""));
-  const profileUnread = Boolean(file) && !preview;
+  const [target, setTarget] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [position, setPosition] = useState<number | null>(null);
+  const key = companyKey(name);
+  const matches = deals.filter(d => key && companyKey(d.companyName) === key);
+  const captions = roundLabels(matches, zh);
+  const duplicate = preview?.duplicate && companyKey(preview.duplicate.name) === key ? preview.duplicate : null;
+  const companyId = matches[0]?.companyId ?? duplicate?.id;
+  const existing = matches.find(d => d.id === target);
+  const create = !companyId || target === "new";
+  const canSubmit = name.trim() && (existing || create) && (files.length < 2 || confirmed);
   // No round named in the file means "阶段未确认", never a guessed Seed.
   const [stage, setStage] = useState(preview?.stage ?? STAGE_UNCONFIRMED);
-  const [roundName, setRoundName] = useState(preview?.roundName ?? preview?.stage ?? "");
-  const stageOptions = [STAGE_UNCONFIRMED, ...TEMPLATE_STAGES, ...(preview?.stage && !hasTemplate(preview.stage) ? [preview.stage] : []), STAGE_LATER];
+  const [roundName, setRoundName] = useState(preview?.roundName ?? "");
+  const stageOptions = Array.from(new Set([
+    STAGE_UNCONFIRMED, ...TEMPLATE_STAGES, STAGE_LATER, ...Array.from("BCDEFGHIJKL", c => "Series " + c),
+    "Pre-IPO", "已上市", ...(preview?.stage ? [preview.stage] : []),
+  ]));
+  const changeStage = (next: string) => {
+    if (!roundName.trim() || roundName === stage || (stage === preview?.stage && roundName === preview?.roundName))
+      setRoundName(next === STAGE_UNCONFIRMED ? "" : next);
+    setStage(next);
+  };
   const [sector, setSector] = useState(preview?.sector ?? "");
   const [geography, setGeography] = useState(preview?.geography ?? "");
   const [checkSize, setCheckSize] = useState(
@@ -39,143 +61,164 @@ export function ImportModal({ locale, file, preview, onClose, onCreated }: Impor
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) onClose();
+      if (e.key !== "Tab") return;
+      const fields = document.querySelectorAll<HTMLElement>(".import-panel :is(button, input, select):enabled");
+      const first = fields[0], last = fields[fields.length - 1];
+      if (first && last && (e.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, onClose]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!name.trim()) return;
-    if (file && !(await confirmPdfVisionIfNeeded([file], locale))) return;
+    if (!canSubmit || busy) return;
     setBusy(true);
     setError(null);
     try {
-      // The preview found this company already: file the new round under it instead of failing on the duplicate name.
-      const reuse = preview?.duplicate && preview.duplicate.name.trim().toLowerCase() === name.trim().toLowerCase() ? preview.duplicate.id : null;
-      const created = await vcApi.createCompany({
-        ...(reuse ? { existingCompanyId: reuse } : {}),
+      const dealId = existing?.id ?? (await vcApi.createCompany({
+        ...(companyId ? { existingCompanyId: companyId } : {}),
         name: name.trim(),
-        stage: stage.trim() || STAGE_UNCONFIRMED,
+        stage,
         ...(roundName.trim() ? { roundName: roundName.trim() } : {}),
-        ...(sector.trim() ? { sector: sector.trim() } : {}),
-        ...(geography.trim() ? { geography: geography.trim() } : {}),
+        ...(!companyId && sector.trim() ? { sector: sector.trim() } : {}),
+        ...(!companyId && geography.trim() ? { geography: geography.trim() } : {}),
         ...(checkSize.trim() ? { requestedCheckSize: Number(checkSize) } : {}),
-        actor: getActor(locale === "zh"),
-      });
-      if (file) {
-        await vcApi.uploadMaterial(created.dealId, file);
-        await vcApi.analyzeClaims(created.dealId);
-        // Stages without a template, and hardware, are extract-and-check only: no scoring run.
-        if (autoScreen && !outsideEarlyTemplate({ stage, sector, roundName })) {
-          await vcApi.startScreening(created.dealId);
-        }
-      }
-      await onCreated(created.dealId);
+        actor: getActor(zh),
+      })).dealId;
+      const screen = !existing && autoScreen && !outsideEarlyTemplate({ stage, sector: matches[0]?.sector ?? sector, roundName });
+      const result = file ? await importMaterials(vcApi, dealId, files, screen, setPosition) : undefined;
+      await onCreated(dealId, result);
       onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+    } catch {
+      setError(zh ? "无法确认归档结果，请刷新项目库核对后再试。" : "Could not confirm the result. Refresh the deal list before retrying.");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="import-title" onClick={() => { if (!busy) onClose(); }}>
+      <div className="modal-panel import-panel" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h2>{file ? t(locale, "modalTitle") : t(locale, "modalManualTitle")}</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label={t(locale, "cancel")}>
+          <h2 id="import-title">{file ? t(locale, "modalTitle") : t(locale, "modalManualTitle")}</h2>
+          <button type="button" className="icon-btn" disabled={busy} onClick={onClose} aria-label={t(locale, "cancel")}>
             <X size={18} />
           </button>
         </div>
 
         <form onSubmit={(e) => void submit(e)}>
-          {file ? (
-            <div style={{ marginTop: 12, fontSize: 12.5, color: "var(--ink-secondary)" }}>
-              {file.name}
-              {preview?.roundSize
-                ? ` · ${new Intl.NumberFormat("en-US").format(preview.roundSize.amount)} ${preview.roundSize.currency === "currency_unspecified" ? "" : preview.roundSize.currency}`
-                : ""}
-            </div>
-          ) : null}
+          <fieldset className="import-fields" disabled={busy}>
+            {file && (
+              <div className="import-files">
+                <ul>{files.map((item, index) => <li key={index}>{item.name}</li>)}</ul>
+                {preview?.roundSize && (
+                  <small>{zh ? "首份材料识别的融资额（待核对） " : "First file · reported funding, to verify "}
+                    {preview.roundSize.amount.toLocaleString("en-US")} {preview.roundSize.currency === "currency_unspecified" ? (zh ? "币种未明" : "currency unknown") : preview.roundSize.currency}
+                  </small>
+                )}
+                {files.length > 1 && (
+                  <label className="checkbox-row">
+                    <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
+                    {zh ? "确认这 " + files.length + " 份材料属于同一项目" : "All " + files.length + " files belong to one deal"}
+                  </label>
+                )}
+              </div>
+            )}
 
-          {preview?.duplicate ? (
-            <div className="banner-error" style={{ marginTop: 12 }}>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <AlertCircle size={15} />
-                {t(locale, "duplicateWarn")} ({preview.duplicate.name})
-              </span>
-            </div>
-          ) : null}
-
-          <div className="form-grid">
-            <div className="form-field full">
-              <label>{t(locale, "fieldCompany")}</label>
-              <input value={name} onChange={(e) => setName(e.target.value)} autoFocus required />
-              {profileUnread ? (
-                <small className="muted-copy" style={{ display: "block", marginTop: 4, fontSize: 12, color: "var(--watch-fg)" }}>
-                  {locale === "zh" ? "没能从文件里自动识别公司信息，已按文件名预填，请核对后再创建。" : "Couldn't read company details from the file; the name is pre-filled from the file name. Please check."}
+            <div className="form-grid">
+              <div className="form-field full">
+                <label htmlFor="import-name">{t(locale, "fieldCompany")}</label>
+                <input id="import-name" value={name} onChange={(e) => { setName(e.target.value); setTarget(""); }} autoFocus required />
+              </div>
+              {companyId && (
+                <div className="form-field full import-match">
+                  <label htmlFor="import-target">{zh ? "已有同名公司，请选择归档位置" : "Company found. Choose a destination"}</label>
+                  <select id="import-target" required value={target} onChange={e => setTarget(e.target.value)}>
+                    <option value="">{zh ? "请选择项目或新轮次" : "Select a deal or a new round"}</option>
+                    {matches.map(d => (
+                      <option key={d.id} value={d.id}>
+                        {d.companyName} · {captions.get(d.id) ?? stageLabel(d.roundName || d.stage, zh)}
+                      </option>
+                    ))}
+                    <option value="new">{zh ? "为同一家公司另建轮次" : "Create another round for this company"}</option>
+                  </select>
+                  {existing && file && <small>{zh ? "只补充材料并核对数字，不改项目设置，不自动重新初筛。" : "Add files and check figures. No profile changes or automatic re-screening."}</small>}
+                  {create && <small>{zh ? "新轮次沿用公司的行业及地区，材料单独归档。" : "New round with separate files. Sector and geography are inherited."}</small>}
+                </div>
+              )}
+              {create && <>
+              <div className="form-field">
+                <label htmlFor="import-stage">{t(locale, "fieldStage")}</label>
+                <select id="import-stage" value={stage} onChange={(e) => changeStage(e.target.value)}>
+                  {stageOptions.map((option) => <option key={option} value={option}>{stageLabel(option, zh)}</option>)}
+                </select>
+                <small className="muted-copy" style={{ display: "block", marginTop: 4, fontSize: 12 }}>
+                  {locale === "zh"
+                    ? "早期评分模板适用于 Pre-seed、Seed 和 A 轮软件项目。硬件、阶段未确认及 B 轮以后仅做材料核对。"
+                    : "Scoring is for Pre-seed, Seed and Series A software. Hardware, unconfirmed and later stages are review only."}
                 </small>
-              ) : null}
+              </div>
+              <div className="form-field">
+                <label htmlFor="import-round">{t(locale, "fieldRound")}</label>
+                <input id="import-round" value={roundName === stage ? stageLabel(stage, zh) : roundName} onChange={(e) => setRoundName(e.target.value)} />
+              </div>
+              {!companyId && <>
+              <div className="form-field">
+                <label htmlFor="import-sector">{t(locale, "fieldSector")}</label>
+                <input id="import-sector" value={sector} onChange={(e) => setSector(e.target.value)} placeholder={locale === "zh" ? "材料没写清就留空" : "Leave blank if the file doesn't say"} />
+              </div>
+              <div className="form-field">
+                <label htmlFor="import-geo">{t(locale, "fieldGeo")}</label>
+                <input id="import-geo" value={geography === preview?.geography ? geoLabel(geography, locale === "zh") : geography}
+                  onChange={(e) => setGeography(e.target.value)} placeholder={locale === "zh" ? "中国 / 新加坡" : "China / Singapore"} />
+              </div>
+              </>}
+              <div className="form-field full">
+                <label htmlFor="import-check">{t(locale, "fieldCheckSize")} {currency}</label>
+                <input
+                  id="import-check" type="number"
+                  min="0"
+                  step="any"
+                  value={checkSize}
+                  onChange={(e) => setCheckSize(e.target.value)}
+                  placeholder={zh ? "可选，金额未定可留空" : "Optional. Leave blank if undecided."}
+                />
+                {checkSize && <small className="muted-copy">{currency} {Number(checkSize).toLocaleString("en-US", { maximumFractionDigits: 8 })}</small>}
+              </div>
+              </>}
             </div>
-            <div className="form-field">
-              <label>{t(locale, "fieldStage")}</label>
-              <select value={stage} onChange={(e) => { setStage(e.target.value); if (hasTemplate(e.target.value)) setRoundName(e.target.value); }}>
-                {stageOptions.map((option) => <option key={option} value={option}>{option}</option>)}
-              </select>
-              <small className="muted-copy" style={{ display: "block", marginTop: 4, fontSize: 12 }}>
-                {locale === "zh"
-                  ? "Pre-seed / Seed / Series A 会套早期评分模板；「阶段未确认」和 B 轮及以后只做数字抽取、原文核对和补件，不打分。"
-                  : "Pre-seed / Seed / Series A use the early-stage scoring templates. Unconfirmed and Series B+ are extract-and-check only, with no scoring."}
-              </small>
-            </div>
-            <div className="form-field">
-              <label>{t(locale, "fieldRound")}</label>
-              <input value={roundName} onChange={(e) => setRoundName(e.target.value)} />
-            </div>
-            <div className="form-field">
-              <label>{t(locale, "fieldSector")}</label>
-              <input value={sector} onChange={(e) => setSector(e.target.value)} placeholder={locale === "zh" ? "材料没写清就留空" : "Leave blank if the file doesn't say"} />
-            </div>
-            <div className="form-field">
-              <label>{t(locale, "fieldGeo")}</label>
-              <input value={geography === preview?.geography ? geoLabel(geography, locale === "zh") : geography}
-                onChange={(e) => setGeography(e.target.value)} placeholder={locale === "zh" ? "中国 / 新加坡" : "China / Singapore"} />
-            </div>
-            <div className="form-field full">
-              <label>{t(locale, "fieldCheckSize")} {currency}</label>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={checkSize}
-                onChange={(e) => setCheckSize(e.target.value)}
-                placeholder="2000000"
-              />
-              {checkSize && <small className="muted-copy">{currency} {Number(checkSize).toLocaleString("en-US", { maximumFractionDigits: 8 })}</small>}
-            </div>
-          </div>
 
-          {file && !outsideEarlyTemplate({ stage, sector, roundName }) ? (
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={autoScreen}
-                onChange={(e) => setAutoScreen(e.target.checked)}
-              />
-              {t(locale, "autoRunLabel")}
-            </label>
-          ) : null}
+            {file && create && !outsideEarlyTemplate({ stage, sector: matches[0]?.sector ?? sector, roundName }) ? (
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={autoScreen}
+                  onChange={(e) => setAutoScreen(e.target.checked)}
+                />
+                {t(locale, "autoRunLabel")}
+              </label>
+            ) : null}
 
-          {error ? <div className="banner-error">{error}</div> : null}
+          </fieldset>
+          {error ? <div role="alert" className="banner-error">{error}</div> : null}
 
           <div className="modal-foot">
             <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>
               {t(locale, "cancel")}
             </button>
-            <button type="submit" className="btn-primary" disabled={busy || !name.trim()}>
-              {busy ? t(locale, "creating") : file ? t(locale, "createAndUpload") : t(locale, "createOnly")}
+            <button type="submit" className="btn-primary" disabled={busy || !canSubmit}>
+              {busy ? position === null ? t(locale, "creating")
+                : position ? (zh ? "导入中 " : "Importing ") + position + "/" + files.length
+                : (zh ? "正在核对数字…" : "Checking figures…")
+                : !create && !existing ? (zh ? "请选择归档位置" : "Choose destination")
+                : existing ? file ? (zh ? "补充到所选项目" : "Add to selected deal") : (zh ? "打开项目" : "Open deal")
+                : file ? t(locale, "createAndUpload") : t(locale, "createOnly")}
             </button>
           </div>
         </form>

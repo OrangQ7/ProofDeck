@@ -13,6 +13,8 @@ import { DealTriageTable, type SortField } from "./components/DealTriageTable";
 import { DealWorkspace } from "./components/DealWorkspace";
 import { FundSettingsPanel } from "./components/FundSettingsPanel";
 import { FundPortfolioSimPanel } from "./components/FundPortfolioSimPanel";
+import { confirmPdfVisionIfNeeded } from "./privacy";
+import { validateMaterials, incompleteImport, type ImportResult } from "./material-import";
 import { ImportModal } from "./components/ImportModal";
 import { MemoryLedger } from "./components/MemoryLedger";
 import { AnimatedNumber, ScrollProgressBar, SlidingTabContainer, SlidingVerticalNav, SpotlightSurface } from "./components/MotionPrimitives";
@@ -59,7 +61,16 @@ export function App() {
   const [sortField, setSortField] = useState<SortField>("rank");
   const [dragging, setDragging] = useState(false);
   const [readingDeck, setReadingDeck] = useState(false);
-  const [importModal, setImportModal] = useState<{ file: File | null; preview: ProfilePreview | null } | null>(null);
+  const [importIssue, setImportIssue] = useState<string | null>(null);
+  const issueRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (importIssue) issueRef.current?.focus();
+  }, [importIssue]);
+  const [receipt, setReceipt] = useState<{ dealId: string; result: ImportResult } | null>(null);
+  useEffect(() => {
+    if (receipt && receipt.dealId !== selectedDealId) setReceipt(null);
+  }, [receipt, selectedDealId]);
+  const [importModal, setImportModal] = useState<{ files: File[]; preview: ProfilePreview | null } | null>(null);
   const [meeting, showMeeting] = useState(false);
   const [intakeOpen, setIntakeOpen] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
@@ -75,6 +86,7 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector(".import-panel")) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setShortcutsOpen(false);
@@ -116,6 +128,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector(".import-panel")) return;
       if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
@@ -144,18 +157,27 @@ export function App() {
     void loadDeals();
   }, [loadDeals]);
 
-  const handleDeckFile = async (file: File) => {
+  const handleDeckFiles = async (files: File[]) => {
+    if (!files.length || readingDeck || importModal) return;
+    const zh = locale === "zh";
+    const issue = validateMaterials(files, zh);
+    setImportIssue(issue);
+    if (issue) return;
+    const file = files[0];
     setReadingDeck(true);
-    setError(null);
     try {
+      if (!(await confirmPdfVisionIfNeeded(files, locale))) return;
       const preview = await vcApi.previewProfile(file);
-      setImportModal({ file, preview: sanitizePreview(preview, file.name) });
+      setImportModal({ files, preview: sanitizePreview(preview, file.name) });
     } catch (err) {
       if (err instanceof ApiRequestError && err.kind === "demo") {
         location.assign(locale === "zh" ? "/demo" : "/demo?lang=en");
         return;
       }
-      setImportModal({ file, preview: null });
+      const unreadable = err instanceof ApiRequestError && err.status === 422;
+      setImportIssue(file.name + (unreadable
+        ? zh ? " 无法读取。请检查文件是否损坏，或改用可复制文字的文档。未创建项目。" : " could not be read. Check the file or choose a text-based document. No deal created."
+        : zh ? " 预读未完成，请检查本地服务后重试。未创建项目。" : " could not be previewed. Check the local service and retry. No deal created."));
     } finally {
       setReadingDeck(false);
     }
@@ -347,8 +369,7 @@ export function App() {
             onDrop={(e) => {
               e.preventDefault();
               setDragging(false);
-              const dropped = e.dataTransfer.files?.[0];
-              if (dropped) void handleDeckFile(dropped);
+              void handleDeckFiles(Array.from(e.dataTransfer.files));
             }}
           >
             <header className="page-head">
@@ -356,8 +377,8 @@ export function App() {
                 <h1 className="page-title">{t(locale, "navDeals")}</h1>
                 <div className="ws-sub tabular">
                   {!loaded ? null : firstVisit ? (locale === "zh" ? "从一个案例开始，或直接导入自己的材料。" : "Try a case or start with your own documents.") : locale === "zh"
-                    ? `${counts.all} 个在看 · ${counts.priority} 个重点跟进 · ${counts.openConflicts} 项待核实冲突 · 拖入 BP 可直接新建`
-                    : `${counts.all} deals · ${counts.priority} priority · ${counts.openConflicts} open conflicts · Drop a deck anywhere to import`}
+                    ? `${counts.all} 个在看 · ${counts.priority} 个重点跟进 · ${counts.openConflicts} 项待核实冲突 · 拖入材料可建档或补件`
+                    : `${counts.all} deals · ${counts.priority} priority · ${counts.openConflicts} open conflicts · Drop files to create or update a deal`}
                 </div>
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -385,7 +406,7 @@ export function App() {
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={() => setImportModal({ file: null, preview: null })}
+                  onClick={() => setImportModal({ files: [], preview: null })}
                 >
                   <Plus size={15} />
                   {t(locale, "importBtn")}
@@ -510,14 +531,22 @@ export function App() {
               ref={fileInputRef}
               className="hidden-input"
               type="file"
+              multiple
               accept=".pdf,.pptx,.docx,.xlsx,.csv,.md,.txt"
               onChange={(e) => {
-                const chosen = e.target.files?.[0];
+                const chosen = Array.from(e.target.files ?? []);
                 e.target.value = "";
-                if (chosen) void handleDeckFile(chosen);
+                void handleDeckFiles(chosen);
               }}
             />
 
+            {importIssue ? (
+              <div className="banner-error import-issue" role="alert" tabIndex={-1} ref={issueRef}>
+                <span>{importIssue}</span>
+                <button type="button" className="btn-secondary" onClick={() => fileInputRef.current?.click()}>{locale === "zh" ? "重新选择" : "Choose again"}</button>
+                <button type="button" className="btn-ghost" onClick={() => setImportIssue(null)}>{locale === "zh" ? "关闭" : "Dismiss"}</button>
+              </div>
+            ) : null}
             {error ? (
               <div className="banner-error">
                 <span>{error}</span>
@@ -628,6 +657,7 @@ export function App() {
             locale={locale}
             dealId={selectedDeal.id}
             initialTab={initialDealTab ?? undefined}
+            initialImport={receipt?.dealId === selectedDeal.id ? receipt.result : undefined}
             onBack={() => { setInitialDealTab(null); setSelectedDeal(null); }}
             onMutated={loadDeals}
           />
@@ -647,6 +677,8 @@ export function App() {
           onClose={() => { setIntakeOpen(false); void loadDeals(); }}
           onImportedDeal={async (dealId) => {
             await loadDeals();
+            setInitialDealTab("brief");
+            setImportIssue(null);
             setSelectedDealId(dealId);
           }}
         />
@@ -655,10 +687,19 @@ export function App() {
       {importModal ? (
         <ImportModal
           locale={locale}
-          file={importModal.file}
+          files={importModal.files}
+          deals={deals}
           preview={importModal.preview}
           onClose={() => setImportModal(null)}
-          onCreated={async (dealId: string) => { await loadDeals(); setSelectedDealId(dealId); }}
+          onCreated={async (dealId, result) => {
+            await loadDeals();
+            setComparing(false);
+            setSection("deals");
+            setImportIssue(null);
+            setInitialDealTab(result && incompleteImport(result) ? "evidence" : "brief");
+            setReceipt(result ? { dealId, result } : null);
+            setSelectedDealId(dealId);
+          }}
         />
       ) : null}
 
@@ -672,8 +713,7 @@ export function App() {
           onDrop={(e) => {
             e.preventDefault();
             setDragging(false);
-            const dropped = e.dataTransfer.files?.[0];
-            if (dropped) void handleDeckFile(dropped);
+            void handleDeckFiles(Array.from(e.dataTransfer.files));
           }}
         >
           <div className="global-drop-card">
@@ -707,7 +747,7 @@ export function App() {
           setSelectedDeal(null);
           setComparing(false);
         }}
-        onNewDeal={() => setImportModal({ file: null, preview: null })}
+        onNewDeal={() => setImportModal({ files: [], preview: null })}
         onOpenIntake={() => setIntakeOpen(true)}
         onToggleLocale={() => setLocale((cur) => (cur === "zh" ? "en" : "zh"))}
       />

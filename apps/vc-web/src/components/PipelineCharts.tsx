@@ -1,3 +1,4 @@
+import { roundLabels } from "../round-labels";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { DashboardDeal } from "../api";
@@ -105,10 +106,16 @@ export function PipelineCharts({ locale, deals, onSelectDeal }: PipelineChartsPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [W, fontFamily, zh]);
 
-  const shortName = (deal: DashboardDeal) => deal.companyName.split(" ")[0]!.slice(0, 10);
+  const labelsByDeal = useMemo(() => roundLabels(deals, zh), [deals, zh]);
+  const shortName = (deal: DashboardDeal) => {
+    const suffix = labelsByDeal.get(deal.id);
+    const name = deal.companyName.split(" ")[0]!.slice(0, 10);
+    return suffix ? name + " · " + suffix.replace(/^Series /, "") : name;
+  };
+  const displayName = (d: DashboardDeal) => [d.companyName, labelsByDeal.get(d.id)].filter(Boolean).join(" · ");
   const pts = useMemo(() => scored.map((d) => ({ id: d.id, x: xOf(d.evidenceCoverage ?? 0), y: yOf(d.screeningScore ?? 0), r: R, label: shortName(d) })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scored.map((d) => `${d.id}:${d.evidenceCoverage}:${d.screeningScore}:${d.companyName}`).join("|"), W]);
+    [scored.map((d) => `${d.id}:${d.evidenceCoverage}:${d.screeningScore}:${d.companyName}`).join("|"), labelsByDeal, W]);
   const labels = useMemo(() => new Map(layoutScatterLabels(pts, {
     bounds: { x: padL + 1, y: 0, w: W - padL - 1, h: H - padB },
     measure: textMeasurer(fontFamily, LABEL_FONT),
@@ -118,7 +125,7 @@ export function PipelineCharts({ locale, deals, onSelectDeal }: PipelineChartsPr
   const groups = useMemo(() => nearbyGroups(pts), [pts]);
   const ptOf = new Map(pts.map((p) => [p.id, p]));
   const dealOf = new Map(scored.map((d) => [d.id, d]));
-  const describe = (d: DashboardDeal) => `${d.companyName} · ${d.screeningScore?.toFixed(1)} / ${Math.round(d.evidenceCoverage ?? 0)}%`;
+  const describe = (d: DashboardDeal) => `${displayName(d)} · ${d.screeningScore?.toFixed(1)} / ${Math.round(d.evidenceCoverage ?? 0)}%`;
 
   const activate = (deal: DashboardDeal, el: SVGGElement) => {
     const group = groups.get(deal.id) ?? [deal.id];
@@ -175,7 +182,9 @@ export function PipelineCharts({ locale, deals, onSelectDeal }: PipelineChartsPr
             <div className="project-coverage-list">
               {[...deals].sort((a, b) => (b.evidenceCoverage ?? -1) - (a.evidenceCoverage ?? -1)).map(d =>
                 <button type="button" key={d.id} className="project-bar" onClick={() => onSelectDeal(d)}>
-                  <strong>{d.companyName}</strong>
+                  <strong title={displayName(d)}>{d.companyName}
+                    {labelsByDeal.has(d.id) && <small className="round-caption">{labelsByDeal.get(d.id)}</small>}
+                  </strong>
                   <span className="project-track"><i style={{width: Math.max(0, Math.min(100, d.evidenceCoverage ?? 0)) + "%"}} /></span>
                   <b>{d.evidenceCoverage == null ? "—" : Math.round(d.evidenceCoverage) + "%"}</b>
                   <span aria-hidden>↗</span>

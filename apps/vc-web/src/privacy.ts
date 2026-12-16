@@ -18,6 +18,7 @@ export async function confirmPdfVisionIfNeeded(files: Array<{ name: string }>, l
         : `Privacy notice: Cloud PDF vision (${rt.pdfVisionMode}) is active. Scanned/chart pages from this PDF will be sent to "${target}". Continue? (Disable in Fund Settings → Runtime)`
     );
   } catch {
-    return true;
+    window.alert(locale === "zh" ? "暂时无法核实 PDF 识图设置，未上传文件。请检查本地服务后重试。" : "Could not verify PDF privacy settings. No files were sent. Check the local service and retry.");
+    return false;
   }
 }

@@ -76,6 +76,7 @@ export function buildMarkdownMemo(
   approvedModel?: string | null,
   draft?: ValuationDraftDto | null,
   decision?: DealDecisionPayloadDto | null,
+  materialWarning = "",
 ): string {
   const zh = locale === "zh";
   const deal = data.deal;
@@ -111,6 +112,7 @@ export function buildMarkdownMemo(
   const lines: string[] = [
     `# ${deal.companyName} — ${zh ? "投委会初筛简报" : "IC Screening Memo"}`,
     "",
+    ...(materialWarning ? ["> **" + materialWarning + "**", ""] : []),
     `| ${zh ? "字段" : "Field"} | ${zh ? "内容" : "Value"} |`,
     `|---|---|`,
     `| ${zh ? "阶段 / 赛道 / 地域" : "Stage / Sector / Geo"} | ${[deal.stage ? stageLabel(deal.stage, zh) : null, deal.sector, deal.geography ? geoLabel(deal.geography, zh) : null].filter(Boolean).join(" / ") || "—"} |`,
@@ -246,6 +248,7 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
   const [decision, setDecision] = useState<DealDecisionPayloadDto | null>(null);
   const [currentValuation, setCurrentValuation] = useState<ValuationOutputDto | undefined>();
   const [modelSnapshot, setModelSnapshot] = useState<{ waterfall: WaterfallResponseDto; valuation: ValuationOutputDto } | null>(null);
+  const [failedCount, setFailedCount] = useState(0);
   const [modelUnavailable, setModelUnavailable] = useState(false);
   const [includeModel, setIncludeModel] = useState(false);
 
@@ -264,14 +267,15 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
     // A failed model lookup must not silently reuse old figures from the parent.
     void Promise.allSettled([
       vcApi.ddWorkflow(dealId), vcApi.waterfall(dealId), vcApi.valuation(dealId),
-      vcApi.diagnostics(dealId), vcApi.valuationDraft(dealId), vcApi.decisionAnalysis(dealId),
-    ]).then(([dd, wf, val, diag, freshDraft, freshDecision]) => {
+      vcApi.diagnostics(dealId), vcApi.valuationDraft(dealId), vcApi.decisionAnalysis(dealId), vcApi.materials(dealId),
+    ]).then(([dd, wf, val, diag, freshDraft, freshDecision, files]) => {
       if (!active) return;
-      if (dd.status === "rejected" || diag.status === "rejected" || val.status === "rejected"
+      if (files.status === "rejected" || dd.status === "rejected" || diag.status === "rejected" || val.status === "rejected"
         || freshDraft.status === "rejected" || freshDecision.status === "rejected"
         || freshDraft.value.dealId !== dealId || freshDecision.value.dealId !== dealId) {
         setLoadFailed(true); return;
       }
+      setFailedCount(files.value.items.filter(m => m.processingStatus === "failed").length);
       setDraft(freshDraft.value);
       setDecision(freshDecision.value);
       setDiagnostics(diag.value);
@@ -297,9 +301,12 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
   const excludedCount = ddWorkflow?.risks.filter((risk) => risk.excludedFromGate).length ?? 0;
 
   const sections = useMemo(() => memoSections(ddWorkflow, draft, decision, zh), [ddWorkflow, draft, decision, zh]);
+  const materialWarning = failedCount ? (zh
+    ? "有 " + failedCount + " 份材料解析失败，核对结果不完整。请补交可读取的版本。"
+    : "Unreadable files: " + failedCount + ". Review is incomplete. Request readable copies.") : "";
   const markdown = useMemo(
-    () => buildMarkdownMemo(locale, data, run, currentValuation, diagnostics, ddWorkflow, approvedModel, draft, decision),
-    [locale, data, run, currentValuation, diagnostics, ddWorkflow, approvedModel, draft, decision],
+    () => buildMarkdownMemo(locale, data, run, currentValuation, diagnostics, ddWorkflow, approvedModel, draft, decision, materialWarning),
+    [locale, data, run, currentValuation, diagnostics, ddWorkflow, approvedModel, draft, decision, materialWarning],
   );
   const rank = computeRankingScore(data.deal);
   const citations = data.evidence.filter(e=>!e.disabledAt && !e.publicLead).length;
@@ -334,6 +341,7 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
       isOfflineHeuristic
         ? `【${deal.companyName}】${zh ? "本地规则提取 · 人工复核" : "Local extraction · analyst review"}`
         : `【${deal.companyName}】${verdictLabel(deal.suggestedResult, zh)} · ${zh ? "排序分" : "Rank"} ${rank.toFixed(1)} · ${zh ? "覆盖率" : "Coverage"} ${Math.round(deal.evidenceCoverage ?? 0)}%`,
+      materialWarning,
       `- ${zh ? "风险闸门" : "Risk Gate"}：${gateStr}`,
       valLine ? `- ${zh ? "估值快照" : "Valuation"}：${valLine}` : null,
       ...(ddWorkflow?.judgment ?? []).filter(s => s.open && s.latest).map(s => "- " + subjectTitle(s, zh) + " · " + reviewRecord(s, zh)),
@@ -342,7 +350,7 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
         ? `- ${zh ? "核心追问" : "Key Questions"}：\n${fatalQuestions.map((q, i) => `  ${i + 1}. ${q}`).join("\n")}`
         : null,
     ].filter(Boolean).join("\n");
-  }, [data, ddWorkflow, run, currentValuation, rank, zh, isOfflineHeuristic, sections]);
+  }, [data, ddWorkflow, run, currentValuation, rank, zh, isOfflineHeuristic, sections, materialWarning]);
 
   const copyText = async (value: string) => {
     try {
@@ -434,7 +442,7 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
            ${approvedModel ? `<div style="margin-top:6px;padding:6px 10px;border-left:3px solid #94590B;background:#FBF1E1;font-size:11.5px;font-weight:600">${esc(approvedModel)}</div>` : ""}
          </div>`
       : "";
-    const stageDisplay = data.deal.stage === "Unknown" || !data.deal.stage ? (zh ? "待确认" : "Unconfirmed") : data.deal.stage;
+    const stageDisplay = data.deal.stage === "Unknown" || !data.deal.stage ? (zh ? "待确认" : "Unconfirmed") : stageLabel(data.deal.stage, zh);
     win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(data.deal.companyName)} — ${zh ? "投委会初筛简报" : "IC Memo"}</title>
       <style>
         @page{size:A4;margin:11mm 13mm}
@@ -478,6 +486,7 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
         </div>
         <div class="verdict-pill">${esc(isOfflineHeuristic ? (zh ? "人工复核" : "Analyst review") : verdictLabel(data.deal.suggestedResult, zh))}</div>
       </div>
+      ${materialWarning ? "<p><strong>" + esc(materialWarning) + "</strong></p>" : ""}
       <div class="kpis">
         <div class="kpi-box">
           <span>${zh ? "初筛处理方式" : "Screening review"}</span>
@@ -549,9 +558,10 @@ function MemoForRun({ locale, data, run, onClose }: IcMemoModalProps) {
           <pre className="memo-preview">{markdown}</pre>
         ) : (
           <div style={{ overflowY: "auto", padding: "16px 20px", display: "grid", gap: 14, fontSize: 13 }}>
+            {materialWarning && <div role="alert" className="banner-error">{materialWarning}</div>}
             {isOfflineHeuristic ? (
               <div style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid #F0D9AE", background: "#FBF1E1", color: "#7E4D0A", fontSize: 12 }}>
-                <strong>{zh ? "离线覆盖度试筛：" : "Offline coverage mode: "}</strong>
+                <strong>{run ? (zh ? "离线覆盖度试筛：" : "Offline coverage mode: ") : (zh ? "尚未初筛。" : "Not screened. ")}</strong>
                 {zh ? "原文和数据差异由本地规则提取。请按核实记录判断，未运行大模型。" : "Local rules surfaced evidence and discrepancies. No model evaluation was performed."}
               </div>
             ) : null}

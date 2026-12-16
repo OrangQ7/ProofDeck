@@ -232,6 +232,10 @@ export function ChannelIntakeModal({ locale, onClose, onImportedDeal }: ChannelI
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
+            if (e.dataTransfer.files.length > 1) {
+              setMsg(zh ? "速报每次处理一份文件。请单独拖入，或在项目库批量导入同一项目的材料。" : "Quick review accepts one file. Drop one or import a batch for one deal from the dashboard.");
+              return;
+            }
             const f = e.dataTransfer.files?.[0];
             if (f && !quickBusy && !importingPath) void quickTriage(f);
           }}

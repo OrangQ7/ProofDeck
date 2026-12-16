@@ -1,3 +1,5 @@
+import { confirmPdfVisionIfNeeded } from "../privacy";
+import { validateMaterials } from "../material-import";
 import { inDemo } from "../case-mode";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useActor } from "../actor";
@@ -135,12 +137,19 @@ export function ValuationDraftPanel({ dealId, zh, version, onInspectEvidence, on
     catch (e) { setMessage(explain(e, zh)); }
     finally { setBusy(false); }
   };
-  const importReport = (file: File) => act(async () => {
-    const { id } = await vcApi.uploadMaterial(dealId, file);
-    await vcApi.analyzeClaims(dealId);
-    onMaterialsChanged?.();
-    return vcApi.valuationDraftSource(dealId, { materialId: id });
-  }, zh ? `已读取「${file.name}」。数值先放在原值一栏，还没有人确认。` : `Read "${file.name}". Values are listed as stated, not confirmed.`);
+  const importReport = async (file: File) => {
+    const issue = validateMaterials([file], zh);
+    if (issue) { setMessage(issue); return; }
+    if (!(await confirmPdfVisionIfNeeded([file], zh ? "zh" : "en"))) return;
+    await act(async () => {
+      const item = await vcApi.uploadMaterial(dealId, file);
+      try {
+        if (item.processingStatus !== "ready") throw new Error("vc_draft_report_unreadable");
+        await vcApi.analyzeClaims(dealId);
+        return await vcApi.valuationDraftSource(dealId, { materialId: item.id });
+      } finally { onMaterialsChanged?.(); }
+    }, zh ? "已读取材料，请在原值一栏核对数字。" : "File read. Review the reported figures before confirming.");
+  };
 
   if (unavailable) {
     return <section className="panel" style={{ padding: 18, ...small }}>{zh ? "估值草稿需要重启后端才能使用。" : "Restart the backend to use the valuation draft."}</section>;

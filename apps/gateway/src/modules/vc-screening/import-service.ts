@@ -235,7 +235,7 @@ export class VcImportService {
     const same = this.sqlite.prepare(`SELECT dm.id,dm.processing_status status,sv.metadata FROM deal_materials dm JOIN source_versions sv ON sv.deal_material_id=dm.id AND sv.version=dm.current_version
       WHERE dm.deal_id=? AND dm.deleted_at IS NULL AND sv.content_hash=? AND (? IS NULL OR dm.id=?) ORDER BY dm.created_at LIMIT 1`).get(input.dealId, contentHash, input.materialId ?? null, input.materialId ?? null) as { id: string; status: string; metadata: string } | undefined;
     if (same) {
-      if (same.status === "failed") return { ...await this.retry(same.id, input.uploadedBy), duplicate: true };
+      if (same.status === "failed") return this.retry(same.id, input.uploadedBy);
       // A PDF read before AI page reading was on, or with pages that failed, is read again as a new version of the same material.
       const readable = extension !== ".pdf" || !this.pdfVisionParser || (JSON.parse(same.metadata) as { unreadPages?: number }).unreadPages === 0;
       if (readable) return { ...this.listMaterials(input.dealId).find((item) => item.id === same.id)!, duplicate: true };
@@ -243,6 +243,10 @@ export class VcImportService {
     }
     const existing = input.materialId ? this.sqlite.prepare("SELECT id,current_version FROM deal_materials WHERE id=? AND deal_id=? AND deleted_at IS NULL").get(input.materialId, input.dealId) as { id: string; current_version: number } | undefined : undefined;
     if (input.materialId && !existing) throw new VcImportError("vc_material_not_found", 404);
+    // Replacing an unreadable original must not duplicate an already active source.
+    if (existing && this.sqlite.prepare("SELECT 1 FROM deal_materials dm JOIN source_versions sv ON sv.deal_material_id=dm.id AND sv.version=dm.current_version WHERE dm.deal_id=? AND dm.id<>? AND dm.deleted_at IS NULL AND sv.content_hash=?").get(input.dealId, existing.id, contentHash)) {
+      throw new VcImportError("vc_material_already_present", 409);
+    }
     const materialId = existing?.id ?? randomUUID();
     const version = (existing?.current_version ?? 0) + 1;
     const storageName = `${materialId}-v${version}-${input.filename}`;

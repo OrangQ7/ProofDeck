@@ -174,4 +174,29 @@ describe("Interactive case and personal pipeline", () => {
     assert.deepEqual(state.filingFacts.map(f => [f.period,f.amount]),[["2024-12-3M",125000000],["2024-12-3M",20000000]]);
     assert.equal((await call(root+"/valuation")).input.arrBasis.kind, "assumption");
   });
+
+  it("keeps a corrected document in the failed slot and avoids counting prior evidence twice", async () => {
+    const {dealId} = await call("/v1/vc/companies",{name:"Replacement workflow",stage:"Series E",actor:"Test"},201);
+    const root = "/v1/vc/deals/"+dealId;
+    const send=(filename,content,materialId,status=201)=>call(root+"/materials",{
+      filename,contentBase64:Buffer.from(content).toString("base64"),uploadedBy:"Test",materialId
+    },status);
+    const first = await send("source.txt","Recurring revenue was not disclosed.");
+    const failed = await send("empty.txt","  \n  ");
+    assert.equal(failed.processingStatus,"failed");
+    await send("again.txt","Recurring revenue was not disclosed.",failed.id,409);
+    const corrected=await send("corrected.txt","The full contract is under review.",failed.id);
+    assert.equal(corrected.processingStatus,"ready");
+    assert.equal(corrected.id,failed.id);
+    assert.equal(corrected.currentVersion,2);
+    const files=(await call(root+"/materials")).items;
+    assert.equal(files.length,2);
+    assert.ok(files.some(f=>f.id===first.id&&f.currentVersion===1));
+    assert.equal((await send("another-name.txt","The full contract is under review.")).duplicate,true);
+    const state=await call(root+"/workspace");
+    const warning="Unreadable originals: 1";
+    const memo=buildMarkdownMemo("en",state,null,null,null,null,null,null,null,warning);
+    assert.ok(memo.includes(warning));
+    assert.ok(!buildMarkdownMemo("en",state,null).includes(warning));
+  });
 });

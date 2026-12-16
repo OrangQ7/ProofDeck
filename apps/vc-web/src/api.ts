@@ -289,7 +289,7 @@ export interface DdWorkflowDto {
 }
 
 export class ApiRequestError extends Error {
-  constructor(public readonly kind: "timeout" | "offline" | "missing" | "server" | "demo", message: string) {
+  constructor(public readonly kind: "timeout" | "offline" | "missing" | "server" | "demo", message: string, public readonly status?: number) {
     super(message);
   }
 }
@@ -324,7 +324,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         else if (parsed.error === "vc_duplicate_company") message = `已有同名公司「${parsed.duplicate?.name ?? ""}」。请改名，或在新建窗口里确认归档到这家公司。`;
         else if (typeof parsed.error === "string") message = response.status === 404 ? "要找的内容不存在或已被删除，请刷新后重试。" : "操作没有成功，请刷新后重试；如果反复出现，请把出错的步骤告诉管理员。";
       } catch { /* plain text body */ }
-      throw new ApiRequestError(kind, message);
+      throw new ApiRequestError(kind, message, response.status);
     }
     if (response.status === 204) return undefined as T;
     return await response.json() as T;
@@ -405,7 +405,7 @@ export const vcApi = {
       method: "POST",
       body: JSON.stringify({ csv, actor: getActor() }),
     }),
-  uploadMaterial: async (dealId: string, file: File) =>
+  uploadMaterial: async (dealId: string, file: File, materialId?: string) =>
     request<{ id: string; processingStatus: string; duplicate?: boolean }>(`/v1/vc/deals/${dealId}/materials`, {
       method: "POST",
       body: JSON.stringify({
@@ -413,6 +413,7 @@ export const vcApi = {
         contentBase64: await fileToBase64(file),
         mimeType: file.type || undefined,
         uploadedBy: getActor(),
+        materialId,
       }),
     }),
   retryMaterial: (materialId: string) =>

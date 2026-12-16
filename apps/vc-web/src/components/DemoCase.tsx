@@ -37,7 +37,7 @@ export function DemoChoice({ zh, choose, hide, reading }: {
     <article className="own-cover">
       <div className="case-caption"><FileUp size={18}/> {zh ? "我的工作区" : "YOUR WORKSPACE"}</div>
       <h2>{zh ? "分析自己的项目" : "Analyze your own deal"}</h2>
-      <p>{zh ? "拖入商业计划书或财报，确认公司和轮次后创建项目。" : "Drop a deck or filing here, then confirm the company and round."}</p>
+      <p>{zh ? "可同时拖入同一项目的多份材料，首份用于识别公司。" : "Drop files for one deal. The first identifies the company."}</p>
       <div className="case-formats">PDF &nbsp; PPTX &nbsp; DOCX &nbsp; XLSX &nbsp; CSV &nbsp; MD &nbsp; TXT</div>
       <button type="button" className="case-cta" onClick={choose} disabled={reading}>
         {reading ? (zh ? "正在读取…" : "Reading…") : (zh ? "选择文件" : "Choose file")} <FileUp size={16}/>

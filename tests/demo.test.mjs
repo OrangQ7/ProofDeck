@@ -207,3 +207,97 @@ describe("Comparative statements and financing announcements", () => {
     assert.deepEqual(quotedAmounts("$80M pre-money valuation",quotedFields.askingPreMoney),[{amount:80000000,currency:"USD",millions:80}]);
   });
 });
+
+import { companyKey, importMaterials, incompleteImport, importMessage, validateMaterials } from "../apps/vc-web/src/material-import.js";
+import { metricEvidence } from "../apps/vc-web/src/metric-evidence.js";
+import { stageLabel } from "../apps/vc-web/src/text.js";
+
+describe("Analyst import workflow", () => {
+  it("checks every file before sending a batch", () => {
+    const valid = {name: "First.PDF", size: 64};
+    assert.equal(validateMaterials([valid], false), null);
+    for (const file of [{name:"bad.txt",size:0},{name:"other.zip",size:7},{name:"large.pdf",size:101*1024*1024}])
+      assert.ok(validateMaterials([valid,file], true).includes(file.name));
+  });
+
+  it("matches names consistently with the gateway and localizes non-template stages", () => {
+    assert.equal(companyKey("  Ａcme-Holdings "), companyKey("ACME._ Holdings"));
+    assert.notEqual(companyKey("Acme"), companyKey("Acme UK"));
+    assert.equal(stageLabel("阶段未确认",false),"Unconfirmed");
+    assert.equal(stageLabel("已上市",false),"Listed");
+  });
+
+  it("accounts for unreadable, failed, pending, repeated and ready files independently", async () => {
+    const log=[];
+    const result=await importMaterials({
+      uploadMaterial:async (id,f)=>{
+        log.push(f.name);
+        if(f.name==="offline") throw new Error("connection lost");
+        if(f.name==="same") return {processingStatus:"ready",duplicate:true};
+        return {processingStatus:f.name};
+      },
+      analyzeClaims:async()=>log.push("analyze"),
+      startScreening:async()=>log.push("screen"),
+    },"deal",["offline","failed","processing","same","ready"].map(name=>({name})),true);
+    assert.deepEqual(log,["offline","failed","processing","same","ready","analyze"]);
+    assert.deepEqual(result,{added:1,duplicates:1,unconfirmed:["offline","processing"],unreadable:["failed"],analysisFailed:false,screeningFailed:false});
+    assert.equal(incompleteImport(result),true);
+    assert.match(importMessage(result,true),/已读取 1 份/);
+    assert.match(importMessage(result,false),/Duplicates skipped: 1/);
+  });
+
+  it("does not analyze unreadable originals or screen incomplete results",async()=>{
+    let checks=0, screens=0;
+    const api={
+      uploadMaterial:async()=>({processingStatus:"failed",duplicate:true}),
+      analyzeClaims:async()=>{checks++; throw new Error("interrupted");},
+      startScreening:async()=>{screens++;},
+    };
+    const submit=()=>importMaterials(api,"deal",[{name:"deck"}],true);
+    assert.deepEqual((await submit()).unreadable,["deck"]);
+    assert.equal(checks,0);
+    api.uploadMaterial=async()=>({processingStatus:"ready",duplicate:true});
+    assert.equal((await submit()).analysisFailed,true);
+    assert.equal(checks,1);
+    assert.equal(screens,0);
+    api.analyzeClaims=async()=>{checks++;};
+    assert.equal(incompleteImport(await submit()),false);
+    assert.equal(checks,2);
+    assert.equal(screens,1);
+  });
+
+  it("keeps a rejected screening distinct from a successful import",async()=>{
+    const result=await importMaterials({
+      uploadMaterial:async()=>({processingStatus:"ready"}),
+      analyzeClaims:async()=>{},
+      startScreening:async()=>{throw new Error("not available");}
+    },"deal",[{name:"deck"}],true);
+    assert.equal(result.added,1);
+    assert.equal(result.screeningFailed,true);
+    assert.equal(result.analysisFailed,false);
+  });
+
+  it("prioritizes sourced filing figures and excludes deferred revenue, withdrawn and public leads",()=>{
+    const rows=[
+      {id:"1",quotedText:"Deferred revenue 5"},
+      {id:"2",quotedText:"Net sales 100"},
+      {id:"3",quotedText:"Net income 25"},
+      {id:"4",quotedText:"Total net sales 200",disabledAt:"2026-01-01"},
+      {id:"5",quotedText:"Revenue 100",publicLead:true},
+      {id:"6",quotedText:"Turnover 120"},
+      {id:"7",quotedText:"递延收入 3"},
+    ];
+    const data={filingFacts:[{metric:"revenue",evidenceId:"6"},{metric:"revenue",evidenceId:"4"}]};
+    assert.deepEqual(metricEvidence(data,rows,"arr").map(r=>r.id),["6","2"]);
+    assert.deepEqual(metricEvidence(data,rows,"margin").map(r=>r.id),["3"]);
+  });
+});
+
+import { roundLabels } from "../apps/vc-web/src/round-labels.js";
+it("distinguishes the same issuer's rounds before opening the deal", () => {
+  const deals = ["Series E","Series F","Series E"].map((stage,i)=>({companyId:"A",id:String(i),stage}));
+  const labels=roundLabels([...deals,{companyId:"B",id:"3",stage:"Seed"}],false);
+  assert.notEqual(labels.get("0"),labels.get("2"));
+  assert.equal(labels.get("1"),"Series F");
+  assert.equal(labels.has("3"),false);
+});

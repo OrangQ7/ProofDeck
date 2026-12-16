@@ -1,3 +1,4 @@
+import { metricEvidence } from "../metric-evidence";
 import { inDemo } from "../case-mode";
 import {
   AlertTriangle,
@@ -21,6 +22,7 @@ import {
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useActor } from "../actor";
+import { importMaterials, importMessage, incompleteImport, validateMaterials, type ImportResult } from "../material-import";
 import { confirmPdfVisionIfNeeded } from "../privacy";
 import {
   computeRankingScore,
@@ -66,6 +68,7 @@ interface DealWorkspaceProps {
   locale: Locale;
   dealId: string;
   initialTab?: DetailTab;
+  initialImport?: ImportResult;
   onBack: () => void;
   onMutated: () => Promise<void>;
 }
@@ -99,17 +102,18 @@ function readInitialTab(): DetailTab {
   return param && (VALID_TABS as readonly string[]).includes(param) ? (param as DetailTab) : "brief";
 }
 
-export function DealWorkspace({ locale, dealId, initialTab, onBack, onMutated }: DealWorkspaceProps) {
+export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBack, onMutated }: DealWorkspaceProps) {
   const [data, setData] = useState<CompanyWorkspace | null>(null);
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
   const [tab, setTab] = useState<DetailTab>(() => initialTab ?? readInitialTab());
-  const [evidenceMode, setEvidenceMode] = useState<"metrics" | "materials">("metrics");
+  const [evidenceMode, setEvidenceMode] = useState<"metrics" | "materials">(initialImport && incompleteImport(initialImport) ? "materials" : "metrics");
   const [selectedMetricKey, setSelectedMetricKey] = useState<string>("arr");
   const [metricPulseKey, setMetricPulseKey] = useState<number>(0);
   const [drawerEvidenceId, setDrawerEvidenceId] = useState<string | null>(null);
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [receipt, setReceipt] = useState(initialImport);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [decisionResult, setDecisionResult] = useState<"proceed" | "watch" | "reject" | "">("");
   const [decisionReason, setDecisionReason] = useState("");
@@ -322,26 +326,22 @@ export function DealWorkspace({ locale, dealId, initialTab, onBack, onMutated }:
     } finally { setBusy(false); }
   };
 
-  const handleUploadFiles = async (files: File[]) => {
-    if (!files.length) return;
-    if (!(await confirmPdfVisionIfNeeded(files, locale))) return;
-    setBusy(true);
+  const handleUploadFiles = async (files: File[], replaceFailedId?: string) => {
+    if (!files.length || busy) return;
+    const issue = validateMaterials(files, locale === "zh");
+    setReceipt(undefined);
     setStatusMsg(null);
+    if (issue) { setStatusMsg(issue); return; }
+    setBusy(true);
     try {
-      let repeated = 0;
-      for (const file of files) {
-        if ((await vcApi.uploadMaterial(dealId, file)).duplicate) repeated += 1;
-      }
-      await vcApi.analyzeClaims(dealId);
-      setStatusMsg(
-        locale === "zh"
-          ? (repeated < files.length ? `已上传 ${files.length - repeated} 个文件并更新证据与冲突检测。` : "") + (repeated ? `${repeated} 个文件和已有材料内容相同，没有重复添加。` : "")
-          : (repeated < files.length ? `Uploaded ${files.length - repeated} file(s) and updated claims/conflicts. ` : "") + (repeated ? `${repeated} file(s) matched existing materials and were not added again.` : "")
-      );
+      if (!(await confirmPdfVisionIfNeeded(files, locale))) return;
+      const result = await importMaterials(vcApi, dealId, files, false, undefined, replaceFailedId);
+      setReceipt(result);
+      if (incompleteImport(result)) setEvidenceMode("materials");
       await load();
       await onMutated();
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : String(err));
+    } catch {
+      setStatusMsg(locale === "zh" ? "请刷新页面核对材料库。" : "Refresh to check the material library.");
     } finally {
       setBusy(false);
     }
@@ -388,6 +388,7 @@ export function DealWorkspace({ locale, dealId, initialTab, onBack, onMutated }:
   const deal = data.deal;
   const rank = computeRankingScore(deal);
   const primaryEvidence = data.evidence.filter((e) => !e.publicLead && !e.disabledAt);
+  const failedFiles = materials.filter(m => m.processingStatus === "failed");
   const primaryFileCount = new Set(primaryEvidence.map((item) => item.materialId)).size;
   const evidenceOnly = !latestRun || isOfflineScreen(latestRun.model) || deal.screeningScore == null || deal.suggestedResult === "check_only";
   const scoredCriteria = evidenceOnly ? [] : latestRun.criteria.filter((c) => c.rawScore !== null);
@@ -632,6 +633,20 @@ export function DealWorkspace({ locale, dealId, initialTab, onBack, onMutated }:
       {loadError || partialErrors.length > 0 ? (
         <LoadFailure error={loadError?.error} locale={locale} retry={retryWorkspace} onBack={onBack} updatedAt={updatedAt} partial={loadError ? undefined : partialErrors} />
       ) : null}
+      {failedFiles.length > 0 && !receipt?.unreadable.length && (
+        <div className="banner-error import-issue" role="alert">
+          <span>{locale === "zh" ? "有 " + failedFiles.length + " 份材料解析失败，核对结果不完整。" : "Unreadable files: " + failedFiles.length + ". Review is incomplete."}</span>
+          <button type="button" className="btn-secondary" onClick={() => leaveValuation(() => { setEvidenceMode("materials"); setTab("evidence"); })}>
+            {locale === "zh" ? "查看失败材料" : "Review failed files"}
+          </button>
+        </div>
+      )}
+      {receipt && (
+        <div className={incompleteImport(receipt) ? "banner-error import-issue" : "status-toast import-issue"} role={incompleteImport(receipt) ? "alert" : "status"}>
+          <span>{importMessage(receipt, locale === "zh")}</span>
+          <button type="button" className="icon-btn" aria-label={locale === "zh" ? "关闭导入提示" : "Dismiss import message"} onClick={() => setReceipt(undefined)}>×</button>
+        </div>
+      )}
       {statusMsg ? <div className="status-toast" role="status" aria-live="polite">{statusMsg}</div> : null}
 
       {/* Workspace Sub-Navigation with Spring-Physics Sliding Indicator */}
@@ -967,11 +982,11 @@ export function DealWorkspace({ locale, dealId, initialTab, onBack, onMutated }:
       {tab === "evidence" ? (() => {
         const outOfEarly = outsideEarlyTemplate(deal);
         const rawGroups: Array<{ key: string; labelZh: string; labelEn: string; items: EvidenceItem[] }> = [
-          { key: "arr", labelZh: outOfEarly ? "营业收入与规模" : "ARR / 营收规模", labelEn: outOfEarly ? "Revenue & Scale" : "ARR & Revenue", items: primaryEvidence.filter((e) => /\bARR\b|\bMRR\b|年化|营收|收入|revenue/i.test(e.quotedText)) },
+          { key: "arr", labelZh: outOfEarly ? "营业收入与规模" : "ARR / 营收规模", labelEn: outOfEarly ? "Revenue & Scale" : "ARR & Revenue", items: metricEvidence(data, primaryEvidence, "arr", valuationSummary?.arrBasis?.evidenceId) },
           { key: "retention", labelZh: "留存率 / 流失率", labelEn: "NRR & Churn", items: primaryEvidence.filter((e) => /\bNRR\b|留存|流失|churn|retention|续费/i.test(e.quotedText)) },
           { key: "customers", labelZh: "客户数与客单价", labelEn: "Customers & ACV", items: primaryEvidence.filter((e) => /客户|customer|client|\bACV\b|付费|签约/i.test(e.quotedText)) },
-          { key: "margin", labelZh: "毛利率与盈利", labelEn: "Margins & EBITDA", items: primaryEvidence.filter((e) => /毛利|margin|\bEBITDA\b|净利|成本|亏损/i.test(e.quotedText)) },
-          { key: "funding", labelZh: "估值、融资与现金", labelEn: "Valuation & Cash", items: primaryEvidence.filter((e) => /估值|融资|现金|跑道|pre-?money|valuation|burn|runway|轮/i.test(e.quotedText)) },
+          { key: "margin", labelZh: "毛利率与盈利", labelEn: "Margins & EBITDA", items: metricEvidence(data, primaryEvidence, "margin") },
+          { key: "funding", labelZh: "估值、融资与现金", labelEn: "Valuation & Cash", items: metricEvidence(data, primaryEvidence, "funding") },
         ];
         const metricGroups = rawGroups.filter((g) => !outOfEarly || g.items.length > 0 || g.key === "arr" || g.key === "margin" || g.key === "funding");
         const matchedIds = new Set(metricGroups.flatMap((g) => g.items.map((i) => i.id)));
@@ -1113,6 +1128,17 @@ export function DealWorkspace({ locale, dealId, initialTab, onBack, onMutated }:
                             <strong>{m.title}</strong>
                             <div className="company-sub">
                               {materialMeta(m.currentVersion, m.materialType, m.processingStatus, locale === "zh")}
+                              {m.processingStatus === "failed" && !inDemo && (
+                                <label className="btn-secondary import-replace">
+                                  {locale === "zh" ? "上传修正版" : "Upload corrected file"}
+                                  <input type="file" disabled={busy} aria-label={(locale === "zh" ? "上传修正版 " : "Replace ") + m.title}
+                                    accept=".pdf,.pptx,.docx,.xlsx,.csv,.md,.txt" onChange={e => {
+                                      const file = e.target.files?.[0];
+                                      e.target.value = "";
+                                      if (file) void handleUploadFiles([file], m.id);
+                                    }} />
+                                </label>
+                              )}
                             </div>
                           </div>
                         </div>
