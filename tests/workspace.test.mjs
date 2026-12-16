@@ -138,4 +138,24 @@ describe("Interactive case and personal pipeline", () => {
       await rm(watchDir, { recursive: true, force: true });
     }
   });
+
+  it("keeps real same-period differences, ignores growth and resyncs a single founder request", async () => {
+    const deal = await call("/v1/vc/companies", {name:"列示精度测试",stage:"Seed",actor:"Test"}, 201);
+    const root = "/v1/vc/deals/" + deal.dealId;
+    const add = async (filename, text) => {
+      await call(root+"/materials", {filename,contentBase64:Buffer.from(text).toString("base64"),uploadedBy:"Test"},201);
+      await call(root+"/claims/analyze",{actor:"Test"},201);
+    };
+    await add("first.md","2025 年营业收⼊ 3.93 亿元\n\nEmployees 100 December 2025\n\nSeries E Sep 2024 $20M");
+    await add("second.md","2025 年营收 3.92 亿元\n\n410 total employees May 2026\n\nSeries D Sep 2024 $10M");
+    const state = await call(root+"/workspace");
+    assert.deepEqual(state.conflicts.map(c => c.metricKey), ["revenue"]);
+    await call(root+"/dd-requests/sync",{},200);
+    const repeated = await call(root+"/dd-requests/sync",{},200);
+    assert.equal(repeated.added, 0);
+    const {text} = await call(root+"/dd-workflow/founder-request?locale=zh");
+    assert.equal(text.split("在材料中存在差异").length, 2);
+    assert.match(text,/3\.93亿/);
+    assert.match(text,/3\.92亿/);
+  });
 });

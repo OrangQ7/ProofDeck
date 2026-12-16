@@ -1,4 +1,4 @@
-import { extractClaimFields } from "./claim-service.js";
+import { extractAllClaimFields } from "./claim-service.js";
 
 // Rule-based first guess at a new deal's profile from its pitch deck. Every field is a suggestion the
 // user confirms before the deal is created; a field that cannot be found stays null instead of being guessed.
@@ -26,7 +26,7 @@ const GEOGRAPHIES: Array<[string, RegExp]> = [
   ["Hong Kong", /香港|\bHong\s*Kong\b/giu],
   ["Singapore", /新加坡|\bSingapore\b/giu],
   ["Southeast Asia", /东南亚|印尼|印度尼西亚|越南|泰国|马来西亚|菲律宾|\bSoutheast\s*Asia\b|\bSEA\b|\bIndonesia\b|\bVietnam\b/giu],
-  ["United States", /美国|硅谷|\bUnited\s*States\b|\bUSA\b|\bSilicon\s*Valley\b|\bSan\s*Francisco\b|\bNew\s*York\b/giu],
+  ["United States", /美国|硅谷|\bUnited\s*States\b|\bUSA\b|\bSilicon\s*Valley\b|\bSan\s*Francisco\b|\bNew\s*York\b|\bCalifornia\b/giu],
 ];
 // Words that signal what a sector label means; a fund's own sector labels are matched through the words they contain.
 const SECTOR_SIGNALS: Record<string, RegExp> = {
@@ -35,9 +35,9 @@ const SECTOR_SIGNALS: Record<string, RegExp> = {
   enterprise: /企业|\bB2B\b|\bSaaS\b|To\s*B|toB|B端|组织/giu,
   saas: /\bSaaS\b|订阅|企业软件|软件服务/giu,
   infrastructure: /算力|\bGPU\b|推理|训练|基础设施|infrastructure|数据中心|调度/giu,
-  consumer: /消费者|C端|To\s*C|toC|\bApp\b|用户|社交|社区/giu,
+  consumer: /消费者|C端|To\s*C|toC|\bconsumer (?:app|products?)\b|面向个人|个人用户|社交|社区/giu,
   social: /社交|社区|兴趣|内容/giu,
-  hardware: /硬件|芯片|机器人|传感器|设备|制造|\brobot(?:s|ics)?\b|\bhardware\b|\bdevices?\b|\bchips?\b/giu,
+  hardware: /硬件|相机|芯片|机器人|传感器|设备|制造|\brobot(?:s|ics)?\b|\bhardware\b|\bdevices?\b|\bchips?\b/giu,
   fintech: /支付|金融|信贷|保险|银行|财富/giu,
   health: /医疗|医药|健康|医院|诊断/giu,
   logistics: /物流|货运|供应链|仓储|配送/giu,
@@ -100,20 +100,34 @@ export function extractDealProfile(rawText: string, filename: string, options: {
     .trim();
   const labeled = (label: RegExp) => lines.slice(0, 24).map(line =>
     label.exec(line.replace(/^[#*\s-]+/, ""))?.[1]?.trim()).find(Boolean);
-  const explicitName = labeled(/^(?:公司名称|企业名称|项目名称|company name)\s*[:：]\s*([^：:，,。；;|]{2,60})$/i);
+  const explicitName = labeled(/^(?:公司全称|公司名称|企业名称|项目名称|company name)\s*[:：]\s*([^：:，,。；;|]{2,60})(?:[。；;]|$)/i);
   const explicitSector = labeled(/^(?:行业|所属行业|赛道|sector|industry)\s*[:：]\s*([^:：，,。；;|]{2,32})$/i);
   const cover = lines.slice(0, 12).join("\n");
   // Company decks often lead with a product list or a decorative ticker glyph.
   const listedName = /^([A-Z][\w .&'-]{1,60}?),?\s+(?:Inc\.?|Corp\.?|Ltd\.?|Corporation)\s*[\uE000-\uF8FF(]?(?:NYSE|NASDAQ|HKEX)[:\uE000-\uF8FF]/im.exec(cover)?.[1];
   const legalTitle = /^([A-Z][\w .&'-]{1,55}(?:,? Inc\.| Corp\.| Ltd\.))\s*$/im.exec(cover)?.[1];
-  const name = listedName ?? legalTitle ?? (explicitName && !onlyStage(explicitName) ? explicitName : null) ?? (heading ? cleanName(heading) : null) ?? (GENERIC_FILE_NAMES.test(fileStem.replace(DECK_WORDS, "").trim()) ? null : cleanName(fileStem));
+  // News headlines often combine a company name, a round and a site byline.
+  const title = (lines[0] ?? "").replace(/^#+\s*/, "");
+  const subject = /^([A-Z][\w&.-]*(?: [A-Z][\w&.-]*){0,2}?)(?:[’']s)?\s+(?:Series [A-H]\b|Raises?\s+\$)/.exec(title)?.[1];
+  const brand = /[·|]\s*([A-Z][\w.-]*)(?: Blog)?\s*$/.exec(title)?.[1]
+    ?? /^Sharing ([A-Z][\w.-]*)[’']s growth\b/.exec(title)?.[1];
+  const article = /^(?:Announcing|Sharing|Series [A-H]\b)/i.test(title);
+  const product = article ? /\busing ([A-Z][\w.-]*) to\b/.exec(cover)?.[1] : undefined;
+  const headlineName = [subject,brand,product].find(v => v && !/^(?:our|the|announcing|new|series)$/i.test(v)
+    && (v === subject || title.startsWith("Sharing ") || text.slice(lines[0]?.length ?? 0).includes(v)));
+  const name = listedName ?? legalTitle ?? (explicitName && !onlyStage(explicitName) ? explicitName : null) ?? headlineName ?? (article ? null : heading ? cleanName(heading) : null) ?? (GENERIC_FILE_NAMES.test(fileStem.replace(DECK_WORDS, "").trim()) ? null : cleanName(fileStem));
 
   const publicTicker = /(?:证券|股票|公司)代码\s*[:：]\s*\d{6}\b|[\uE000-\uF8FF](?:NYSE|NASDAQ|HKEX)[\uE000-\uF8FF:]\s*[A-Z.-]+\)/i.test(cover) || /\(\s*(?:NASDAQ|NYSE|HKEX|HKG|LSE|TSX)\s*[:：]\s*[A-Z0-9.-]+(?:\s*(?:;|,|\/|\band\b)\s*(?:NASDAQ|NYSE|HKEX|HKG|LSE|TSX)\s*[:：]\s*[A-Z0-9.-]+)*\s*\)|\b(?:HKEX\s+)?Stock\s+Code\s*[:：]\s*\d{4,6}\b/i.test(text);
   const roundContext = /round|raise|raising|funding|financing|轮|融资|募资|领投|跟投/iu;
   // Listed public companies (with exchange tickers like NASDAQ:RKLB / NYSE:TOST) must never be misclassified as Series A because of preferred share classes.
+  const tender = /\btender offer\b/i.test(cover) && !/\b(?:we|company) (?:have |has )?raised\s+(?:a\s+series|[$£€])/i.test(cover);
+  const headlineRound = (title.length < 120 && !/\b(?:previous|last|prior)\b/i.test(title) && (title.match(/\bseries\s+[A-H]\b/gi) ?? []).length === 1
+    ? /\bseries\s+[A-H]\b/i.exec(title)?.[0] : undefined)
+    ?? /this post is from our (series\s+[A-H])\b/i.exec(cover)?.[1];
   const stage: [RegExp, string, string] | undefined = publicTicker
     ? [/public/, "已上市", "已上市"]
-    : STAGES.find(([pattern, label]) => {
+    : tender ? undefined : STAGES.find(([pattern, label]) => {
+        if (headlineRound && !/preferred\b/i.test(title)) return pattern.test(headlineRound);
         if (label !== "Seed" && label !== "Pre-seed") {
           const global = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
           for (const m of text.matchAll(global)) {
@@ -133,22 +147,68 @@ export function extractDealProfile(rawText: string, filename: string, options: {
         return false;
       });
 
-  const domicile = text.split(/\r?\n/).filter(line => !/greater china|net sales by|(?:regional|geographic) (?:sales|revenue)|按地区|区域收入/i.test(line)).join("\n");
+  const domicile = lines.flatMap(line => {
+    const marker = /(?:总部(?:设在|位于)?|注册地(?:址)?|办公地址|所在地|公司地址|^地区|^国家|^geography|^location|\bheadquarter(?:s|ed)\b|\bHQ\b|^(?:we are |the company is )?based in\b)/i.exec(line);
+    if (!marker || /greater china|net sales by|(?:regional|geographic) (?:sales|revenue)|按地区|区域收入/i.test(line)) return [];
+    if (/历史变更|迁址|原注册地址/.test(line)) return [];
+    const start = marker.index;
+    return [line.slice(/\bHQ\b/i.test(marker[0]) ? Math.max(0,start-22) : start,start+65).split(/[。；;]|\.\s/)[0]!];
+  }).join("\n");
   const geography = GEOGRAPHIES.map(([label, pattern]) => ({ label, hits: count(domicile, pattern) })).sort((left, right) => right.hits - left.hits)[0];
 
   const targets = options.targetSectors ?? [];
+  const companyStem = name?.replace(/(?:股份)?有限公司$/, "");
+  const describesCompany = (line: string) => {
+    const body = line.replace(/^[#>*\-\s]+/, "");
+    return !/[?？]/.test(line) && (/^(?:本公司|本集团|公司|我们|We (?:are|help|build|develop|provide|make|sell)\b|Our company |The company )/i.test(body)
+      || (companyStem && body.startsWith(companyStem))
+      || /^[\u4e00-\u9fff]{2,12}是一家/.test(body));
+  };
   // A sector is only suggested from the company's own description of itself; mentions elsewhere (customers, partners, market commentary) are not evidence.
-  const selfDescription = lines.filter((line) => /是一家|致力于|专注于|为[^。]{0,30}提供|我们(?:做|为|帮助|提供)|\bis an?\b|\bhelps\b|\bprovides\b|\bbuilds\b|\bsells\b|\bmakes?\b|\bdevelops\b/iu.test(line)).slice(0, 3).join("\n");
-  const sector = selfDescription ? [...targets, ...GENERIC_SECTORS.filter((item) => !targets.includes(item))].map((label, index) => ({ label, score: sectorScore(label, selfDescription), target: index < targets.length })).filter((item) => item.score > 0).sort((left, right) => right.score - left.score || Number(right.target) - Number(left.target))[0] : undefined;
+  const selfDescription = lines.filter(describesCompany).filter((line) => /是一家|致力于|专注于|为[^。]{0,30}提供|我们(?:做|为|帮助|提供)|\bis an?\b|\bhelps\b|\bprovides\b|\bbuilds\b|\bsells\b|\bmakes?\b|\bdevelops\b/iu.test(line)).slice(0, 3).join("\n");
+  // Full public filings cover multiple divisions and customer markets.
+  const firstDescription = selfDescription.split("\n")[0] ?? "";
+  const diversified = /(?:覆盖|涵盖|业务包括|operates (?:in|across))/i.test(firstDescription) &&
+    firstDescription.split(/[、,，;]/).length >= 4;
+  const sectorText = diversified ? "" : publicTicker ? firstDescription : selfDescription;
+  const sector = sectorText ? [...targets, ...GENERIC_SECTORS.filter((item) => !targets.includes(item))].map((label, index) => ({ label, score: sectorScore(label, sectorText), target: index < targets.length })).filter((item) => item.score > 0).sort((left, right) => right.score - left.score || Number(right.target) - Number(left.target))[0] : undefined;
 
   // Prefer the round being raised now over past rounds, IPO plans, or cumulative funding totals.
-  const paragraphs = text.split(/\n\s*\n|\r?\n/u).filter((item) => !EXCLUDED_ROUND_CONTEXT.test(item));
-  const funding = (pattern: RegExp) => paragraphs.filter((item) => pattern.test(item)).map(extractClaimFields).find((fields) => fields.metricKey === "funding_raised" && fields.normalizedValueNumeric !== null);
-  const round = funding(/本轮|拟融|正在融资|计划融资|raising|this round/iu) ?? funding(/融资|raise|funding|series\s+[a-f]|round\s+of/iu);
+  const paragraphs = lines.flatMap(line => line.split(/[。；;]|\.\s+(?=[A-Z])/))
+    .map(item => item.split(/,\s*bringing\b/i)[0]!)
+    .filter(item => !EXCLUDED_ROUND_CONTEXT.test(item) && !/\bsince (?:early |late )?20\d\d\b/i.test(item))
+    .filter(item => {
+      const named = item.match(/\bseries\s+[a-f]\b|(?<![a-z])[a-f]\s*轮/gi) ?? [];
+      return !named.length || (stage && named.every(v => stage[0].test(v)));
+    });
+  const funding = (pattern: RegExp) => {
+    for (const item of paragraphs) {
+      if (!pattern.test(item)) continue;
+      const found = extractAllClaimFields(item).find(fields => fields.metricKey === "funding_raised" && fields.normalizedValueNumeric !== null);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const round = publicTicker || tender ? undefined : funding(/本轮|拟融|正在融资|计划融资|raising|this round/iu)
+    ?? (stage && funding(stage[0])) ?? funding(/融资|raise|funding|series\s+[a-f]|round\s+of/iu);
 
-  const website = (/\bhttps?:\/\/[^\s)）]+|\bwww\.[^\s)）]+/iu.exec(text)?.[0] ?? null)?.replace(/[.,;:]+$/u, "") ?? null;
+  // Listed filings and decks often cite exchanges, media and customer sites first.
+  const website = lines.map(line => {
+    const clean = line.replace(/^[#*\s-]+/, "");
+    const labeled = /^(?:公司(?:网址|官网|网站|互联网网址)|官方网站|官网|网址|(?:company |official )?(?:website|homepage|url))\s*[:：]?\s*/i;
+    const link = /^(?:https?:\/\/|www\.)[^\s)）\]]+/i.exec(clean.replace(labeled,""))?.[0]?.replace(/[.,;:。]+$/, "");
+    if (!link || /[-_…]$/.test(link)) return null;
+    if (labeled.test(clean)) return link;
+    const brand = companyStem?.toLowerCase().replace(/[^a-z0-9]/g,"");
+    return brand && brand.length >= 3 && clean === link && /^(?:https?:\/\/)?(?:www\.)?([^./]+)\.[^/]+\/?$/i.exec(link)?.[1]?.toLowerCase() === brand ? link : null;
+  }).find(Boolean) ?? null;
   const boilerplateDesc = /\b(?:impairment|amortization|intangible|reconciliation|non-gaap|forward-looking|safe\s+harbor|exhibit\s+99|commission|sec\s+filings?|generally\s+accepted|accounting\s+principles)\b/i;
-  const description = lines.find((line) => line !== heading && !boilerplateDesc.test(line) && /^[A-Z\u4e00-\u9fff"“]/.test(line.replace(/^[#>*\-\s]+/u, "")) && /是一家|致力于|专注于|我们(?:做|为|帮助|提供)|\bis an?\b|\bthe\s+[a-z-]+\s+(?:platform|leader|provider)\b|\bhelps\b|\bprovides\b|\bbuilds\b/iu.test(line))?.replace(/^[#>*\-\s]+/u, "").slice(0, 160) ?? null;
+  const descriptionLine = lines.filter(describesCompany).find((line) => line !== heading && !boilerplateDesc.test(line) && /^[A-Z\u4e00-\u9fff"“]/.test(line.replace(/^[#>*\-\s]+/u, "")) && /是一家|致力于|专注于|我们(?:做|为|帮助|提供)|\bis an?\b|\bthe\s+[a-z-]+\s+(?:platform|leader|provider)\b|\bhelps\b|\bprovides\b|\bbuilds\b/iu.test(line))?.replace(/^[#>*\-\s]+/u, "");
+  const description = descriptionLine
+    ? (descriptionLine.length > 160 || (/[\u4e00-\u9fff]/.test(descriptionLine) && !/[。！]$/.test(descriptionLine))
+      ? descriptionLine.slice(0, 159).replace(/[，,；;][^，,；;]{0,12}$/u, "") + "…"
+      : descriptionLine)
+    : null;
 
   return {
     name, stage: stage?.[1] ?? null, roundName: stage?.[2] ?? null,

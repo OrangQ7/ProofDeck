@@ -233,7 +233,7 @@ export function conflictIsSendable(metricKey: string | null, sources: Array<{ va
   const withValue = sources.filter((s) => s.value);
   if (!words || withValue.length < 2) return false;
   if (new Set(withValue.map((s) => s.materialTitle ?? "")).size < 2) return false;
-  return withValue.every((s) => words.test(s.quote ?? ""));
+  return withValue.every((s) => words.test((s.quote ?? "").normalize("NFKC")));
 }
 
 export function conflictRequest(conflict: { id: string; metricKey: string | null; summary: string; periodLabel?: string; sources?: Array<{ value: string | null; materialTitle: string | null }> }): DrlTemplateItem {
@@ -242,7 +242,14 @@ export function conflictRequest(conflict: { id: string; metricKey: string | null
   const metricZh = `${METRIC_LABEL_ZH[key] ?? (conflict.metricKey ?? "").toUpperCase()}${conflict.periodLabel && conflict.periodLabel !== "unspecified" ? `（${conflict.periodLabel}）` : ""}`.trim();
   const metricZhJoin = metricZh.endsWith("）") ? metricZh : `${metricZh} `;
   const metricEn = `${METRIC_LABEL_EN[key] ?? (conflict.metricKey ?? "").toUpperCase()}${conflict.periodLabel && conflict.periodLabel !== "unspecified" ? ` (${conflict.periodLabel})` : ""}`.trim();
-  const said = (conflict.sources ?? []).filter((s) => s.value);
+  // One release often reports the same figure in both narrative and table.
+  const seen = new Set<string>();
+  const said = (conflict.sources ?? []).filter(s => {
+    const key = JSON.stringify([s.materialTitle, s.value]);
+    if (!s.value || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   const needZh = key === "arr" || key === "mrr" ? "请提供有效订阅合同清单和按月 MRR 明细，一次性收入单独列示"
     : key === "customer_count" ? "请提供截至期末的付费客户名单"
     : key === "headcount" ? "请提供截至期末的在职员工人数说明及部门分布"

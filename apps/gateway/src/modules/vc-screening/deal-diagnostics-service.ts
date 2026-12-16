@@ -599,7 +599,7 @@ export class VcDealAnalyticsService {
       const latest = Math.max(...all.map((r) => year(r.period)));
       const dated = all.filter((r) => year(r.period) === latest);
       // A partial period must not silently stand in for annual revenue.
-      const group = metric === "revenue" ? dated.filter(r => /^(?:FY)?20\d{2}(?:-FY)?$/i.test(r.period ?? "") || !latest) : currentRunRates(dated);
+      const group = metric === "revenue" ? dated.filter(r => /^(?:FY)?20\d{2}(?:-FY)?$/i.test(r.period ?? "")) : currentRunRates(dated);
       if (!group.length) continue;
       const times = metric === "mrr" ? 12 : 1;
       const verified = metric === "arr" ? this.verifiedArr(dealId, group) : null;

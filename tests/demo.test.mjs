@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { extractAllClaimFields, updateExtractionContext } from "../apps/gateway/src/modules/vc-screening/claim-service.js";
+import { reportedStep, extractAllClaimFields, updateExtractionContext } from "../apps/gateway/src/modules/vc-screening/claim-service.js";
 import { extractDealProfile } from "../apps/gateway/src/modules/vc-screening/deal-profile.js";
 
 import { normalizeGeography } from "../apps/gateway/src/modules/vc-screening/rubric-service.js";
@@ -109,4 +109,53 @@ it("does not present the lower disputed value even if its FX is missing",()=>{
     assert.match(label,/差异/);
     assert.doesNotMatch(label,/900|90 万|conflicting-file/);
   }
+});
+
+describe("Source attribution and financing history", () => {
+  it("follows the round on the cover and ignores newer links and prior rounds", () => {
+    const round = extractDealProfile("# Meridian Series B Deck\nThis post is from our Series B round. Read our latest Series D here!\nWe raised $35M, bringing total funding to $42M.", "deck.md");
+    assert.equal(round.name, "Meridian");
+    assert.equal(round.stage, "Series B");
+    assert.deepEqual(round.roundSize, { amount: 35000000, currency: "USD" });
+    const history = extractDealProfile("# Lantern\nSeries D Feb 2024 $20M $2.2B\nSeries F Jun 10, 2025 $75M $7B", "history.md");
+    assert.equal(history.stage, "Series F");
+    assert.equal(history.roundSize.amount, 75000000);
+    assert.deepEqual(table("Series F Jun 10, 2025 $75M $7B")[0], ["funding_raised","2025-06",75000000,"USD"]);
+    assert.deepEqual(table("Since early 2024 the company has raised $610M.", "Total funding $78M", "We raised $50M over 8 rounds.", "IPO 科创板 计划募资约 42 亿元"), []);
+  });
+  it("does not treat an employee tender as a primary financing", () => {
+    const profile = extractDealProfile("# Sharing Lantern’s growth\nWe completed a $40 million tender offer. Our Series C took place last year.", "notes.md");
+    assert.equal(profile.name, "Lantern");
+    assert.equal(profile.stage, null);
+    assert.equal(profile.roundSize, null);
+  });
+  it("uses the issuer's own name and website, not references to exchanges and customers", () => {
+    const profile = extractDealProfile("公司全称：示例有限公司。公司简介\n交易所网址 www.example.org\n公司网址 https://issuer.example/\nA client based in California launched a new service.", "report.txt");
+    assert.equal(profile.name, "示例有限公司");
+    const diversified = extractDealProfile("明光股份有限公司\n证券代码：600000\n明光是一家覆盖智能家居、工业技术、机器人、医疗健康和物流的集团。","report.pdf");
+    assert.equal(diversified.sector, null);
+    assert.equal(profile.website, "https://issuer.example/");
+    assert.equal(profile.geography, null);
+    assert.equal(extractDealProfile("# Demo\nHeadquartered in Palo Alto, California", "test.md").geography, "United States");
+  });
+  it("excludes customer milestones and bounds from exact run rates", () => {
+    assert.deepEqual(table("The number of companies reaching $10 million ARR doubled.", "We passed $90 million in annual recurring revenue.", "Our product grew to over $40 million in ARR.", "Annualized revenue has passed $20 million."), []);
+    assert.equal(table("ARR $40 million December 2025")[0][2], 40000000);
+  });
+  it("distinguishes transactions, subsidiaries and adjusted income from consolidated financials", () => {
+    assert.deepEqual(table("Total transaction revenue was $1.0 billion.", "The acquisition contributed $52 million of revenue.", "Adjusted Net Income was $421 million.", "Stablecoin revenue was $245 million."), []);
+    const facts = table("Condensed Consolidated Statements of Operations","(In thousands, except per share data)",
+      "Three Months Ended September 30, Nine Months Ended September 30,", "2025 2024 2025 2024",
+      "Total revenue ............................................. 1,850 1,250 5,400 4,200");
+    assert.deepEqual(facts.map(f => f.slice(1,3)), [["2025-09-3M",1850000],["2024-09-3M",1250000],["2025-09-9M",5400000],["2024-09-9M",4200000]]);
+  });
+  it("distinguishes customer and employee counts from labels, investors and participation limits", () => {
+    assert.deepEqual(table("Q3, and Example customers accounted for the increase.", "18 people investing", "Our HQ passing 100 employees", "本次员工持股计划涉及不超过 2.5 万名员工"), []);
+    assert.deepEqual(table("224 total employees in May 2026")[0], ["headcount","2026-05",224,"count"]);
+  });
+  it("uses row-level precision and never assumes a unitless growth table is yuan", () => {
+    assert.equal(reportedStep("归母净利润（亿元） -0.11 0.95 2.78", 95000000), 1000000);
+    assert.equal(reportedStep("净利润为 9547.47 万元", 95474700), 100);
+    assert.deepEqual(table("单位：万元","项目 2025 年 2024 年 本年比上年增减","扣除非经常性损益后净利润 2,944,570.00 3,698,289.00 -20.38%"), []);
+  });
 });

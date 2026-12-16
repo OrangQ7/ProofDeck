@@ -35,10 +35,12 @@ function parseNumber(raw: string, suffix?: string): number {
 // the normalized value. 97.41 亿 is rounded to millions, 97.410 亿 to 100,000.
 export function reportedStep(quote: string, value: number): number {
   let best = Infinity;
+  const rowUnit = unitMeaning(/[（(]\s*((?:千|万|百万|亿)元|(?:USD|CNY|\$)\s*[KMB])\s*[）)]/i.exec(quote)?.[1]);
   for (const m of quote.matchAll(/(-?\d[\d,]*(?:\.\d+)?)\s*(千万|百万|十亿|千|万|亿|thousand|million|billion|bn|[kmb])?(?![a-z])/gi)) {
-    if (parseNumber(m[1]!, m[2]) !== value) continue;
+    const scale = m[2] ?? rowUnit.suffix;
+    if (parseNumber(m[1]!, scale) !== value) continue;
     const decimals = m[1]!.split(".")[1]?.length ?? 0;
-    best = Math.min(best, parseNumber("1", m[2]) / 10 ** decimals);
+    best = Math.min(best, parseNumber("1", scale) / 10 ** decimals);
   }
   return Number.isFinite(best) ? best : 0;
 }
@@ -82,7 +84,7 @@ function period(text: string): string {
   // Month-level snapshots must stay distinct (e.g. Jan 2025 vs Dec 2025 / end of 2025) so sequential growth is never flagged as a conflict.
   const zhMonth = /(20\d{2})\s*年\s*(1[0-2]|0?[1-9])\s*月/.exec(text);
   if (zhMonth) return `${zhMonth[1]}-${zhMonth[2]!.padStart(2, "0")}`;
-  const enMonth = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s*,?\s*(20\d{2})\b/i.exec(text);
+  const enMonth = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?(?:(?:\s+\d{1,2}(?:st|nd|rd|th)?)?\s*,?\s*|-)(20\d{2})\b/i.exec(text);
   if (enMonth) return `${enMonth[2]}-${MONTH_MAP[enMonth[1]!.toLowerCase()]!}`;
   const isoMonth = /\b(20\d{2})-(0[1-9]|1[0-2])\b/.exec(text);
   if (isoMonth) return `${isoMonth[1]}-${isoMonth[2]}`;
@@ -136,7 +138,7 @@ function fundingMatch(text: string): { raw: string; suffix?: string; index: numb
   return null;
 }
 function headcountMatch(text: string): { raw: string; suffix?: string } | null {
-  const num = "(?<!\\d)(\\d[\\d,]*(?:\\.\\d+)?)(?![\\d,]|\\.\\d|\\s*%)\\+?\\s*((?:k|thousand)(?![a-z])|千|万)?";
+  const num = "(?<![a-zA-Z\\d])(\\d[\\d,]*(?:\\.\\d+)?)(?![\\d,]|\\.\\d|\\s*%)\\+?\\s*((?:k|thousand)(?![a-z])|千|万)?";
   const result = (match: RegExpExecArray | null) => match ? { raw: match[1]!, ...(match[2] ? { suffix: match[2] } : {}) } : null;
   const enBefore = new RegExp(`${num}\\s+(?:full[- ]time\\s+|total\\s+|active\\s+|current\\s+)?(?:employees?|staff|team\\s+members?|people|headcount)\\b`, "i").exec(text);
   if (enBefore) return result(enBefore);
@@ -329,7 +331,7 @@ const ROW_METRICS: Array<[string, RegExp, string]> = [
 function extractTableRow(text: string, ctx: ExtractionContext): ExtractedFields[] | null {
   const years = ctx.yearColumns;
   if (!years || years.length < 2) return null;
-  const cleaned = cleanStatementText(text).trim().replace(/^(Total net sales|Revenues?|Net income)\s+\(\d{1,2}\)(?=\s)/i,"$1");
+  const cleaned = cleanStatementText(text).replace(/\.{3,}|…+/g, " ").trim().replace(/^(Total net sales|Revenues?|Net income)\s+\(\d{1,2}\)(?=\s)/i,"$1");
   // A PDF can split the parent attribution and its values into adjacent lines. Only join
   // the exact label + sign-note continuation inside a consolidated income statement.
   const continued = ctx.parentProfitLabel && /^[（(]净亏损以/.test(text.trim()) && /^-?\d/.test(cleaned);
@@ -417,7 +419,7 @@ function customerCountMatch(text: string): { raw: string; suffix?: string } | nu
     .replace(/[\d,]+\s*家\s*机构投资者/g, " ");
   // Grounded customer_count extraction: requires an explicit customer-count unit or structured table row
   // so percentages ("58%"), durations ("2 周"), or usage counts ("180 次") are never misread as customer counts.
-  const num = "(?<!\\d)(\\d[\\d,]*(?:\\.\\d+)?)(?![\\d,]|\\.\\d|\\s*%)\\s*((?:k|m|b|thousand|million|billion)(?![a-z])|千万|百万|十亿|千|万|亿)?";
+  const num = "(?<![a-zA-Z\\d])(\\d[\\d,]*(?:\\.\\d+)?)(?![\\d,]|\\.\\d|\\s*%)\\s*((?:k|m|b|thousand|million|billion)(?![a-z])|千万|百万|十亿|千|万|亿)?";
   const result = (match: RegExpExecArray | null) => match ? { raw: match[1]!, ...(match[2] ? { suffix: match[2] } : {}) } : null;
   // 1. Structured spreadsheet row: "Metric: Paying Customers | FY2025 18" or "Unit: count"
   const sheet = new RegExp(`(?:paying\\s+)?(?:customers?|clients?|客户数?)\\s*\\|[^\\d]{0,20}${num}`, "i").exec(text);
@@ -516,7 +518,7 @@ function extractMetricsFromText(rawText: string, fallbackPeriod?: string, ctx: E
   ];
   let matchedRecurring = false;
   // "AI startups on our platform reached $1M in annualized revenue": a customer's milestone, not this company's revenue.
-  const thirdPartyMilestone = /\b(?:companies|startups|customers|clients|businesses|merchants|users|sellers|developers|cohorts?|portfolio companies)\b[^.;。；]{0,80}?\b(?:reach(?:ed|es)?|hit|hits|surpass(?:ed|es)?|achiev(?:e|ed|es)|cross(?:ed|es)?)\b|(?:客户|企业们|商户|开发者)[^。；]{0,30}(?:达到|突破|实现)/i.test(text);
+  const thirdPartyMilestone = /\b(?:companies|startups|customers|clients|businesses|merchants|users|sellers|developers|cohorts?|portfolio companies)\b[^.;。；]{0,80}?\b(?:reach(?:ed|es|ing)?|hit(?:s|ting)?|surpass(?:ed|es|ing)?|achiev(?:e|ed|es|ing)|cross(?:ed|es|ing)?)\b|(?:客户|企业们|商户|开发者)[^。；]{0,30}(?:达到|突破|实现)/i.test(text);
   // "Our revenue and finance automation suite … passed a $500 million revenue run rate": one product line, not the company.
   const segmentOnly = /分(?:区域|产线)来看|(?:国际业务|国内业务|产线)(?:前|第)[一二三四]季度实现收入/.test(text) || /分(?:区域|产线)来看|国际业务|国内业务|产线(?:前|第)|\b(?:suite|product line|business line|segment|division|business unit)\b|产品线|业务线|板块|事业部|分部/i.test(text) && !/\b(?:total|company-wide|overall|consolidated)\b|公司整体|合并|总收入|营业总收入/i.test(text);
   const isCustomerArrTierLine =
@@ -544,9 +546,13 @@ function extractMetricsFromText(rawText: string, fallbackPeriod?: string, ctx: E
       .replace(/\b(?:annual\s+|total\s+|quarterly\s+)?revenue\s+growth(?:\s+rate)?\b/gi, " ")
       .replace(/\b(?:cost\s+of\s+(?:net\s+)?|deferred\s+|unearned\s+)revenues?\b/gi, " ")
       .replace(/\brevenues?\s+from\s+(?!the\s+company\b|operations\b|continuing\s+operations\b)[a-z0-9&/-]+(?:\s+[a-z0-9&/-]+){0,3}\b/gi, " ")
-      .replace(/\b(?:product|service|services|subscription|hardware|software|license|professional\s+services?|commercial|government|u\.?s\.?\s+commercial|u\.?s\.?\s+government|advertising|other|sgi|value-added\s+services?|mobile\s+games?|ip\s+derivatives?|vehicle\s+sales?|cloud)\s+revenues?\b/gi, " ");
+      .replace(/\bannuali[sz]ed revenues?\b/gi, " ")
+      .replace(/\bcontributed\s+[$€£]?[\d,.]+\s*(?:million|billion|thousand|[kmb])?\s+(?:of|in)\s+revenues?\b/gi, " ")
+      .replace(/\b(?:transaction|stablecoin|blockchain rewards|product|service|services|subscription|hardware|software|license|professional\s+services?|commercial|government|u\.?s\.?\s+commercial|u\.?s\.?\s+government|advertising|other|sgi|value-added\s+services?|mobile\s+games?|ip\s+derivatives?|vehicle\s+sales?|cloud)\s+revenues?\b/gi, " ");
   // Strip per-share / per-ADS EPS figures so "Diluted net loss per ADS4 ... was RMB0.32" never becomes company-wide net_income.
   const netIncomeMeasurementText = measurementText
+    // Non-GAAP adjustments are issuer-defined and may differ from Chinese 扣非.
+    .replace(/\b(?:adjusted|non[- ]?gaap)\s+net\s+(?:income|loss|profit)\b/gi, " ")
     .replace(/\b(?:basic\s+and\s+)?(?:diluted\s+|basic\s+)?net\s+(?:income|loss|profit|earnings)\s+per\s+(?:common\s+|ordinary\s+|class\s+[ab]\s+)?(?:share|ads|adr)\w*/gi, " ")
     .replace(/每股(?:基本|稀释|摊薄)?(?:净利|收益|亏损)/g, " ");
   const arrMeasurementText = measurementText.replace(/\b(?:net\s+new|incremental|new)\s+ARR\b/gi, " ");
@@ -555,12 +561,18 @@ function extractMetricsFromText(rawText: string, fallbackPeriod?: string, ctx: E
     if ((metricKey === "revenue" || metricKey === "arr" || metricKey === "mrr") && (thirdPartyMilestone || segmentOnly)) continue;
     if ((metricKey === "revenue" || metricKey === "arr" || metricKey === "mrr" || metricKey === "net_income") && isGuidanceLine) continue;
     if (metricKey === "arr" && isCustomerArrTierLine) continue;
+    // Keep the passage available for review. A milestone is not an exact run rate.
+    if ((metricKey === "arr" || metricKey === "mrr") &&
+        /(?:\b(?:over|more than|at least|exceed(?:s|ed)?|passed|surpassed|above|under|less than)\b|超过|突破|至少|[<>≥≤])\s*[$€£¥￥]?\s*[\d,.]+\s*(?:[kmb]|thousand|million|billion|[万亿])?\s*(?:in\s+)?(?:ARR|MRR|annual recurring revenue|monthly recurring revenue)|(?:\b[AM]RR\b|[年月]经常性收入)\s*(?:is|of|was|为|已)?\s*(?:over|exceed(?:s|ed)?|more than|at least|passed|above|under|less than|超过|突破|至少|[<>≥≤])/i.test(text)) {
+      matchedRecurring = true;
+      continue;
+    }
     // Pre- and post-money differ by the round itself; filing both as one "valuation" would report a false conflict.
     const namesPre = /投前|pre-?\s?money/i.test(text);
     if (metricKey === "valuation" && !namesPre && /投后|post-?\s?money/i.test(text)) continue;
     const allowNeg = metricKey === "net_income";
     // "raised $48M in total" / "累计融资 2 亿元" is history, not the round being raised now.
-    if (metricKey === "funding_raised" && /IPO\s*募资|回购股份|\b(?:in total|total of|to date|since inception|cumulative(?:ly)?|all-time|across (?:\w+ )?rounds)\b|累计|合计|共计|历史融资|过往融资/i.test(text)) continue;
+    if (metricKey === "funding_raised" && /IPO.{0,24}募资|回购股份|\bsince (?:early |late )?20\d\d\b|\bover \d+ rounds\b|^[-•\s]*total funding\b|\b(?:in total|total of|to date|since inception|cumulative(?:ly)?|all-time|across (?:\w+ )?rounds)\b|累计|合计|共计|历史融资|过往融资/i.test(text)) continue;
     const metricSourceText = metricKey === "revenue"
       ? revenueMeasurementText
       : metricKey === "arr"
@@ -592,7 +604,7 @@ function extractMetricsFromText(rawText: string, fallbackPeriod?: string, ctx: E
   }
   const customers = customerCountMatch(measurementText);
   if (customers) results.push({ dimensionKey: "traction", criterionKey: "traction.overall", metricKey: "customer_count", valueType: "number", normalizedValueNumeric: parseNumber(customers.raw, customers.suffix), normalizedValueText: null, normalizedUnit: "count", periodLabel });
-  const headcount = /志愿者|参与义诊|volunteered/i.test(measurementText) ? null : headcountMatch(measurementText);
+  const headcount = /志愿者|参与义诊|员工持股计划|volunteered|\b(?:more than|over|at least|under)\s+[\d,]+\s+(?:employees?|staff|people)\b|[\d,]+\+\s*(?:employees?|staff|people)\b|\bpeople\s+(?:investing|attending|participating)\b|\b(?:HQ|office|branch)\s+(?:passing|reaching|with)\b/i.test(measurementText) ? null : headcountMatch(measurementText);
   if (headcount) results.push({ dimensionKey: "team", criterionKey: "team.overall", metricKey: "headcount", valueType: "number", normalizedValueNumeric: parseNumber(headcount.raw, headcount.suffix), normalizedValueText: null, normalizedUnit: "count", periodLabel });
   if (results.length > 0) return results;
   return [{ dimensionKey, criterionKey: dimensionKey ? `${dimensionKey}.overall` : null, metricKey: null, valueType: "text", normalizedValueNumeric: null, normalizedValueText: text.trim(), normalizedUnit: null, periodLabel }];
@@ -648,6 +660,9 @@ export function extractAllClaimFields(rawText: string, ctx: ExtractionContext = 
   if (markdownTable && markdownTable.length > 0) return markdownTable;
   // Notes on pre-combination results belong to the acquiree, not to the reporting group.
   const acquireeNote = ctx.statement && (/被合并方.*净利润/.test(text) || /^净利润为[:：]\s*0\s*元。$/.test(text));
+  // A comparison row with a percentage change must not fall through to
+  // free text (which could silently read a table in 万元 as yuan).
+  if (ctx.unitHint && /^(?:[一-龥]+净利润|营业总?收入)\s+[-\d,.]+\s+[-\d,.]+\s+[-\d.]+%$/.test(text.trim())) return unclassified();
   const tableRow = acquireeNote ? [] : extractTableRow(text, ctx);
   if (tableRow && tableRow.length > 0) return tableRow;
   if (tableRow) return [{ dimensionKey: null, criterionKey: null, metricKey: null, valueType: "text", normalizedValueNumeric: null, normalizedValueText: text.trim(), normalizedUnit: null, periodLabel: "unspecified" }];
@@ -708,7 +723,7 @@ export function extractClaimFields(text: string): ExtractedFields {
 }
 
 /** Bump whenever extraction rules change, so stored claims are re-derived once on the next start. */
-export const CLAIM_EXTRACTOR_VERSION = "2026-12-15-filing-scope-2";
+export const CLAIM_EXTRACTOR_VERSION = "2026-12-16-source-scope-2";
 
 /** Plain Chinese names for metric keys in text a person reads (summaries, requests, exports). */
 export const METRIC_LABEL_ZH: Record<string, string> = {
@@ -727,6 +742,20 @@ export class VcClaimService {
     this.assertDeal(dealId); const evidence = this.sqlite.prepare(`SELECT ei.id,dm.deal_id,ei.quoted_text,ei.evidence_type,dm.source_kind,ei.source_version_id,ei.location_value,ei.block_index FROM evidence_items ei JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE dm.deal_id=? AND dm.deleted_at IS NULL AND ei.disabled_at IS NULL ORDER BY dm.created_at,dm.id,sv.version,ei.block_index,ei.created_at,ei.rowid`).all(dealId) as EvidenceRow[];
     let created = 0; let updated = 0; const now = Date.now();
     const contexts = new Map<string, ExtractionContext>();
+    // Some PDF text layers put the statement title and units after the data. Look
+    // ahead only on that same page, never borrow units from the previous statement.
+    const pages = new Map<string, { title?: string; units?: string; hasTotal?: boolean; cashFlow?: boolean }>();
+    const pageKey = (e: EvidenceRow) => e.source_version_id + ":" + e.location_value;
+    for (const e of evidence) {
+      if (!e.location_value) continue;
+      const page = pages.get(pageKey(e)) ?? {};
+      const line = e.quoted_text.trim();
+      if (/^(?:condensed )?consolidated statements? of (?:operations|income)$/i.test(line)) page.title = line;
+      if (/^\(in (?:thousands|millions|billions)\b/i.test(line)) page.units = line;
+      if (/^(?:(?:condensed )?consolidated statements? of cash flows|cash flows from operating activities)\b/i.test(line)) page.cashFlow = true;
+      if (/^total revenues?[\s.…]+[$\d]/i.test(line)) page.hasTotal = true;
+      pages.set(pageKey(e),page);
+    }
     const snapshotPeriods = new Map<string, Set<string>>();
     for (const item of evidence) {
       const quarter = /\bQ([1-4])\s+(20\d\d)\s+Financial Results\b/i.exec(item.quoted_text);
@@ -753,7 +782,11 @@ export class VcClaimService {
         else linksByEvidence.set(link.evidence_id, [link]);
       }
       for (const [idx,item] of evidence.entries()) {
-        const ctx = contexts.get(item.source_version_id) ?? {};
+        let ctx = contexts.get(item.source_version_id) ?? {};
+        const page = pages.get(pageKey(item));
+        if (page?.title && page.units && /^(?:three|six|nine|twelve) months ended/i.test(item.quoted_text.trim())) {
+          ctx = updateExtractionContext(updateExtractionContext({}, page.title), page.units);
+        }
         contexts.set(item.source_version_id, updateExtractionContext(ctx, item.quoted_text));
         const publicLead = isPublicLead(item.source_kind, item.evidence_type);
         // A web search hit may describe another company, so its claims stay unverified inferences.
@@ -761,7 +794,9 @@ export class VcClaimService {
         // Some one-page investor sheets split a KPI into three adjacent PDF blocks.
         // Anchor the claim to the value; only join an exact label on the same page.
         const periods = snapshotPeriods.get(item.source_version_id);
-        let extracted = extractAllClaimFields(item.quoted_text, ctx);
+        const subtotal = page?.hasTotal && /^net revenues?[\s.…]+[$\d]/i.test(item.quoted_text.trim());
+        const cashFlowOpening = page?.cashFlow && !page.title && /^net (?:income|loss)[\s.…]+[$(\d]/i.test(item.quoted_text.trim());
+        let extracted = subtotal || cashFlowOpening ? [] : extractAllClaimFields(item.quoted_text, ctx);
         if (periods?.size === 1 && /^(?:\$\d[\d,.]*|\d{1,2}(?:\.\d+)?%)$/.test(item.quoted_text.trim())) {
           const suffix = [evidence[idx+1],evidence[idx+2]].map((e,j) =>
             e && e.source_version_id === item.source_version_id && item.location_value === e.location_value &&
@@ -927,33 +962,19 @@ export class VcClaimService {
       if (/\bgaap\b|\bifrs\b/i.test(text)) return "|gaap";
       return "";
     };
+    const roundOf = (text: string) => (/\bseries\s+([a-h])\b|(?<![a-z])([a-h])\s*\+?\s*轮/i.exec(text)?.slice(1).find(Boolean) ?? "").toUpperCase();
     const groups = new Map<string, Array<Record<string, unknown>>>();
     for (const claim of claims) {
       const canonicalPeriod = String(claim.period_label ?? "").replace(/^FY(20\d{2})$/i, "$1");
       const basis = accountingBasis(String(claim.metric_key ?? ""), String(claim.claim_text ?? ""));
       const key = `${claim.entity_key}|${claim.metric_key}|${canonicalPeriod}${basis}`;
-      groups.set(key, [...(groups.get(key) ?? []), claim]);
-    }
-    // Headcount is a point-in-time snapshot: if multiple sources report current headcount differing by >=2x
-    // within 1 year (or unspecified), consolidate them so large discrepancies (e.g. 224 vs 1,000) are not missed.
-    const headcountClaims = claims.filter((c) => String(c.metric_key) === "headcount" && Number(c.normalized_value_numeric) > 0);
-    if (headcountClaims.length >= 2) {
-      const hasExactHeadcountConflict = [...groups.entries()].some(([k, list]) => k.includes("|headcount|") && this.distinctValues(list).size >= 2);
-      if (!hasExactHeadcountConflict) {
-        const vals = headcountClaims.map((c) => Number(c.normalized_value_numeric));
-        const years = headcountClaims
-          .map((c) => /\b(20\d{2})\b/.exec(String(c.period_label ?? ""))?.[1])
-          .filter((y): y is string => Boolean(y))
-          .map(Number);
-        const yearSpan = years.length >= 2 ? Math.max(...years) - Math.min(...years) : 0;
-        if (Math.max(...vals) / Math.min(...vals) >= 2 && yearSpan <= 1) {
-          for (const k of [...groups.keys()]) {
-            if (k.includes("|headcount|")) groups.delete(k);
-          }
-          const latestPeriod = headcountClaims.map((c) => String(c.period_label ?? "")).find((p) => p && p !== "unspecified") ?? "current";
-          groups.set(`${headcountClaims[0]!.entity_key}|headcount|${latestPeriod}`, headcountClaims.map((c) => ({ ...c, period_label: latestPeriod })));
-        }
-      }
+      // A pasted source can contain several rounds. Bind the round to the
+      // clause that actually yielded this amount, not the first round mentioned.
+      const clause = claim.metric_key === "funding_raised" ? String(claim.claim_text).split(/[\n;；]/).find(part =>
+        roundOf(part) && extractMetricsFromText(part).some(f => f.metricKey === "funding_raised" &&
+          f.normalizedValueNumeric === Number(claim.normalized_value_numeric))) : undefined;
+      const scoped = clause ? key + "|series:" + roundOf(clause) : key;
+      groups.set(scoped, [...(groups.get(scoped) ?? []), claim]);
     }
     const active = new Set<string>(); const now = Date.now();
     this.sqlite.transaction(() => {
@@ -963,7 +984,6 @@ export class VcClaimService {
         const first = members[0]!;
         // Valuations are only comparable on the same basis (pre vs post money) and for the same round.
         const basisOf = (text: string) => /投后|post-?\s?money|including the new (?:capital|money|funding)|含本轮/i.test(text) ? "post" : /投前|pre-?\s?money/i.test(text) ? "pre" : "unknown";
-        const roundOf = (text: string) => (/\bseries\s+([a-h])\b|(?<![a-z])([a-h])\s*\+?\s*轮/i.exec(text)?.slice(1).find(Boolean) ?? "").toUpperCase();
         const valuationBasisUnclear = String(first.metric_key) === "valuation" && (() => {
           const bases = new Set(members.map((item) => basisOf(String(item.claim_text ?? ""))));
           const rounds = new Set(members.map((item) => roundOf(String(item.claim_text ?? ""))).filter(Boolean));
