@@ -66,7 +66,7 @@ export function quotedAmounts(text: string, label: RegExp): Array<{ millions: nu
     const beforeMatch = amountBeforePattern.exec(prefix);
     if (!beforeMatch) continue;
     const beforePrefix = prefix.slice(0, beforeMatch.index);
-    if (/(?:[~～–—-]|至|到|\bto\b|\bor\b)\s*$/i.test(beforePrefix)) continue;
+    if (/(?:[~～–—<>≤≥-]=?|至|到|至少|超过|不低于|\b(?:to|or|over|above|under|at least|up to|more than|less than)\b)\s*$/i.test(beforePrefix)) continue;
     const before = parse(beforeMatch[1]!.trim());
     if (before) found.push({ millions: before.millions, amount: before.amount, currency: before.currency });
   }

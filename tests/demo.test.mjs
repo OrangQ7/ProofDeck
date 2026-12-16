@@ -159,3 +159,51 @@ describe("Source attribution and financing history", () => {
     assert.deepEqual(table("单位：万元","项目 2025 年 2024 年 本年比上年增减","扣除非经常性损益后净利润 2,944,570.00 3,698,289.00 -20.38%"), []);
   });
 });
+
+describe("Comparative statements and financing announcements", () => {
+  it("keeps the December end month on a single pair of quarter columns", () => {
+    const facts = table("CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS (Unaudited)",
+      "(In millions, except share data)", "Three Months Ended", "December 28,", "2024", "December 30,", "2023",
+      "Total net sales (1) 120 115", "Net income ! 31 ! 28",
+      "CONDENSED CONSOLIDATED STATEMENTS OF CASH FLOWS", "Three Months Ended", "Net income 31 28");
+    assert.deepEqual(facts, [
+      ["revenue","2024-12-3M",120000000,"USD"],["revenue","2023-12-3M",115000000,"USD"],
+      ["net_income","2024-12-3M",31000000,"USD"],["net_income","2023-12-3M",28000000,"USD"],
+    ]);
+  });
+
+  it("matches the issuer, round and amount without mixing translated amounts", () => {
+    const p = extractDealProfile("# Canyon has raised a new round of funding\nCanyon has raised a $240 million (€200 million) funding round at a $4B valuation.", "brief.md");
+    assert.equal(p.name,"Canyon");
+    assert.deepEqual(p.roundSize,{currency:"USD",amount:240000000});
+    const europe = extractDealProfile("# North AI raises 1.2B€ for research\nWe announce a Series C funding round of 1.2B€ at a 4B€ post-money valuation.", "annual.md");
+    assert.equal(europe.name,"North AI");
+    assert.deepEqual(europe.roundSize,{currency:"EUR",amount:1200000000});
+    assert.equal(europe.stage,"Series C");
+    assert.equal(extractDealProfile("# New funding to grow | Grove\nWe raised $30 million.", "Grove.md").name,"Grove");
+  });
+
+  it("recognizes later rounds, excludes preferred stock and keeps partial closings separate", () => {
+    for (const letter of ["G","H","I","J","K"]) {
+      const p = extractDealProfile("# Grove raises $30M Series "+letter+" at $280M valuation\nWe raised $30 million in Series "+letter+" funding.", "brief.md");
+      assert.equal(p.stage,"Series "+letter);
+      assert.equal(p.name,"Grove");
+      assert.equal(p.roundSize.amount,30000000);
+    }
+    assert.equal(extractDealProfile("Grove\nSeries I preferred stock", "brief.md").stage, null);
+    const planned = table("The company is raising $40 million and has completed $28 million to date.");
+    assert.deepEqual(planned, [["funding_raised","unspecified",40000000,"USD"]]);
+    assert.deepEqual(table("Since early 2024 the company has raised $91 million."), []);
+    // Only the raise is bounded. Keep the independently quoted valuation.
+    assert.deepEqual(table("We signed a Series I fundraise of more than $6 billion (€5.4 billion) at a $50 billion valuation."),
+      [["valuation","unspecified",50000000000,"USD"]]);
+  });
+
+  it("keeps run rates and upper or lower bounds out of precise filing metrics", () => {
+    assert.deepEqual(table("Run-rate revenue is $10 billion.", "Revenue run-rate reached $9 million.", "Our run rate revenue grew to $8 million in 2025 from $5 million in 2024.", "Over 300,000 business customers", "Net retention rate sustaining >140%.", "Non-GAAP subscription gross margins above 80%", "This financing values the company at >$10 billion.", "投前估值超过 10 亿元人民币。"), []);
+    assert.equal(table("Net revenue retention 118%")[0][2],118);
+    assert.equal(table("FY2025 total revenue $600 million")[0][2],600000000);
+    assert.deepEqual(quotedAmounts("More than $80M pre-money valuation",quotedFields.askingPreMoney),[]);
+    assert.deepEqual(quotedAmounts("$80M pre-money valuation",quotedFields.askingPreMoney),[{amount:80000000,currency:"USD",millions:80}]);
+  });
+});

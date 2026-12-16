@@ -87,15 +87,19 @@ export class VcCompanyWorkspaceService {
         (r.source !== source || step === first.step || Math.abs(r.amount-amount)>step/2)))) continue;
       facts.push({ metric, period, amount, unit, evidenceId });
     }
-    const rank = (p: string) => p.length === 4 ? 100 : p.includes("YTD") ? 60 + Number(p.slice(-2))
-      : /-[69]M$/.test(p) ? 50 + Number(p.slice(5,7)) : p.includes("-Q") ? Number(p.slice(-1))*3 : Number(p.slice(5,7));
+    // Order partial disclosures by end month first, then prefer the longer
+    // span at that same date. A prior YTD total must not mask a newer quarter.
+    const endMonth = (p: string) => p.includes("YTD") ? Number(p.slice(-2))
+      : p.includes("-Q") ? Number(p.slice(-1))*3 : Number(p.slice(5,7));
+    const rank = (p: string) => p.length === 4 ? 200 : endMonth(p)*10 +
+      (p.includes("YTD") || /-[69]M$/.test(p) ? 1 : 0);
     const periods = facts.filter(f=>f.metric==="revenue").map(f=>f.period).sort((a,b)=>rank(b)-rank(a));
     const active = periods[0];
     if (!active) return [];
     const keys = ["revenue","net_income_parent","net_income","net_income_adjusted","gross_margin"];
     const main = facts.filter(f=>f.period===active).sort((a,b)=>keys.indexOf(a.metric)-keys.indexOf(b.metric));
     // Include the separately reported quarter with partial totals; do not add it to the cumulative figure.
-    const q = periods.find(p => /-Q[1-4]$|-3M$/.test(p));
+    const q = periods.find(p => /-Q[1-4]$|-3M$/.test(p) && endMonth(p) === endMonth(active));
     const quarter = active.length > 4 && q && q !== active ? facts.filter(f=>f.period===q && f.metric==="revenue") : [];
     return [...main, ...quarter];
   }

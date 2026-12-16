@@ -158,4 +158,20 @@ describe("Interactive case and personal pipeline", () => {
     assert.match(text,/3\.93亿/);
     assert.match(text,/3\.92亿/);
   });
+
+  it("shows the newer standalone quarter even when an older YTD report is imported last", async () => {
+    const deal = await call("/v1/vc/companies",{name:"Comparative fiscal quarters",stage:"Seed",actor:"Test"},201);
+    const root = "/v1/vc/deals/" + deal.dealId;
+    for (const [filename, lines] of [
+      ["later.txt",["Three Months Ended","December 28,","2024","December 30,","2023","Total net sales 125 110","Net income 20 15"]],
+      ["earlier.txt",["Three Months Ended Nine Months Ended","June 29,","2024","June 30,","2023","Total net sales 90 80 290 250","Net income 18 12 68 55"]],
+    ]) {
+      const text = ["CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS","(In millions)",...lines].join("\n\n");
+      await call(root+"/materials",{filename,contentBase64:Buffer.from(text).toString("base64"),uploadedBy:"Test"},201);
+      await call(root+"/claims/analyze",{actor:"Test"},201);
+    }
+    const state = await call(root+"/workspace");
+    assert.deepEqual(state.filingFacts.map(f => [f.period,f.amount]),[["2024-12-3M",125000000],["2024-12-3M",20000000]]);
+    assert.equal((await call(root+"/valuation")).input.arrBasis.kind, "assumption");
+  });
 });
