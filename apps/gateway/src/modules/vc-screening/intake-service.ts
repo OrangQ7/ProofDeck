@@ -150,16 +150,20 @@ export class VcIntakeService {
   buildScreeningDigest(dealId: string): ScreeningDigest {
     const ws = this.workspace.company(dealId);
     const deal = ws.deal;
-    const latestRun = ws.runs.find(r => r.id === deal.latestRunId && r.status === "completed");
+    const storedRun = ws.runs.find(r => r.id === deal.latestRunId && r.status === "completed");
+    const usable = new Set(ws.evidence.filter(row => !row.disabledAt && row.aiProcessingAllowed !== false && row.storageAllowed !== false).map(row => row.id));
+    const stale = storedRun?.criteria.some(criterion => criterion.unavailableEvidenceCount > 0
+      || criterion.evidenceIds.some(id => !usable.has(id))) ?? false;
+    const latestRun = stale ? undefined : storedRun;
     const coverage = latestRun ? Math.round(deal.evidenceCoverage ?? 0) : null;
     const checkOnly = !latestRun || !latestRun.model || latestRun.model.startsWith("local-evidence-constrained") || deal.screeningScore == null;
     const tier = checkOnly ? "" : tierOf(deal.screeningScore);
-    const vZh = !latestRun ? "仅核对原文" : checkOnly ? "仅核对材料" : verdictZh(deal.suggestedResult);
-    const vEn = !latestRun ? "Source review only" : checkOnly ? "Evidence review only" : verdictEn(deal.suggestedResult);
+    const vZh = stale ? "引用已变化，请更新初筛" : !latestRun ? "仅核对原文" : checkOnly ? "仅核对材料" : verdictZh(deal.suggestedResult);
+    const vEn = stale ? "Sources changed; refresh screening" : !latestRun ? "Source review only" : checkOnly ? "Evidence review only" : verdictEn(deal.suggestedResult);
     const spikes = checkOnly ? [] : (deal.spikes?.map((s) => s.label) ?? []).slice(0, 2);
     const fatalPool: string[] = [
       ...ws.conflicts.map((c) => `核实 ${c.metricKey.toUpperCase()}（${c.periodLabel}）的不同口径`),
-      ...deal.redFlags.slice(0, 3).map((flag) => `红旗核查：${flag}`),
+      ...(stale ? [] : deal.redFlags.slice(0, 3).map((flag) => `红旗核查：${flag}`)),
       ...(latestRun?.criteria ?? [])
         .filter((c) => c.rawScore !== null && c.rawScore <= 1)
         .sort((a, b) => (a.rawScore ?? 0) - (b.rawScore ?? 0))
@@ -169,6 +173,7 @@ export class VcIntakeService {
     const topQuestions = [...new Set(fatalPool.filter(Boolean))].slice(0, 3);
 
     const markdown = [
+      stale ? `**${deal.companyName}** 材料引用有变 · 本次不转发旧评分或建议，请复跑初筛` :
       !latestRun ? `**${deal.companyName}** 材料核对 · 未运行早期项目评分` : checkOnly
         ? `**${deal.companyName}** 初筛速报：${vZh}（资料覆盖率 ${coverage}%）`
         : `**${deal.companyName}** 初筛速报：${vZh}（评级 **${tier}** · 覆盖率 ${coverage}%）`,
@@ -473,7 +478,8 @@ export class VcIntakeService {
       roundName: preview?.roundName || preview?.stage || "Unknown",
       ...(preview?.sector ? { sector: preview.sector } : {}),
       ...(preview?.geography ? { geography: preview.geography } : {}),
-      ...(preview?.defaultCheckSize != null ? { requestedCheckSize: preview.defaultCheckSize } : {}),
+      // A fund default is a suggestion for the manual form, not an analyst decision
+      // or a company disclosure. Fast triage must leave the project cheque unset.
       actor: input.actor,
     });
 

@@ -30,7 +30,13 @@ export function arrBasisLabel(basis: ArrBasisDto | undefined, zh: boolean, opts?
     return zh ? "收入资料存在未核实的口径差异，请先对账，暂不展示单一金额。" : "Conflicting revenue figures. Reconcile the sources before using one amount.";
   }
   if (basis.kind === "fx_missing") {
-    const figure = formatNativeMoney(basis.originalAmount ?? 0, basis.originalCurrency, zh);
+    if (basis.originalAmount == null || !basis.originalCurrency) return zh ? "缺汇率或原始金额，不能折算" : "Original amount or exchange rate missing; not converted.";
+    const figure = formatNativeMoney(basis.originalAmount, basis.originalCurrency, zh);
+    if (basis.metric === "mrr") {
+      const monthly = formatNativeMoney(basis.originalAmount / 12, basis.originalCurrency, zh);
+      return zh ? `材料披露 MRR ${monthly}/月，按 12 倍年化为 ${figure}，不是材料披露的 ARR；待填汇率`
+        : `Source MRR: ${monthly}/mo. Annualized run rate: ${figure}/yr (MRR × 12, not reported ARR). Enter an exchange rate to convert it.`;
+    }
     return zh ? `缺汇率：材料披露 ${figure}，暂未折算为基金币种；请在「估值」页填写汇率` : `The source reports ${figure}. Enter an exchange rate in Valuation to convert it.`;
   }
   if (basis.kind === "analyst") return zh ? "分析师手动输入" : "Entered by analyst";
@@ -42,14 +48,16 @@ export function arrBasisLabel(basis: ArrBasisDto | undefined, zh: boolean, opts?
   const fxCurrency = basis.fxCurrency ?? (basis.originalCurrency === "USD" ? undefined : basis.originalCurrency);
   const rate = basis.fxRate && basis.originalCurrency === "USD" ? 1 / basis.fxRate : basis.fxRate;
   const fx = rate && fxCurrency ? (zh ? `，按假设汇率 1 美元兑换 ${Number(rate.toPrecision(8))} ${fxCurrency}` : `, converted at an assumed ${Number(rate.toPrecision(8))} ${fxCurrency}/USD`) : "";
-  return `${status} · ${metric} ${amount} ${basis.originalCurrency ?? ""}${fx}${basis.citation ? ` · ${cleanCitation(basis.citation)}` : ""}`;
+  const raw = basis.metric === "mrr" ? (zh ? `原始 MRR ${amount} ${basis.originalCurrency ?? ""}/月，按 12 倍年化` : `source MRR ${amount} ${basis.originalCurrency ?? ""}/mo, annualized × 12`) : `${metric} ${amount} ${basis.originalCurrency ?? ""}`;
+  return `${status} · ${raw}${fx}${basis.citation ? ` · ${cleanCitation(basis.citation)}` : ""}`;
 }
 
 /** Why a valuation range is only a trial calculation; empty when its inputs support a cheap/fair/expensive call. */
 export function trialReasons(output: ValuationOutputDto, zh: boolean): string[] {
   const reasons: string[] = [];
   const kind = output.arrBasis?.kind;
-  const metricName = output.arrBasis?.metric === "revenue" ? (zh ? "营业收入" : "Revenue") : "ARR";
+  const metricName = output.arrBasis?.metric === "revenue" ? (zh ? "营业收入" : "Revenue")
+    : output.arrBasis?.metric === "mrr" ? (zh ? "MRR 年化" : "Annualized MRR") : "ARR";
   if (!transactionGrounded(output)) reasons.push(zh ? "投前报价、整轮募资或拟投金额有待核对" : "transaction terms are incomplete");
   if (transactionGrounded(output) && Object.values(output.transactionSources ?? {}).some((source) => source.kind === "company_stated")) {
     reasons.push(zh ? "公司披露条款待核验" : "company terms are unverified");
@@ -131,7 +139,8 @@ export function chequeText(output: ValuationOutputDto, zh: boolean): string {
 
 /** ARR line for memos and exports: the figure only when it comes from the materials or an analyst; never the model placeholder. */
 export function arrLine(output: ValuationOutputDto, zh: boolean, opts?: { publicFiling?: boolean }): string {
-  const metricName = output.arrBasis?.metric === "revenue" ? (zh ? "营业收入" : "Revenue") : "ARR";
+  const metricName = output.arrBasis?.metric === "revenue" ? (zh ? "营业收入" : "Revenue")
+    : output.arrBasis?.metric === "mrr" ? (zh ? "MRR 年化" : "Annualized MRR") : "ARR";
   if (!supportedCurrency(output.currency)) return zh ? "基金币种缺失或暂不支持，未折算收入" : "Revenue unavailable in this fund currency";
   if (output.arrBasis?.kind === "unverified_conflict") return zh ? `${metricName}：材料间有冲突，尚未核实，不填数字` : `${metricName} figures conflict. No single figure has been adopted.`;
   if (valuationGrounding(output, zh).arr) return `${metricName} ${output.currency} ${millions(output.currentArr!)}M · ${arrBasisLabel(output.arrBasis, zh, opts)}`;

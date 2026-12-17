@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { buildServer } from "../apps/gateway/scripts/vc-web-server.ts";
 import { extractDealProfile } from "../apps/gateway/src/modules/vc-screening/deal-profile.ts";
-import { extractAllClaimFields, updateExtractionContext } from "../apps/gateway/src/modules/vc-screening/claim-service.ts";
+import { extractAllClaimFields, updateExtractionContext, reportedStep } from "../apps/gateway/src/modules/vc-screening/claim-service.ts";
 import { extractQuotedTransaction, originalTransaction } from "../apps/gateway/src/modules/vc-screening/transaction-terms.ts";
 import { buildMarkdownMemo } from "../apps/vc-web/src/components/IcMemoModal.tsx";
 
@@ -136,7 +136,7 @@ test("Only explicit current fundraising terms in the selected currency enter the
 test("A USD fund retains the source GBP without making an implicit FX conversion", t => importMeridian(t, false));
 test("A UK fund models the disclosed £2m round separately from its £1m cheque", t => importMeridian(t, true));
 
-async function importMeridian(t, uk) {
+async function financialRequest(t, uk) {
   const dir = await mkdtemp(join(tmpdir(), "proofdeck-uk-"));
   const server = await buildServer(dir, uk);
   t.after(async () => {
@@ -150,6 +150,56 @@ async function importMeridian(t, uk) {
     assert.ok(response.statusCode < 300, url + " " + response.body.slice(0, 200));
     return response.json();
   };
+  return request;
+}
+
+test("Missing amounts never borrow neighbouring figures from English or Chinese decks", () => {
+  for (const line of [
+    "ARR was not disclosed, revenue £2.4m.",
+    "We did not disclose ARR, revenue was £2.4m.",
+    "Annual recurring revenue (ARR): not available | Revenue £2.4m",
+    "ARR: — | Revenue £2.4m",
+  ]) assert.deepEqual(facts(line), [["revenue", 2_400_000, "GBP", "unspecified"]], line);
+  assert.deepEqual(facts("ARR: n/a | MRR £100,000"), [["mrr", 100_000, "GBP/month", "unspecified"]]);
+  assert.deepEqual(facts("MRR not available, ARR £1.2m"), [["arr", 1_200_000, "GBP/year", "unspecified"]]);
+  assert.deepEqual(facts("ARR 尚未披露，本轮融资 200 万美元"), [["funding_raised", 2_000_000, "USD", "unspecified"]]);
+  assert.deepEqual(facts("净利润暂未披露，营业收入16.99亿元"), [["revenue", 1_699_000_000, "CNY", "unspecified"]]);
+  assert.deepEqual(facts("ARR - £1.2m"), [["arr", 1_200_000, "GBP/year", "unspecified"]]);
+  assert.equal(extractAllClaimFields("ARR: not disclosed")[0].normalizedValueText, "ARR: not disclosed");
+});
+
+test("Two dated observations retain their own periods and currencies in either narrative order", () => {
+  const expected = [["arr", 1_200_000, "GBP/year", "2025"], ["arr", 900_000, "USD/year", "2024"]];
+  assert.deepEqual(facts("ARR grew from $900k in 2024 to £1.2m in 2025."), expected);
+  assert.deepEqual(facts("ARR grew to £1.2m in 2025 from $900k in 2024."), expected);
+  assert.deepEqual(facts("MRR increased from GBP 80k in FY2024 to GBP 100k in FY2025."), [
+    ["mrr", 100_000, "GBP/month", "FY2025"], ["mrr", 80_000, "GBP/month", "FY2024"],
+  ]);
+  assert.deepEqual(facts("ARR rose from 900k in 2024 to £1.2m in 2025."), [
+    ["arr", 1_200_000, "GBP/year", "2025"], ["arr", 900_000, "currency_unspecified/year", "2024"],
+  ]);
+  assert.deepEqual(facts("Revenue rose from £900k in 2024 to €1.2m in 2025."), [
+    ["revenue", 1_200_000, "EUR", "2025"], ["revenue", 900_000, "GBP", "2024"],
+  ]);
+});
+
+test("A missing ARR with disclosed MRR cannot depress the valuation basis twelvefold", async (t) => {
+  const request = await financialRequest(t, true);
+  const { dealId } = await request("/v1/vc/companies", { name: "Quayside Tools Ltd", stage: "Seed", actor: "Test" });
+  const root = "/v1/vc/deals/" + dealId;
+  const content = "Quayside Tools Ltd\n\nNovember 2026 ARR: n/a | MRR £100,000";
+  await request(root + "/materials", {
+    filename: "update.txt", contentBase64: Buffer.from(content).toString("base64"), uploadedBy: "Test",
+  });
+  await request(root + "/claims/analyze", { actor: "Test" });
+  const { input } = await request(root + "/valuation");
+  assert.equal(input.arrBasis.metric, "mrr");
+  assert.equal(input.currentArr, 1.2);
+  assert.deepEqual((await request(root + "/workspace")).conflicts, []);
+});
+
+async function importMeridian(t, uk) {
+  const request = await financialRequest(t, uk);
   const file = { filename: "Meridian.md", contentBase64: Buffer.from(meridian).toString("base64") };
   const preview = await request("/v1/vc/imports/profile-preview", file);
   assert.equal(preview.name, deal.companyName);
@@ -192,3 +242,83 @@ async function importMeridian(t, uk) {
   assert.match(memo, /2,000,000 GBP/);
   assert.doesNotMatch(memo, /(?:8,000,000|2,000,000|1,200,000) USD/);
 }
+
+test("A negative gross margin never becomes a profitable one in prose", () => {
+  for (const quote of ["2025年毛利率为-12.5%", "2025 gross margin: −12.5%", "-12.5% gross margin in 2025"]) {
+    assert.deepEqual(facts(quote), [["gross_margin", -12.5, "percent", "2025"]], quote);
+  }
+  assert.deepEqual(facts("Gross margin above 65%"), []);
+  assert.deepEqual(facts("2025 gross margin: 12.5%"), [["gross_margin", 12.5, "percent", "2025"]]);
+});
+
+test("Month-first, ISO and Chinese dates inside a KPI never supply its amount", () => {
+  for (const quote of ["ARR as of March 31, 2026 was £1.2m", "ARR as of Mar. 31st, 2026 was £1.2m", "ARR as of 2026-03-31 was £1.2m", "ARR 截至2026年3月31日为120万英镑"]) {
+    assert.deepEqual(facts(quote), [["arr", 1_200_000, "GBP/year", "2026-03"]], quote);
+  }
+  assert.deepEqual(facts("Revenue for the year ended December 31, 2025 was $3.6 million"), [["revenue", 3_600_000, "USD", "2025"]]);
+  assert.deepEqual(facts("Revenue for the three months ended December 31, 2025 was $3.6 million"), [["revenue", 3_600_000, "USD", "2025-12-3M"]]);
+});
+
+test("Chinese parallel statements honor the shared trailing scale, not just its currency", () => {
+  const quote = "2023年至2025年营业收入分别为1.2、2.8、4.5亿元";
+  assert.deepEqual(facts(quote), [
+    ["revenue", 120_000_000, "CNY", "2023"], ["revenue", 280_000_000, "CNY", "2024"], ["revenue", 450_000_000, "CNY", "2025"],
+  ]);
+  assert.equal(reportedStep(quote, 120_000_000), 10_000_000);
+  assert.deepEqual(facts("2024年、2025年归母净利润分别为-12.8及16.1万美元"), [
+    ["net_income_parent", -128_000, "USD", "2024"], ["net_income_parent", 161_000, "USD", "2025"],
+  ]);
+  assert.deepEqual(facts("2024年、2025年营收分别为8000万元、1.2亿元"), [
+    ["revenue", 80_000_000, "CNY", "2024"], ["revenue", 120_000_000, "CNY", "2025"],
+  ]);
+});
+
+test("Non-sterling statement headings and Markdown tables keep their printed currency and scale", () => {
+  const ctx = updateExtractionContext({}, "2026 2025");
+  const amounts = [["revenue", 2_500_000, "EUR", "2026"], ["revenue", 1_600_000, "EUR", "2025"]];
+  assert.deepEqual(facts("Revenue (€m) 2.5 1.6", ctx), amounts);
+  assert.deepEqual(facts("Revenue 2.5 1.6", updateExtractionContext(ctx, "EUR m")), amounts);
+  assert.deepEqual(facts("| €m | 2026 | 2025 |\n|---|---|---|\n| Revenue | 2.5 | 1.6 |"), amounts);
+  assert.deepEqual(facts("| USD m | 2026 | 2025 |\n|---|---|---|\n| Revenue | 2.5 | 1.6 |"), [
+    ["revenue", 2_500_000, "USD", "2026"], ["revenue", 1_600_000, "USD", "2025"],
+  ]);
+  assert.deepEqual(facts("Net income (EUR '000) 125 (18)", ctx), [
+    ["net_income", 125_000, "EUR", "2026"], ["net_income", -18_000, "EUR", "2025"],
+  ]);
+});
+
+test("An amount raised from customers and staff serving them are not customer counts", () => {
+  assert.deepEqual(facts("We raised £1.2m from customers."), [["funding_raised", 1_200_000, "GBP", "unspecified"]]);
+  assert.deepEqual(facts("We have 30 employees supporting customers."), [["headcount", 30, "count", "unspecified"]]);
+  assert.deepEqual(facts("We received GBP 450,000 from our customers."), []);
+  assert.deepEqual(facts("41 NHS and private clinic customers"), [["customer_count", 41, "count", "unspecified"]]);
+  assert.deepEqual(facts("We raised £1.2m from 85 customers.").find(([key]) => key === "customer_count"), ["customer_count", 85, "count", "unspecified"]);
+});
+
+test("Guidance in either language remains source text instead of reported operating facts", () => {
+  for (const quote of [
+    "预计2026年营业收入1.5亿元", "2026年预计ARR增加至840万元，净利润1000万元", "预计2026年毛利率达66%",
+    "预计2026年至2027年营业收入分别为1亿元、1.5亿元。", "Target gross margin: 82%", "The company expects gross margin of 78% in Q4 2026.",
+    "2027 target: 125 paying customers",
+  ]) {
+    assert.deepEqual(facts(quote), [], quote);
+    assert.equal(extractAllClaimFields(quote)[0].normalizedValueText, quote);
+  }
+  assert.deepEqual(facts("2025年营收1亿元；2026年预计营收1.5亿元"), [["revenue", 100_000_000, "CNY", "2025"]]);
+  assert.deepEqual(facts("2025年营业收入1亿元，超过预期"), [["revenue", 100_000_000, "CNY", "2025"]]);
+  assert.deepEqual(facts("2025 gross margin of 60% beat our original target."), [["gross_margin", 60, "percent", "2025"]]);
+});
+
+test("A forecast in a neighboring clause does not erase reported results", () => {
+  assert.deepEqual(facts("FY2025 revenue was £2.4m, and we forecast FY2026 revenue of £3m."), [["revenue", 2_400_000, "GBP", "FY2025"]]);
+  assert.deepEqual(facts("FY2025 revenue £2.4m, driven by three projects."), [["revenue", 2_400_000, "GBP", "FY2025"]]);
+  assert.deepEqual(facts("2025年营业收入2.4亿元，预计2026年营业收入3亿元。"), [["revenue", 240_000_000, "CNY", "2025"]]);
+  assert.deepEqual(facts("FY2025 gross margin was 43% while management projects FY2026 gross margin of 60%."), [["gross_margin", 43, "percent", "FY2025"]]);
+  assert.deepEqual(facts("FY2026 revenue forecast is £3m, but actual FY2025 revenue was £2.4m."), [["revenue", 2_400_000, "GBP", "FY2025"]]);
+  assert.deepEqual(facts("Revenue was £2.4m; our FY2026 forecast is £3m."), [["revenue", 2_400_000, "GBP", "unspecified"]]);
+  assert.deepEqual(facts("ARR as of March 31, 2026 was £1.2m, but we expect ARR to reach £2m in FY2027."), [["arr", 1_200_000, "GBP/year", "2026-03"]]);
+  assert.deepEqual(facts("2025年营业收入2.4亿元，2026年预计收入3亿元。"), [["revenue", 240_000_000, "CNY", "2025"]]);
+  assert.deepEqual(facts("Our board projects FY2026 sales of £3m."), []);
+  assert.deepEqual(facts("We expect FY2026 revenue of £3m, and FY2027 revenue of £4m."), []);
+  assert.deepEqual(facts("2026年目标营业收入3亿元"), []);
+});

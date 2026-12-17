@@ -122,6 +122,11 @@ export async function createTrial({origin,ttl=60*60*1000,capacity=20}){
 if(process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
   if(!process.argv.includes('--serve'))await compile()
   if(!process.argv.includes('--build')){
+    try {
+      await readFile(join(dist,'index.html'))
+    } catch (error) {
+      throw new Error('Trial UI is missing or unreadable. Run npm run web:build before npm run web:serve.', {cause:error})
+    }
     const port=Number(process.env.PORT||5198)
     const origin=process.env.PUBLIC_ORIGIN||'http://127.0.0.1:'+port
     if(process.env.PUBLIC_ORIGIN && !process.env.PUBLIC_ORIGIN.startsWith('https://'))throw Error('PUBLIC_ORIGIN must use HTTPS')

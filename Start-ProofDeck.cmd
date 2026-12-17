@@ -19,19 +19,14 @@ if not exist "node_modules\tsx\package.json" (
 set "VC_WEB_PORT=5228"
 set "VC_GATEWAY_PORT=4328"
 set "PD_AI_DATA="
-if not exist "dist\index.html" (
-  echo Building the user interface...
-  node --import tsx start.mjs --build-only
-  if errorlevel 1 (
-    pause
-    exit /b 1
-  )
-)
-echo ProofDeck AI -- please keep this window open.
+rem This launcher runs from source. Always rebuild so the UI and gateway match.
+echo ProofDeck AI -- building the current interface. Please keep this window open.
 echo When ready, open http://127.0.0.1:5228/?lang=zh
 if /i "%~1"=="--no-browser" (
-  node --import tsx start.mjs --built
+  node --import tsx start.mjs
 ) else (
-  node --import tsx start.mjs --built --open
+  node --import tsx start.mjs --open
 )
-if errorlevel 1 pause
+set "PD_EXIT=%ERRORLEVEL%"
+if not "%PD_EXIT%"=="0" pause
+exit /b %PD_EXIT%

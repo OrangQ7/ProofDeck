@@ -219,12 +219,14 @@ function JudgmentDigest({ data, zh }: { data: DdWorkflowDto; zh: boolean }) {
 function explainError(code: string, zh: boolean): string {
   const map: Record<string, [string, string]> = {
     vc_dd_status_needs_material: ["“已收到 / 已核实 / 有出入”必须先关联一份本项目的资料", "Received / verified / discrepancy must be linked to a document in this deal"],
+    vc_dd_material_not_verifiable: ["当前版本没有可核验的原文。请更换资料或重新解析。", "No usable source in this version. Replace or reprocess the document."],
     vc_dd_material_not_in_deal: ["该资料不属于本项目", "That document is not in this deal"],
     vc_dd_risk_conflict_not_dismissed: ["原指标仍有有效冲突，无法排除该风险。", "Evidence for this conflict is still active."],
     vc_dd_risk_reviewer_unassigned: ["待指定复核人：指定前任何风险都不能被排除", "No reviewer assigned: nobody can exclude a risk yet"],
     vc_dd_risk_reviewer_not_authorized: ["只有指定复核人可以确认排除", "Only the designated reviewer can confirm an exclusion"],
     vc_dd_risk_review_evidence_required: ["确认排除需至少引用一条原文证据", "Cite at least one source evidence item to exclude"],
-    vc_dd_risk_review_evidence_invalid: ["引用的证据不属于本项目", "That evidence is not in this deal"],
+    vc_dd_risk_review_evidence_invalid: ["请重新选择本项目当前有效的原文", "Choose a current source from this deal."],
+    vc_judgment_evidence_invalid: ["原文已失效或不属于本项目，请重新选择。", "Source unavailable or superseded. Choose a current passage."],
     vc_dd_risk_reviewer_invalid: ["请填写复核人、授权人和理由", "Enter reviewer, authoriser and reason"],
     vc_dd_risk_not_conflict_derived: ["只有由数据冲突导入的风险可以按误报排除", "Only risks imported from a data conflict can be excluded as false positives"],
     vc_dd_risk_review_invalid: ["请填写复核负责人与理由。", "Enter a reviewer and reason."],
@@ -399,6 +401,8 @@ function RiskReviewBox({ risk, data, zh, busy, act }: { risk: RiskDto; data: DdW
   const [evidence, setEvidence] = useState<string[]>(risk.evidenceIds);
   useEffect(() => { setName((cur) => cur || actor); }, [actor]);
   const labels = data.evidenceLabels ?? {};
+  const available = risk.evidenceIds.filter((id) => labels[id]);
+  const selected = available.filter((id) => evidence.includes(id));
   const status = risk.excludedFromGate
     ? (zh ? "已排除误报" : "Excluded as false positive")
     : risk.falsePositiveEligible
@@ -416,7 +420,7 @@ function RiskReviewBox({ risk, data, zh, busy, act }: { risk: RiskDto; data: DdW
         <form style={{ display: "grid", gap: 6, marginTop: 8 }} onSubmit={(e) => {
           e.preventDefault();
           void act(async () => {
-            await api.ddReviewRisk(risk.id, { action: mode, reviewer: mode === "exclude" ? designated! : name.trim(), reason: reason.trim(), ...(mode === "exclude" ? { evidenceIds: evidence } : {}) });
+            await api.ddReviewRisk(risk.id, { action: mode, reviewer: mode === "exclude" ? designated! : name.trim(), reason: reason.trim(), ...(mode === "exclude" ? { evidenceIds: selected } : {}) });
             setOpen(false); setReason("");
           }, mode === "propose" ? (zh ? "已提交，等待指定复核人确认；闸门不变" : "Flag recorded; the gate is unchanged until the designated reviewer confirms") : undefined);
         }}>
@@ -424,8 +428,8 @@ function RiskReviewBox({ risk, data, zh, busy, act }: { risk: RiskDto; data: DdW
             <>
               <span style={small}>{zh ? `复核人（已指定）：${designated}` : `Reviewer (designated): ${designated}`}</span>
               <span style={small}>{zh ? "核对过的原文证据（至少一条）" : "Source evidence you checked (at least one)"}</span>
-              {risk.evidenceIds.length === 0 ? <span className="badge-unverified">{zh ? "这条风险没有关联原文，无法排除" : "No linked source evidence; cannot exclude"}</span> : null}
-              {risk.evidenceIds.map((id) => (
+              {available.length === 0 ? <span className="badge-unverified">{zh ? "这条风险没有有效原文，无法排除" : "No current source evidence; cannot exclude"}</span> : null}
+              {available.map((id) => (
                 <label key={id} style={{ ...small, display: "flex", gap: 6 }}>
                   <input type="checkbox" checked={evidence.includes(id)} onChange={(e) => setEvidence(e.target.checked ? [...evidence, id] : evidence.filter((x) => x !== id))} />
                   {labels[id] ?? id}
@@ -436,7 +440,7 @@ function RiskReviewBox({ risk, data, zh, busy, act }: { risk: RiskDto; data: DdW
             <input placeholder={zh ? "你的名字" : "Your name"} value={name} onChange={(e) => setName(e.target.value)} required maxLength={200} />
           )}
           <textarea placeholder={zh ? "理由：原值为何不支持冲突，核对了哪份材料的哪个位置" : "Reason: why the source does not support the conflict, and what you checked"} value={reason} onChange={(e) => setReason(e.target.value)} required maxLength={2000} />
-          <button type="submit" className="btn-primary" disabled={busy || !reason.trim() || (mode === "exclude" ? evidence.length === 0 : !name.trim())}>
+          <button type="submit" className="btn-primary" disabled={busy || !reason.trim() || (mode === "exclude" ? selected.length === 0 : !name.trim())}>
             {mode === "reopen" ? (zh ? "确认重新纳入" : "Confirm reopening") : mode === "exclude" ? (zh ? "确认排除" : "Confirm exclusion") : (zh ? "提交" : "Submit")}
           </button>
         </form>
@@ -444,7 +448,7 @@ function RiskReviewBox({ risk, data, zh, busy, act }: { risk: RiskDto; data: DdW
       {reviews.length > 0 ? (
         <details style={{ marginTop: 6 }}><summary style={small}>{zh ? `复核记录（${reviews.length}）` : `Review history (${reviews.length})`}</summary>
           <ul style={{ ...small, margin: "4px 0 0", paddingLeft: 18 }}>{reviews.map((review, i) => (
-            <li key={i}>{review.action === "exclude" ? (zh ? "排除" : "Excluded") : review.action === "reopen" ? (zh ? "重开" : "Reopened") : (zh ? "提交误报" : "Flagged")} · {review.reviewer} · {new Date(review.reviewedAt).toLocaleString(zh ? "zh" : "en")} · {review.reason}{review.evidenceIds?.length ? ` · ${zh ? "证据" : "evidence"}：${review.evidenceIds.map((id) => labels[id] ?? id).join("；")}` : ""}</li>
+            <li key={i}>{review.action === "exclude" ? (zh ? "排除" : "Excluded") : review.action === "reopen" ? (zh ? "重开" : "Reopened") : (zh ? "提交误报" : "Flagged")} · {review.reviewer} · {new Date(review.reviewedAt).toLocaleString(zh ? "zh" : "en")} · {review.reason}{review.evidenceIds?.length ? ` · ${zh ? "证据" : "evidence"}：${review.evidenceIds.map((id) => labels[id] ?? (zh ? "历史引用，当前不可用" : "Historical citation, no longer available")).join("；")}` : ""}</li>
           ))}</ul>
         </details>
       ) : null}
@@ -702,8 +706,8 @@ function RequestList({ data, zh, busy, act, dealId, locale, setMsg, focusDrlQuer
         ))}
         <span style={{ ...small, marginLeft: "auto" }}>
           {zh
-            ? `未发送 ${c.not_requested} · 已发送 ${c.requested} · 已收到 ${c.received} · 已核实 ${c.verified} · 有出入 ${c.discrepancy}`
-            : `Not sent ${c.not_requested} · requested ${c.requested} · received ${c.received} · verified ${c.verified} · discrepancy ${c.discrepancy}`}
+            ? `未发送 ${c.not_requested} · 已发送 ${c.requested} · 已收到 ${c.received} · 已核实 ${c.verified} · 有出入 ${c.discrepancy} · 不适用 ${c.not_applicable}`
+            : `Not sent ${c.not_requested} · requested ${c.requested} · received ${c.received} · verified ${c.verified} · discrepancy ${c.discrepancy} · N/A ${c.not_applicable}`}
         </span>
       </div>
       {data.suggestedRequests && (data.suggestedRequests.add + data.suggestedRequests.close + data.suggestedRequests.reopen) > 0 ? (
@@ -756,6 +760,7 @@ function RequestList({ data, zh, busy, act, dealId, locale, setMsg, focusDrlQuer
 
 function RequestRow({ r, data, zh, busy, act, focusDrlQuery }: { r: DrlItemDto; data: DdWorkflowDto; zh: boolean; busy: boolean; act: Act; focusDrlQuery?: string | null }) {
   const [material, setMaterial] = useState(r.materialId ?? "");
+  const unusable = data.materials.find((m) => m.id === material)?.canVerify === false;
   const rowRef = useRef<HTMLTableRowElement>(null);
   useEffect(() => setMaterial(r.materialId ?? ""), [r.materialId]);
   const q = (focusDrlQuery ?? "").trim().toLowerCase();
@@ -787,10 +792,11 @@ function RequestRow({ r, data, zh, busy, act, focusDrlQuery }: { r: DrlItemDto; 
           <option value="">{zh ? "关联资料…" : "Link document…"}</option>
           {data.materials.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
         </select>
+        {unusable && <div style={small}>{explainError("vc_dd_material_not_verifiable", zh)}</div>}
       </td>
       <td style={{ ...cell, width: 120 }}>
         <select value={r.status} disabled={busy} onChange={(e) => setStatus(e.target.value as DrlStatus)}>
-          {(Object.keys(STATUS_ZH) as DrlStatus[]).map((s) => <option key={s} value={s}>{zh ? STATUS_ZH[s] : STATUS_EN[s]}</option>)}
+          {(Object.keys(STATUS_ZH) as DrlStatus[]).map((s) => <option key={s} value={s} disabled={s === "verified" && (!material || unusable)}>{zh ? STATUS_ZH[s] : STATUS_EN[s]}</option>)}
         </select>
       </td>
     </tr>
@@ -831,7 +837,7 @@ function TermsAndProtections({ data, zh, busy, act, dealId }: SectionProps) {
           {data.protections.map((p) => (
             <div key={p.key} style={{ ...rowStyle, marginBottom: 4, fontSize: 13 }}>
               <span className={`pill ${p.status === "secured" ? "pill-proceed" : p.status === "mentioned_in_documents" ? "pill-watch" : "pill-reject"}`}>
-                {p.status === "secured" ? (zh ? "已写入条款" : "Secured") : p.status === "mentioned_in_documents" ? (zh ? "材料中提及，待确认" : "Mentioned, confirm") : (zh ? "缺失" : "Missing")}
+                {p.status === "secured" ? (zh ? "条款已谈定" : "Agreed") : p.status === "in_draft" ? (zh ? "已列入待签条款" : "In draft term sheet") : p.status === "mentioned_in_documents" ? (zh ? "材料中提及，待确认" : "Mentioned, confirm") : (zh ? "缺失" : "Missing")}
               </span>
               {zh ? p.labelZh : p.labelEn}
             </div>
@@ -867,7 +873,7 @@ function RevenueQuality({ data, zh, busy, act, dealId }: SectionProps) {
         <button type="button" className="btn-primary" disabled={busy} onClick={() => void act(() => api.ddSaveRevenueQuality(dealId, input), zh ? "收入质量已保存并重新计算" : "Revenue quality saved")}>{zh ? "保存并计算" : "Save & analyse"}</button>
       </div>
       <p style={{ ...small, margin: "6px 0 10px" }}>
-        {zh ? "按财务表录入各类收入、公司自称的 ARR 行、EBITDA 及其加回项。摘要页的 ARR 会自动从已提取的说法里取来比对。" : "Enter revenue by type, the company's own ARR line, EBITDA and its add-backs from the financial table. Headline ARR claims are pulled from extracted claims automatically."}
+        {zh ? "按财务表录入各类收入、公司披露的 ARR、EBITDA 及其加回项。仅对照同币种、同期间的 ARR，不以确认收入代替 ARR。" : "Enter revenue by type, the company's own ARR line, EBITDA and its add-backs. Headline ARR is compared only for the same period and currency."}
       </p>
       <div style={{ ...rowStyle, marginBottom: 8 }}>
         <span style={small}>{zh ? "年份（逗号分隔）" : "Years (comma separated)"}</span>
@@ -878,6 +884,13 @@ function RevenueQuality({ data, zh, busy, act, dealId }: SectionProps) {
           <option value="thousands">{zh ? "千" : "Thousands"}</option>
           <option value="millions">{zh ? "百万" : "Millions"}</option>
         </select>
+        <label style={small}>
+          {zh ? "财务表币种 " : "Financial table currency "}
+          <select value={input.currency ?? ""} onChange={e => setInput({ ...input, currency: e.target.value ? e.target.value as NonNullable<RevenueQualityInputDto["currency"]> : null })}>
+            <option value="">{zh ? "未注明，不自动对账" : "Unknown; skip automatic comparison"}</option>
+            {(["USD", "GBP", "EUR", "CNY", "SGD"] as const).map(code => <option key={code}>{code}</option>)}
+          </select>
+        </label>
       </div>
       {years.length > 0 ? (
         <div className="table-wrap" style={{ overflowX: "auto" }}>

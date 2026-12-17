@@ -13,6 +13,7 @@ export interface DashboardDeal {
   owner: string | null;
   nextAction: string | null;
   fundFit: "pass" | "fail" | "unknown" | "out_of_scope" | null;
+  mandateStale?: boolean;
   screeningScore: number | null;
   evidenceCoverage: number | null;
   suggestedResult: "reject" | "watch" | "watch_requires_review" | "proceed" | "check_only" | null;
@@ -230,6 +231,7 @@ export interface RiskDto {
 export interface TermAskDto { id: string; termKey: TermKey; description: string; status: TermAskStatus; updatedAt: string }
 export interface RevenueQualityInputDto {
   unit: "units" | "thousands" | "millions";
+  currency?: "USD" | "GBP" | "EUR" | "CNY" | "SGD" | null;
   years: string[];
   revenueLines: Array<{ label: string; type: RevenueType; values: Record<string, number | null> }>;
   reportedArr: Record<string, number | null>;
@@ -258,7 +260,7 @@ export interface JudgmentNoteDto {
   sources: JudgmentSourceDto[]; author: string; createdAt: string;
   /** False: every cited passage is company material, so the figure is provisional. */
   independent: boolean;
-  /** Every cited passage was disabled or rewritten later; the figure no longer stands. */
+  /** At least one passage the decision relied on was withdrawn or rewritten; recheck the joint support. */
   evidenceWithdrawn?: boolean;
 }
 export interface JudgmentSubjectDto {
@@ -281,11 +283,11 @@ export interface DdWorkflowDto {
   dealId: string;
   requests: DrlItemDto[];
   requestCounts: Record<DrlStatus, number>;
-  materials: Array<{ id: string; title: string }>;
+  materials: Array<{ id: string; title: string; canVerify?: boolean }>;
   risks: RiskDto[];
   riskGate: { gate: "clear" | "conditional" | "blocked"; openCritical: number; openSignificant: number; ruleVersion: string };
   termAsks: TermAskDto[];
-  protections: Array<{ key: string; labelZh: string; labelEn: string; status: "secured" | "mentioned_in_documents" | "missing"; evidenceId: string | null }>;
+  protections: Array<{ key: string; labelZh: string; labelEn: string; status: "secured" | "in_draft" | "mentioned_in_documents" | "missing"; evidenceId: string | null }>;
   revenueQuality: { input: RevenueQualityInputDto; output: RevenueQualityOutputDto };
   icPlan: IcPlanDto;
   icReadiness: { components: Array<{ key: string; labelZh: string; labelEn: string; status: "complete" | "partial" | "missing"; hintZh: string; hintEn: string }>; completeCount: number };
@@ -1197,9 +1199,9 @@ export interface FinancialForensicsInputDto {
     netRevenue: number | null;
     threePRevenueShare: number | null;
     reportedGrowthPct: number | null;
-    fxImpactPct: number;
-    maImpactPct: number;
-    accountingImpactPct: number;
+    fxImpactPct: number | null;
+    maImpactPct: number | null;
+    accountingImpactPct: number | null;
     volumeGrowthPct: number | null;
     priceMixGrowthPct: number | null;
     growthTactic:
@@ -1346,6 +1348,7 @@ export interface FinancialForensicsOutputDto {
 }
 
 export interface FinancialForensicsResponseDto {
+  invalidSavedModel?: boolean;
   valuationCurrency?: string;
   currentArr?: number | null;
   arrBasis?: ArrBasisDto;

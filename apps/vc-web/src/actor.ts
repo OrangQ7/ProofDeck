@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 const STORAGE_KEY = "proofdeck_actor";
 const EVENT_NAME = "proofdeck:actor";
 
-export function getActor(zh = true): string {
+// API calls without an explicit locale must agree with the name displayed by the UI.
+export function getActor(zh = typeof document === "undefined" || !/^en(?:-|$)/i.test(document.documentElement.lang)): string {
   if (inDemo) return "Demo Analyst";
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY)?.trim();

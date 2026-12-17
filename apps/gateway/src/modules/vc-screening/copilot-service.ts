@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
-import Anthropic from "@anthropic-ai/sdk";
+import { configuredAnthropicClient } from "./anthropic-client.js";
 
 import { VcInstitutionalMemoryService } from "./institutional-memory-service.js";
 import { VcImportError } from "./import-service.js";
@@ -510,7 +510,7 @@ Only emit proposals that directly match the user's request. Never invent fake de
       const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
       rawText = data.choices?.[0]?.message?.content ?? "";
     } else if (cfg.provider === "anthropic") {
-      const client = new Anthropic({ apiKey: cfg.apiKey });
+      const client = configuredAnthropicClient(cfg.apiKey, cfg.baseUrl);
       const msg = await client.messages.create({
         model: cfg.model || "claude-sonnet-4-6",
         max_tokens: 1800,

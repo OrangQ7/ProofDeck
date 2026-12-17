@@ -55,6 +55,8 @@ export function humanizeRiskText(raw: string, zh: boolean): string {
     }
     if (text === "本轮资金不足以覆盖到下一个里程碑") return "Insufficient funding to reach the next milestone";
     if (text === "融资后跑道偏紧") return "Limited cash runway after the round";
+    const runwayThreshold = /^融资后跑道低于 (12|18) 个月参考线$/.exec(text);
+    if (runwayThreshold) return `Modeled runway below the ${runwayThreshold[1]}-month screening benchmark`;
   }
   if (zh) {
     text = text

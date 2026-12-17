@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import type Database from "better-sqlite3";
 
-import { converterOfExtension, xlsxToMarkdown } from "../ingest/converters.js";
+import { converterOfExtension, decodeTextFile, xlsxToMarkdown } from "../ingest/converters.js";
 import type { FilesService } from "../files/service.js";
 import { parseCsvRows } from "./csv.js";
 import { extractDealProfile, type DealProfileSuggestion } from "./deal-profile.js";
@@ -18,7 +18,7 @@ export interface PdfVisionParserLike {
 async function toMarkdown(buffer: Buffer, filename: string, pdfVisionParser?: PdfVisionParserLike | null, report?: { failedPages: number }): Promise<string> {
   const extension = extname(filename).toLowerCase();
   let markdown: string;
-  if ([".txt", ".text", ".md", ".markdown"].includes(extension)) markdown = buffer.toString("utf8");
+  if ([".txt", ".text", ".md", ".markdown"].includes(extension)) markdown = decodeTextFile(buffer);
   else if (extension === ".pdf" && pdfVisionParser) {
     markdown = await pdfVisionParser.parsePdfToMarkdown(buffer, filename, report);
   } else if (extension === ".xlsx") {
@@ -50,9 +50,18 @@ export interface CompanyDealInput {
   actor: string;
 }
 
-export function parseCheckSize(value: string): number {
-  const amount = Number(value.replace(/[,_\s$¥€]/gu, ""));
-  if (!Number.isFinite(amount) || amount < 0) throw new VcImportError("vc_check_size_invalid");
+const checkCurrencies: Record<string, string> = { "$":"USD", "US$":"USD", "£":"GBP", "€":"EUR", "¥":"CNY", "RMB":"CNY", "S$":"SGD" };
+const checkCurrency = (name: string) => checkCurrencies[name.toUpperCase()] ?? name.toUpperCase();
+export function parseCheckSize(value: string, fundCurrency: string): number {
+  const text = value.normalize("NFKC").trim();
+  const parsed = /^(?:(US\$|S\$|[$£€¥]|[A-Z]{3})\s*)?((?:\d{1,3}(?:[, _]\d{3})+|\d+)(?:\.\d+)?)(?:\s*(US\$|S\$|[$£€¥]|[A-Z]{3}))?$/i.exec(text);
+  if (!parsed) throw new VcImportError("vc_check_size_invalid");
+  const explicit = [parsed[1], parsed[3]].filter((part): part is string => !!part);
+  if (explicit.some(part => checkCurrency(part) !== checkCurrency(fundCurrency))) {
+    throw new VcImportError("vc_check_size_currency_mismatch", 422, { currency: fundCurrency });
+  }
+  const amount = Number(parsed[2]!.replace(/[, _]/gu, ""));
+  if (!Number.isFinite(amount) || amount < 0 || amount > Number.MAX_SAFE_INTEGER) throw new VcImportError("vc_check_size_invalid");
   return amount;
 }
 
@@ -212,21 +221,30 @@ export class VcImportService {
   }
 
   importCsv(input: { csv: string; fundId?: string; actor: string; duplicatePolicy?: "reject" | "use_existing" }): { total: number; created: number; failed: number; rows: CsvImportRowResult[] } {
-    const parsed = parseCsvRows(input.csv);
+    let parsed: string[][];
+    try { parsed = parseCsvRows(input.csv); }
+    catch (error) {
+      if (error instanceof Error && error.message === "vc_csv_unclosed_quote") throw new VcImportError(error.message);
+      throw error;
+    }
     if (parsed.length < 2) throw new VcImportError("vc_csv_no_data");
     const headers = parsed[0]!.map((value) => value.trim().toLowerCase());
     const required = ["company_name", "stage"];
-    if (required.some((header) => !headers.includes(header))) throw new VcImportError("vc_csv_headers_invalid", 400, { required });
+    if (new Set(headers).size !== headers.length || required.some((header) => !headers.includes(header))) throw new VcImportError("vc_csv_headers_invalid", 400, { required });
+    const fundId = input.fundId || this.defaultFundId();
+    const fund = this.sqlite.prepare("SELECT base_currency FROM funds WHERE id=? AND deleted_at IS NULL").get(fundId) as { base_currency: string } | undefined;
+    if (!fund) throw new VcImportError("vc_fund_required", 409);
     const value = (row: string[], key: string) => row[headers.indexOf(key)]?.trim() || undefined;
     const rows: CsvImportRowResult[] = [];
     parsed.slice(1).forEach((row, offset) => {
       const rowNumber = offset + 2;
       const name = value(row, "company_name") ?? "";
       try {
+        if (row.length !== headers.length) throw new VcImportError("vc_csv_column_count");
         const duplicate = name ? this.duplicates(name)[0] : undefined;
         const website = value(row, "website"); const sector = value(row, "sector"); const geography = value(row, "geography");
         const roundName = value(row, "round_name"); const owner = value(row, "owner"); const nextAction = value(row, "next_action");
-        const checkSize = value(row, "requested_check_size"); const requestedCheckSize = checkSize ? parseCheckSize(checkSize) : undefined;
+        const checkSize = value(row, "requested_check_size"); const requestedCheckSize = checkSize ? parseCheckSize(checkSize, fund.base_currency) : undefined;
         const result = this.createCompanyDeal({
           ...(requestedCheckSize !== undefined ? { requestedCheckSize } : {}),
           ...(input.fundId ? { fundId: input.fundId } : {}),
@@ -253,7 +271,24 @@ export class VcImportService {
     return rows.map((row) => ({ id: String(row.id), dealId: String(row.deal_id), title: String(row.title), materialType: String(row.material_type), sourceKind: String(row.source_kind), currentVersion: Number(row.current_version), contentHash: String(row.content_hash), byteSize: row.byte_size === null ? null : Number(row.byte_size), mimeType: row.mime_type === null ? null : String(row.mime_type), uploadedBy: row.uploaded_by === null ? null : String(row.uploaded_by), processingStatus: row.processing_status as VcMaterialDto["processingStatus"], processingError: row.processing_error === null ? null : String(row.processing_error), retryCount: Number(row.retry_count), rightsClass: row.rights_class as VcMaterialDto["rightsClass"], aiProcessingAllowed: Boolean(row.ai_processing_allowed), storageAllowed: Boolean(row.storage_allowed), createdAt: iso(Number(row.created_at)), updatedAt: iso(Number(row.updated_at)) }));
   }
 
+  private readonly importQueues = new Map<string, Promise<void>>();
+
+  private async inImportOrder<T>(dealId: string, run: () => Promise<T>): Promise<T> {
+    const before = this.importQueues.get(dealId) ?? Promise.resolve();
+    const result = before.then(run);
+    const tail = result.then(() => undefined, () => undefined);
+    this.importQueues.set(dealId, tail);
+    try { return await result; }
+    finally { if (this.importQueues.get(dealId) === tail) this.importQueues.delete(dealId); }
+  }
+
   async uploadMaterial(input: { aiTicket?:string; dealId: string; filename: string; buffer: Buffer; mimeType?: string; uploadedBy: string; materialId?: string }): Promise<VcMaterialDto & { duplicate?: true }> {
+    // One project may receive several requests in quick succession. Deduplication and the
+    // next revision must see the file committed by the previous upload, not the same snapshot.
+    return this.inImportOrder(input.dealId, () => this.uploadMaterialNow(input));
+  }
+
+  private async uploadMaterialNow(input: { aiTicket?:string; dealId: string; filename: string; buffer: Buffer; mimeType?: string; uploadedBy: string; materialId?: string }): Promise<VcMaterialDto & { duplicate?: true }> {
     this.checkDemoFile(input.buffer);
     this.prune()
     const prepared=input.aiTicket?this.pending.get(input.aiTicket):undefined
@@ -266,10 +301,11 @@ export class VcImportService {
     if (input.buffer.byteLength === 0) throw new VcImportError("vc_material_empty");
     // The same bytes again are the same source: a second copy would repeat every quote and look like more evidence.
     const contentHash = createHash("sha256").update(input.buffer).digest("hex");
-    const same = this.sqlite.prepare(`SELECT dm.id,dm.processing_status status,sv.metadata FROM deal_materials dm JOIN source_versions sv ON sv.deal_material_id=dm.id AND sv.version=dm.current_version
-      WHERE dm.deal_id=? AND dm.deleted_at IS NULL AND sv.content_hash=? AND (? IS NULL OR dm.id=?) ORDER BY dm.created_at LIMIT 1`).get(input.dealId, contentHash, input.materialId ?? null, input.materialId ?? null) as { id: string; status: string; metadata: string } | undefined;
+    const same = this.sqlite.prepare(`SELECT dm.id,dm.processing_status status,dm.ai_processing_allowed,sv.metadata FROM deal_materials dm JOIN source_versions sv ON sv.deal_material_id=dm.id AND sv.version=dm.current_version
+      WHERE dm.deal_id=? AND dm.deleted_at IS NULL AND sv.content_hash=? AND (? IS NULL OR dm.id=?) ORDER BY dm.created_at LIMIT 1`).get(input.dealId, contentHash, input.materialId ?? null, input.materialId ?? null) as { id: string; status: string; ai_processing_allowed: number; metadata: string } | undefined;
     if (same) {
-      if (same.status === "failed"&&!prepared) return this.retry(same.id, input.uploadedBy);
+      if (prepared && !same.ai_processing_allowed) throw new VcImportError("vc_ai_processing_not_allowed", 403);
+      if (same.status === "failed"&&!prepared) return this.retryNow(same.id, input.uploadedBy);
       if(prepared&&same.status==="ready"){
         const meta=JSON.parse(same.metadata)
         if(meta.parsedText===prepared.markdown){
@@ -282,8 +318,9 @@ export class VcImportService {
       if (!prepared&&readable) return { ...this.listMaterials(input.dealId).find((item) => item.id === same.id)!, duplicate: true };
       input = { ...input, materialId: same.id };
     }
-    const existing = input.materialId ? this.sqlite.prepare("SELECT id,current_version FROM deal_materials WHERE id=? AND deal_id=? AND deleted_at IS NULL").get(input.materialId, input.dealId) as { id: string; current_version: number } | undefined : undefined;
+    const existing = input.materialId ? this.sqlite.prepare("SELECT id,current_version,ai_processing_allowed FROM deal_materials WHERE id=? AND deal_id=? AND deleted_at IS NULL").get(input.materialId, input.dealId) as { id: string; current_version: number; ai_processing_allowed: number } | undefined : undefined;
     if (input.materialId && !existing) throw new VcImportError("vc_material_not_found", 404);
+    if (prepared && existing && !existing.ai_processing_allowed) throw new VcImportError("vc_ai_processing_not_allowed", 403);
     // Replacing an unreadable original must not duplicate an already active source.
     if (existing && this.sqlite.prepare("SELECT 1 FROM deal_materials dm JOIN source_versions sv ON sv.deal_material_id=dm.id AND sv.version=dm.current_version WHERE dm.deal_id=? AND dm.id<>? AND dm.deleted_at IS NULL AND sv.content_hash=?").get(input.dealId, existing.id, contentHash)) {
       throw new VcImportError("vc_material_already_present", 409);
@@ -312,6 +349,12 @@ export class VcImportService {
   }
 
   async retry(materialId: string, actor: string): Promise<VcMaterialDto> {
+    const found = this.sqlite.prepare("SELECT deal_id FROM deal_materials WHERE id=? AND deleted_at IS NULL").get(materialId) as { deal_id: string } | undefined;
+    if (!found) throw new VcImportError("vc_material_not_found", 404);
+    return this.inImportOrder(found.deal_id, () => this.retryNow(materialId, actor));
+  }
+
+  private async retryNow(materialId: string, actor: string): Promise<VcMaterialDto> {
     const row = this.sqlite.prepare(`SELECT dm.id,dm.deal_id,dm.title,sv.id source_version_id,sv.storage_file_id FROM deal_materials dm JOIN source_versions sv ON sv.deal_material_id=dm.id AND sv.version=dm.current_version WHERE dm.id=? AND dm.deleted_at IS NULL`).get(materialId) as { id: string; deal_id: string; title: string; source_version_id: string; storage_file_id: string | null } | undefined;
     if (!row) throw new VcImportError("vc_material_not_found", 404);
     if (!row.storage_file_id) throw new VcImportError("vc_material_original_missing", 409);
@@ -346,8 +389,11 @@ export class VcImportService {
       return;
     }
     try {
-      const pages = extension === ".pdf" && this.pdfVisionParser ? { failedPages: 0 } : undefined;
-      const markdown = prepared?.markdown ?? await toMarkdown(buffer, filename, this.pdfVisionParser, pages);
+      const rights = this.sqlite.prepare("SELECT ai_processing_allowed FROM deal_materials WHERE id=? AND deleted_at IS NULL").get(materialId) as { ai_processing_allowed: number } | undefined;
+      const vision = rights?.ai_processing_allowed ? this.pdfVisionParser : null;
+      if (prepared && !rights?.ai_processing_allowed) throw new VcImportError("vc_ai_processing_not_allowed", 403);
+      const pages = extension === ".pdf" && vision ? { failedPages: 0 } : undefined;
+      const markdown = prepared?.markdown ?? await toMarkdown(buffer, filename, vision, pages);
       if(prepared&&pages)pages.failedPages=prepared.review.pagesFailed
       const current = this.sqlite.prepare("SELECT metadata FROM source_versions WHERE id=?").get(sourceVersionId) as { metadata: string };
       const metadata = { ...JSON.parse(current.metadata), parser: `vc-step4:${extension.slice(1)}`, parsedText: markdown, ...(prepared?{importReview:prepared.review}:{}), parsedCharacters: markdown.length, ...(pages ? { unreadPages: pages.failedPages } : {}), ...(retry ? { lastRetrySucceeded: true } : {}) };

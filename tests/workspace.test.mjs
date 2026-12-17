@@ -183,7 +183,7 @@ describe("Interactive case and personal pipeline", () => {
       ["later.txt",["Three Months Ended","December 28,","2024","December 30,","2023","Total net sales 125 110","Net income 20 15"]],
       ["earlier.txt",["Three Months Ended Nine Months Ended","June 29,","2024","June 30,","2023","Total net sales 90 80 290 250","Net income 18 12 68 55"]],
     ]) {
-      const text = ["CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS","(In millions)",...lines].join("\n\n");
+      const text = ["CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS","(In millions of USD)",...lines].join("\n\n");
       await call(root+"/materials",{filename,contentBase64:Buffer.from(text).toString("base64"),uploadedBy:"Test"},201);
       await call(root+"/claims/analyze",{actor:"Test"},201);
     }

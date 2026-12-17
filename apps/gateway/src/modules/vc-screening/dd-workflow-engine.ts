@@ -433,15 +433,17 @@ export const PROTECTIONS: Array<{ key: ProtectionKey; labelZh: string; labelEn: 
   { key: "redemption_registration", labelZh: "回购权 / 登记权", labelEn: "Redemption / registration rights", pattern: /redemption right|registration rights|回购权|赎回权|登记权/i },
 ];
 
-export type ProtectionStatus = "secured" | "mentioned_in_documents" | "missing";
+export type ProtectionStatus = "secured" | "in_draft" | "mentioned_in_documents" | "missing";
 
 export function protectionChecklist(
   termAsks: Array<{ termKey: string; status: TermAskStatus }>,
   documentTexts: Array<{ evidenceId: string; text: string }>,
 ): Array<{ key: ProtectionKey; labelZh: string; labelEn: string; status: ProtectionStatus; evidenceId: string | null }> {
   return PROTECTIONS.map((p) => {
-    if (termAsks.some((t) => t.termKey === p.key && (t.status === "in_term_sheet" || t.status === "agreed"))) {
-      return { key: p.key, labelZh: p.labelZh, labelEn: p.labelEn, status: "secured" as const, evidenceId: null };
+    const agreed = termAsks.some(t => t.termKey === p.key && t.status === "agreed");
+    const drafted = termAsks.some(t => t.termKey === p.key && t.status === "in_term_sheet");
+    if (agreed || drafted) {
+      return { key: p.key, labelZh: p.labelZh, labelEn: p.labelEn, status: agreed ? "secured" as const : "in_draft" as const, evidenceId: null };
     }
     const hit = documentTexts.find((d) => p.pattern.test(d.text));
     return { key: p.key, labelZh: p.labelZh, labelEn: p.labelEn, status: hit ? ("mentioned_in_documents" as const) : ("missing" as const), evidenceId: hit?.evidenceId ?? null };
@@ -458,6 +460,8 @@ export const RECURRING_TYPES: RevenueType[] = ["subscription", "maintenance"];
 export interface RevenueQualityInput {
   /** Unit of every figure entered below. */
   unit: "units" | "thousands" | "millions";
+  /** Currency of the financial table. A legacy input without a currency is not compared against other materials. */
+  currency?: "USD" | "GBP" | "EUR" | "CNY" | "SGD" | null;
   years: string[];
   revenueLines: Array<{ label: string; type: RevenueType; values: Record<string, number | null> }>;
   /** The line the company itself calls ARR in its financial table. */
@@ -474,7 +478,7 @@ export interface RevenueQualityInput {
   };
 }
 
-export interface SummaryArrClaim { claimId: string; value: number; periodLabel: string | null; text: string }
+export interface SummaryArrClaim { claimId: string; value: number; periodLabel: string | null; currency?: string | null; text: string }
 
 export interface RevenueQualityFinding {
   code: "low_recurring_share" | "arr_includes_maintenance" | "arr_includes_non_recurring" | "summary_table_arr_mismatch" | "recurring_one_off" | "capex_added_back" | "sales_capacity_gap";
@@ -509,10 +513,18 @@ export interface RevenueQualityOutput {
 }
 
 export function emptyRevenueQualityInput(): RevenueQualityInput {
-  return { unit: "thousands", years: [], revenueLines: [], reportedArr: {}, reportedEbitda: {}, ebitdaAdjustments: [], salesCapacity: { quotaCarryingReps: null, targetArr: null, targetYear: null, newArrPerRepBenchmark: null } };
+  return { unit: "thousands", currency: null, years: [], revenueLines: [], reportedArr: {}, reportedEbitda: {}, ebitdaAdjustments: [], salesCapacity: { quotaCarryingReps: null, targetArr: null, targetYear: null, newArrPerRepBenchmark: null } };
 }
 
 const UNIT_FACTOR: Record<RevenueQualityInput["unit"], number> = { units: 1, thousands: 1_000, millions: 1_000_000 };
+export const REVENUE_CURRENCIES = ["USD", "GBP", "EUR", "CNY", "SGD"] as const;
+const annualYear = (label: string | null | undefined) => Number(/^(?:FY\s*)?(20\d{2})$/i.exec(label?.trim() ?? "")?.[1]) || null;
+const exactArrPeriod = (label: string | null | undefined) => {
+  const year = annualYear(label);
+  if (year != null) return String(year);
+  const period = label?.trim().toUpperCase() ?? "";
+  return /^20\d{2}-(?:0[1-9]|1[0-2]|Q[1-4])$/.test(period) ? period : null;
+};
 const CAPEX_LABEL = /capex|capital expenditure|资本开支|资本性支出|资本支出/i;
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -535,11 +547,17 @@ export function analyzeRevenueQuality(input: RevenueQualityInput, summaryArrClai
     return seen ? total : null;
   };
 
-  input.years.forEach((year, idx) => {
+  // Financial statements commonly put the latest year first. Use the actual
+  // immediately preceding fiscal year, not the adjacent column or any older year.
+  const periodYears = [...new Set(input.years)].sort((a, b) => (annualYear(a) ?? 0) - (annualYear(b) ?? 0));
+  const periodNames = new Map(periodYears.flatMap(y => annualYear(y) == null ? [] : [[annualYear(y)!, y] as const]));
+  periodYears.forEach((year) => {
     const totalRevenue = sumType(year, null);
     const recurringRevenue = sumType(year, RECURRING_TYPES);
     const subscriptionRevenue = sumType(year, ["subscription"]);
-    const prev = idx > 0 ? sumType(input.years[idx - 1]!, null) : null;
+    const calendarYear = annualYear(year);
+    const priorPeriod = calendarYear == null ? undefined : periodNames.get(calendarYear - 1);
+    const prev = priorPeriod ? sumType(priorPeriod, null) : null;
     const growthPct = totalRevenue != null && prev != null && prev > 0 ? r1(((totalRevenue - prev) / prev) * 100) : null;
     const ebitda = num(input.reportedEbitda[year]);
     const addBacks = input.ebitdaAdjustments.reduce((acc, a) => acc + (num(a.values[year]) ?? 0), 0);
@@ -576,7 +594,8 @@ export function analyzeRevenueQuality(input: RevenueQualityInput, summaryArrClai
     });
   }
 
-  // ARR definition: compare the company's ARR line with what is actually recurring.
+  // A snapshot run rate and revenue recognised over a period are not the
+  // same measure. A gap is a request for a bridge, not proof of a bad ARR.
   for (const y of years) {
     const arr = num(input.reportedArr[y.year]);
     if (arr == null || arr <= 0 || y.subscriptionRevenue == null) continue;
@@ -584,36 +603,38 @@ export function analyzeRevenueQuality(input: RevenueQualityInput, summaryArrClai
     const recurring = y.recurringRevenue ?? subscription;
     if (arr > recurring * 1.05) {
       findings.push({
-        code: "arr_includes_non_recurring", severity: "critical",
-        titleZh: `${y.year} 年 ARR 高于全部经常性收入`, titleEn: `${y.year} ARR exceeds all recurring revenue`,
-        detailZh: `报表 ARR ${fmt(arr)}，订阅 + 维护只有 ${fmt(recurring)}，ARR 里可能混入了授权、实施或服务收入。按纯订阅重算为 ${fmt(subscription)}。`,
-        detailEn: `Reported ARR ${fmt(arr)} vs subscription + maintenance of ${fmt(recurring)}; ARR likely includes licence, implementation or services revenue. Subscription-only ARR: ${fmt(subscription)}.`,
+        code: "arr_includes_non_recurring", severity: "info",
+        titleZh: `${y.year} 年末 ARR 与全年确认的经常性收入需对照`, titleEn: `Reconcile ${y.year} year-end ARR with recognised recurring revenue`,
+        detailZh: `报表 ARR ${fmt(arr)}，本期确认的订阅加维护收入 ${fmt(recurring)}。期末运行速度和全年收入不直接可比，请核对期末有效订阅与 MRR 明细，不能据此认定混入一次性收入。`,
+        detailEn: `Reported ARR ${fmt(arr)} vs recognised subscription and maintenance of ${fmt(recurring)}. A year-end run rate is not directly comparable to a full year of recognised revenue. Check the period-end contract and MRR bridge before concluding there are one-off fees.`,
       });
     } else if (arr > subscription * 1.05 && recurring > subscription) {
       findings.push({
-        code: "arr_includes_maintenance", severity: "warning",
-        titleZh: `${y.year} 年 ARR 口径偏宽：包含维护费`, titleEn: `${y.year} ARR definition is broad: includes maintenance`,
-        detailZh: `报表 ARR ${fmt(arr)} 接近订阅 + 维护（${fmt(recurring)}），纯订阅只有 ${fmt(subscription)}。维护费续约率和定价权通常弱于订阅。`,
-        detailEn: `Reported ARR ${fmt(arr)} matches subscription + maintenance (${fmt(recurring)}); subscription alone is ${fmt(subscription)}. Maintenance usually renews and reprices worse than subscription.`,
+        code: "arr_includes_maintenance", severity: "info",
+        titleZh: `${y.year} 年 ARR 是否计入维护费，待核对`, titleEn: `Check whether ${y.year} ARR includes maintenance`,
+        detailZh: `全年确认的订阅 ${fmt(subscription)}、订阅加维护 ${fmt(recurring)}，与期末 ARR ${fmt(arr)} 的差值不能证明维护费已计入。请看期末订阅与维护明细。`,
+        detailEn: `Recognised subscription ${fmt(subscription)} and subscription plus maintenance ${fmt(recurring)} are not comparable to period-end ARR ${fmt(arr)} without a bridge. Check the actual ARR definition and contract list.`,
       });
     }
   }
 
   // Summary vs table: the ARR a deck headlines should match its own financial table for the same period.
   const factor = UNIT_FACTOR[input.unit];
-  const tableArr = input.years
-    .map((year) => ({ year, value: num(input.reportedArr[year]) ?? years.find((y) => y.year === year)?.recurringRevenue ?? null }))
-    .filter((t): t is { year: string; value: number } => t.value != null && t.value > 0);
-  if (tableArr.length > 0) {
+  const tableArr = new Map(periodYears.flatMap(year => {
+    const period = exactArrPeriod(year), value = num(input.reportedArr[year]);
+    return period != null && value != null && value >= 0 ? [[period, { year, value }] as const] : [];
+  }));
+  const tableCurrency = input.currency;
+  if (tableArr.size && tableCurrency && REVENUE_CURRENCIES.includes(tableCurrency)) {
     for (const claim of summaryArrClaims) {
-      if (!Number.isFinite(claim.value) || claim.value <= 0) continue;
-      const claimYear = claim.periodLabel?.match(/20\d{2}/)?.[0] ?? claim.text.match(/20\d{2}/)?.[0] ?? null;
-      const sameYear = claimYear ? tableArr.find((t) => t.year.includes(claimYear)) : undefined;
-      const candidates = sameYear ? [sameYear] : tableArr;
-      const within = candidates.some((t) => Math.abs(t.value * factor - claim.value) / (t.value * factor) <= 0.1);
-      if (within) continue;
-      const shown = candidates.map((t) => `${t.year}: ${fmt(t.value)}`).join("，");
-      const claimShown = fmt(claim.value / factor);
+      if (!Number.isFinite(claim.value) || claim.value < 0 || claim.currency !== tableCurrency) continue;
+      const period = exactArrPeriod(claim.periodLabel);
+      const table = period && tableArr.get(period);
+      if (!table) continue;
+      const tableValue = table.value * factor;
+      if (Math.abs(tableValue - claim.value) <= tableValue * 0.1) continue;
+      const shown = `${table.year}: ${fmt(table.value)} ${tableCurrency}`;
+      const claimShown = `${fmt(claim.value / factor)} ${tableCurrency}`;
       findings.push({
         code: "summary_table_arr_mismatch", severity: "warning",
         titleZh: "摘要中的 ARR 与财务表对不上", titleEn: "Headline ARR does not match the financial table",
@@ -645,12 +666,13 @@ export function analyzeRevenueQuality(input: RevenueQualityInput, summaryArrClai
 
   let salesCapacity: RevenueQualityOutput["salesCapacity"] = null;
   const sc = input.salesCapacity;
-  const currentArr = latest ? num(input.reportedArr[latest.year]) ?? latest.recurringRevenue : null;
-  if (sc.quotaCarryingReps != null && sc.quotaCarryingReps > 0 && sc.targetArr != null && currentArr != null && latest) {
-    const fromYear = Number(latest.year.match(/\d{4}/)?.[0]);
-    const toYear = Number(sc.targetYear?.match(/\d{4}/)?.[0]);
-    const span = Number.isFinite(fromYear) && Number.isFinite(toYear) && toYear > fromYear ? toYear - fromYear : 1;
-    const newArrNeeded = sc.targetArr - currentArr;
+  const latestArrPeriod = [...periodYears].reverse().find(year => annualYear(year) != null && num(input.reportedArr[year]) != null);
+  const currentArr = latestArrPeriod ? num(input.reportedArr[latestArrPeriod]) : null;
+  const fromYear = annualYear(latestArrPeriod), toYear = annualYear(sc.targetYear);
+  if (sc.quotaCarryingReps != null && sc.quotaCarryingReps > 0 && sc.targetArr != null && sc.targetArr >= 0
+      && currentArr != null && currentArr >= 0 && fromYear != null && toYear != null && toYear > fromYear) {
+    const span = toYear - fromYear;
+    const newArrNeeded = Math.max(0, sc.targetArr - currentArr);
     const perRepPerYear = newArrNeeded / span / sc.quotaCarryingReps;
     const bench = num(sc.newArrPerRepBenchmark);
     const repsNeeded = bench && bench > 0 ? Math.ceil(newArrNeeded / span / bench) : null;
@@ -708,13 +730,14 @@ function criteriaStatus(criteria: IcReadinessInput["criteria"], suffixes: string
 /** Nine components of an investment case, checked for content and, where scores are involved, for verified evidence. */
 export function icReadiness(input: IcReadinessInput): { components: IcComponent[]; completeCount: number } {
   const p = input.plan;
+  const measurableMilestones = p.milestones.filter(m => m.milestone.trim() && m.metric.trim() && m.targetDate.trim()).length;
   const components: IcComponent[] = [
     { key: "market", labelZh: "宏观与行业", labelEn: "Macro & industry", status: criteriaStatus(input.criteria, ["market_size", "market_timing"]), hintZh: "市场规模和时机评分需有核实证据", hintEn: "Market size and timing scores need verified evidence" },
     { key: "comps", labelZh: "可比公司与先例交易", labelEn: "Comparables & precedents", status: input.compsPeerCount >= 3 ? "complete" : input.compsPeerCount > 0 ? "partial" : "missing", hintZh: "在估值体检里录入至少 3 家可比公司", hintEn: "Enter at least 3 peers in the valuation check" },
     { key: "model", labelZh: "商业与财务模型", labelEn: "Commercial & financial model", status: input.revenueLinesEntered > 0 ? (criteriaStatus(input.criteria, ["business_model", "growth"]) === "complete" ? "complete" : "partial") : "missing", hintZh: "录入收入拆分，并核实商业模式和增长", hintEn: "Enter the revenue split and verify business model and growth" },
     { key: "product", labelZh: "产品", labelEn: "Product", status: criteriaStatus(input.criteria, ["product_quality", "differentiation"]), hintZh: "产品质量和差异化评分需有核实证据", hintEn: "Product quality and differentiation need verified evidence" },
     { key: "management", labelZh: "管理团队", labelEn: "Management", status: criteriaStatus(input.criteria, ["founder_market_fit", "execution_capacity"]), hintZh: "团队评分需有背调或合同等核实证据", hintEn: "Team scores need reference checks or contracts" },
-    { key: "growth", labelZh: "增长与投后价值创造", labelEn: "Growth & value creation", status: p.milestones.length >= 3 && p.useOfFunds.trim() ? "complete" : p.milestones.length > 0 || p.useOfFunds.trim() ? "partial" : "missing", hintZh: "写明资金用途和 3–5 个可验证里程碑", hintEn: "State use of funds and 3–5 verifiable milestones" },
+    { key: "growth", labelZh: "增长与投后价值创造", labelEn: "Growth & value creation", status: measurableMilestones >= 3 && p.useOfFunds.trim() ? "complete" : p.milestones.length > 0 || p.useOfFunds.trim() ? "partial" : "missing", hintZh: "写明资金用途和 3–5 个可验证里程碑", hintEn: "State use of funds and 3–5 verifiable milestones" },
     { key: "valuation", labelZh: "财务分析与估值", labelEn: "Financial analysis & valuation", status: input.valuationSaved ? "complete" : "missing", hintZh: "在估值体检中保存本项目的参数", hintEn: "Save this deal's inputs in the valuation check" },
     { key: "terms", labelZh: "交易条款与结构", labelEn: "Deal terms & structure", status: input.termsInSheet > 0 ? "complete" : input.waterfallSaved ? "partial" : "missing", hintZh: "至少一项条款写入待签 Term Sheet", hintEn: "Put at least one term into the draft term sheet" },
     { key: "exit", labelZh: "退出选项", labelEn: "Exit options", status: p.exitOptions.length >= 2 ? "complete" : p.exitOptions.length === 1 ? "partial" : "missing", hintZh: "列出至少两条退出路径（战略、财务、IPO、老股转让）", hintEn: "List at least two exit routes (strategic, financial, IPO, secondary)" },

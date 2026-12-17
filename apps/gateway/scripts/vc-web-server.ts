@@ -478,7 +478,7 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
   });
   app.put("/v1/vc/deals/:id/forensics", async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    try { return forensics.saveForensics(id, (req.body ?? {}) as Partial<FinancialForensicsInput>); } catch (e) { return reply.code(400).send({ error: e instanceof Error ? e.message : String(e) }); }
+    try { return forensics.saveForensics(id, (req.body ?? {}) as Partial<FinancialForensicsInput>, actorOf(req)); } catch (e) { return reply.code(400).send({ error: e instanceof Error ? e.message : String(e) }); }
   });
   app.get("/v1/vc/deals/:id/decision-analysis", async (req, reply) => {
     const id = (req.params as { id: string }).id;

@@ -162,7 +162,8 @@ export function ProjectBriefSummary({
     ? Number((100 * invest / (effectivePre + raise)).toFixed(2))
     : null;
   const arrVal = grounding.arr && !incomeConflict ? valuation?.currentArr ?? null : null;
-  const denominator = basis?.metric === "revenue" ? (zh ? "营业收入" : "revenue") : "ARR";
+  const denominator = basis?.metric === "revenue" ? (zh ? "营业收入" : "revenue")
+    : basis?.metric === "mrr" ? (zh ? "MRR 年化" : "annualized MRR") : "ARR";
   const impliedMult = effectivePre != null && arrVal != null && arrVal > 0
     ? ` · ${(effectivePre / arrVal).toFixed(1)}× ${denominator}`
     : "";
@@ -220,8 +221,9 @@ export function ProjectBriefSummary({
     {
       metricKey: "arr",
       evidenceId: !incomeConflict ? (useRevenueText ? revHit?.evidenceId : basis?.evidenceId) : undefined,
-      label: showRevenue ? (zh ? "营业收入" : "Revenue") : (zh ? "年度经常性收入 (ARR)" : "Annual recurring revenue (ARR)"),
-      value: valuation?.arrBasis?.kind === "fx_missing" && valuation.arrBasis.originalAmount
+      label: showRevenue ? (zh ? "营业收入" : "Revenue") : basis?.metric === "mrr" ? (zh ? "MRR 年化（推算）" : "Annualized MRR (derived)") : (zh ? "年度经常性收入 (ARR)" : "Annual recurring revenue (ARR)"),
+      value: incomeConflict || (useRevenueText && conflictMetrics.has("revenue")) ? "—"
+        : valuation?.arrBasis?.kind === "fx_missing" && valuation.arrBasis.originalAmount
         ? formatNativeMoney(valuation.arrBasis.originalAmount, valuation.arrBasis.originalCurrency, zh)
         : useRevenueText
           ? (revHit?.value ?? "—")

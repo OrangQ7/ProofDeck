@@ -9,7 +9,7 @@ import type Database from "better-sqlite3";
 
 import type { VcDealAnalyticsService } from "./deal-diagnostics-service.js";
 import { CLAIM_STANDS } from "./claim-service.js";
-import { citationsStand, independentEvidence } from "./evidence-service.js";
+import { citationsStand, independentEvidence, PUBLIC_LEAD_SOURCE_KIND } from "./evidence-service.js";
 import {
   DD_LINES,
   DRL_STATUSES,
@@ -18,6 +18,7 @@ import {
   EARLY_SAAS_ONLY_DRL_KEYS,
   PROTECTIONS,
   RISK_CATEGORIES,
+  REVENUE_CURRENCIES,
   TERM_ASK_STATUSES,
   analyzeRevenueQuality,
   assessRisk,
@@ -269,19 +270,80 @@ export class VcDdWorkflowService {
     return new Map(rows.map((r) => [r.id, { status: r.status }]));
   }
 
-  private listRequests(dealId: string): DrlItemDto[] {
+  /** Receipt is not verification. Only the current version can support a new check. */
+  private requestDocuments(dealId: string) {
+    const rows = this.sqlite.prepare(`SELECT dm.id, dm.title, sv.id versionId, sv.created_at versionAt,
+        dm.processing_status='ready' AND EXISTS (
+          SELECT 1 FROM evidence_items ei WHERE ei.source_version_id=sv.id AND ei.disabled_at IS NULL
+            AND length(trim(ei.quoted_text))>0 AND (dm.source_kind<>? OR ei.evidence_type='verified_fact')
+        ) usable
+      FROM deal_materials dm LEFT JOIN source_versions sv ON sv.deal_material_id=dm.id AND sv.version=dm.current_version
+      WHERE dm.deal_id=? AND dm.deleted_at IS NULL ORDER BY dm.created_at`).all(PUBLIC_LEAD_SOURCE_KIND, dealId) as
+      Array<{ id: string; title: string; versionId: string | null; versionAt: number | null; usable: number }>;
+    return new Map(rows.map((doc) => [doc.id, doc] as const));
+  }
+
+  /** The workspace also retains historical citations. Do not present these as new support for an analyst decision. */
+  private reviewEvidence(dealId: string, evidence = this.workspace.company(dealId).evidence, documents = this.requestDocuments(dealId)) {
+    return evidence.filter((e) => {
+      const doc = documents.get(e.materialId);
+      return !e.disabledAt && !e.publicLead && doc?.usable && doc.versionId === e.sourceVersionId;
+    });
+  }
+
+  /** The distinct figures a conflict currently asks an analyst to reconcile, independent of duplicate citations. */
+  private liveConflictNumbers(dealId: string) {
+    const rows = this.sqlite.prepare(
+      "SELECT cc.id,cc.updated_at,c.normalized_value_numeric,c.normalized_unit FROM claim_conflicts cc " +
+      "JOIN claim_conflict_members m ON m.conflict_id=cc.id JOIN claims c ON c.id=m.claim_id " +
+      "WHERE cc.deal_id=? AND cc.status='open' AND c.normalized_value_numeric IS NOT NULL AND " + CLAIM_STANDS
+    ).all(dealId) as Array<{ id: string; updated_at: number; normalized_value_numeric: number; normalized_unit: string | null }>;
+    const conflicts = new Map<string, { updatedAt: number; numbers: Set<string> }>();
+    for (const row of rows) {
+      const key = "conflict:" + row.id;
+      const match = conflicts.get(key) ?? { updatedAt: row.updated_at, numbers: new Set<string>() };
+      match.numbers.add(rawConflictValue({ normalizedValueNumeric: row.normalized_value_numeric, normalizedUnit: row.normalized_unit }));
+      conflicts.set(key, match);
+    }
+    return conflicts;
+  }
+
+  private listRequests(dealId: string, documents = this.requestDocuments(dealId), stored = false): DrlItemDto[] {
     const rows = this.sqlite
-      .prepare(`SELECT r.*, dm.title material_title FROM vc_dd_requests r LEFT JOIN deal_materials dm ON dm.id=r.material_id AND dm.deleted_at IS NULL
-        WHERE r.deal_id=? ORDER BY CASE r.priority WHEN 'P0' THEN 0 ELSE 1 END, r.created_at, r.item_key`)
+      .prepare(`SELECT r.*,
+          CASE WHEN r.status='verified' THEN (
+            SELECT a.after_value FROM audit_events a
+            WHERE a.deal_id=r.deal_id AND a.entity_id=r.id AND a.action='dd.request_updated' AND a.occurred_at=r.updated_at
+            ORDER BY a.rowid DESC LIMIT 1
+          ) END verified_audit
+        FROM vc_dd_requests r WHERE r.deal_id=? ORDER BY CASE r.priority WHEN 'P0' THEN 0 ELSE 1 END, r.created_at, r.item_key`)
       .all(dealId) as Row[];
-    return rows.map((r) => ({
-      id: String(r.id), itemKey: String(r.item_key), line: r.line as DdLine, priority: r.priority as DdPriority,
-      titleZh: String(r.title_zh), titleEn: String(r.title_en), purposeZh: String(r.purpose_zh), purposeEn: String(r.purpose_en),
-      unblocks: parse<string[]>(r.unblocks_json, []), source: r.source as DrlSource, status: r.status as DrlStatus,
-      // A material deleted after linking no longer backs the status.
-      materialId: r.material_title == null ? null : String(r.material_id), materialTitle: r.material_title == null ? null : String(r.material_title),
-      note: r.note == null ? null : String(r.note), updatedAt: new Date(Number(r.updated_at)).toISOString(), updatedBy: r.updated_by == null ? null : String(r.updated_by),
-    }));
+    const conflicts = !stored && rows.some(r => r.status === "verified" && String(r.item_key).startsWith("conflict:"))
+      ? this.liveConflictNumbers(dealId) : null;
+    return rows.map((r) => {
+      const doc = documents.get(String(r.material_id));
+      let status = r.status as DrlStatus;
+      // A read must never rewrite legacy rows. Ignore unsupported verification in counts, mitigations and IC alike.
+      // Older audit records don't name the revision; they cannot attest to a version uploaded after the check.
+      if (!stored && status === "verified") {
+        const audit = parse<{ sourceVersionId?: string | null; conflictNumbers?: string[] } | null>(r.verified_audit, null);
+        const stillCurrent = audit?.sourceVersionId != null ? doc?.versionId === audit.sourceVersionId
+          : doc?.versionAt != null && doc.versionAt <= Number(r.updated_at);
+        const live = conflicts?.get(String(r.item_key));
+        const checked = audit?.conflictNumbers == null ? null : new Set(audit.conflictNumbers);
+        const newConflictValue = live && (checked
+          ? [...live.numbers].some(n => !checked.has(n))
+          : live.updatedAt > Number(r.updated_at));
+        if (!doc?.usable || !stillCurrent || newConflictValue) status = doc ? "received" : "requested";
+      }
+      return {
+        id: String(r.id), itemKey: String(r.item_key), line: r.line as DdLine, priority: r.priority as DdPriority,
+        titleZh: String(r.title_zh), titleEn: String(r.title_en), purposeZh: String(r.purpose_zh), purposeEn: String(r.purpose_en),
+        unblocks: parse<string[]>(r.unblocks_json, []), source: r.source as DrlSource, status,
+        materialId: doc?.id ?? null, materialTitle: doc?.title ?? null,
+        note: r.note == null ? null : String(r.note), updatedAt: new Date(Number(r.updated_at)).toISOString(), updatedBy: r.updated_by == null ? null : String(r.updated_by),
+      };
+    });
   }
 
   private dealOfRow(table: "vc_dd_requests" | "vc_dd_risks" | "vc_dd_term_asks", id: string): string {
@@ -317,33 +379,53 @@ export class VcDdWorkflowService {
 
   updateRequest(itemId: string, patch: { status?: DrlStatus; materialId?: string | null; note?: string | null }, actor: string): DrlItemDto {
     const dealId = this.dealOfRow("vc_dd_requests", itemId);
-    const current = this.listRequests(dealId).find((r) => r.id === itemId)!;
-    const status = patch.status ?? current.status;
-    if (!DRL_STATUSES.includes(status)) throw new VcImportError("vc_dd_status_invalid", 422);
+    const documents = this.requestDocuments(dealId);
+    const current = this.listRequests(dealId, documents).find((r) => r.id === itemId)!;
     const materialId = patch.materialId === undefined ? current.materialId : patch.materialId;
-    if (materialId) {
-      const ok = this.sqlite.prepare("SELECT 1 FROM deal_materials WHERE id=? AND deal_id=? AND deleted_at IS NULL").get(materialId, dealId);
-      if (!ok) throw new VcImportError("vc_dd_material_not_in_deal", 422);
-    }
+    const document = materialId ? documents.get(materialId) : undefined;
+    if (materialId && !document) throw new VcImportError("vc_dd_material_not_in_deal", 422);
+    // Changing an attachment is not an analyst's verification of its replacement.
+    const relinked = current.status === "verified" && materialId !== current.materialId;
+    const status = patch.status ?? (relinked ? "received" : current.status);
+    if (!DRL_STATUSES.includes(status)) throw new VcImportError("vc_dd_status_invalid", 422);
     // Evidence-bound: received / verified / discrepancy must point at an actual document in this deal's data room.
     if (DRL_STATUSES_NEEDING_MATERIAL.includes(status) && !materialId) throw new VcImportError("vc_dd_status_needs_material", 422);
+    if (status === "verified" && !document?.usable) throw new VcImportError("vc_dd_material_not_verifiable", 422);
     const note = patch.note === undefined ? current.note : patch.note?.slice(0, 2000) ?? null;
-    if (status === current.status && materialId === current.materialId && note === current.note) return current;
+    // Compare the stored state as well: re-checking a new revision or withdrawing evidence must leave an audit entry.
+    const saved = this.sqlite.prepare("SELECT status FROM vc_dd_requests WHERE id=?").get(itemId) as { status: DrlStatus };
+    if (status === current.status && status === saved.status && materialId === current.materialId && note === current.note) return current;
     const now = Date.now();
+    const conflictNumbers = status === "verified" && current.itemKey.startsWith("conflict:")
+      ? [...(this.liveConflictNumbers(dealId).get(current.itemKey)?.numbers ?? [])] : undefined;
     this.sqlite.transaction(() => {
       this.sqlite.prepare("UPDATE vc_dd_requests SET status=?,material_id=?,note=?,updated_at=?,updated_by=? WHERE id=?").run(status, materialId, note, now, actor, itemId);
       // Who marked a request received / verified, and against which document, stays traceable.
       this.sqlite.prepare("INSERT INTO audit_events(id,deal_id,actor,action,entity_type,entity_id,before_value,after_value,occurred_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-        .run(randomUUID(), dealId, actor, "dd.request_updated", "dd_request", itemId, JSON.stringify({ status: current.status, materialId: current.materialId, note: current.note }), JSON.stringify({ status, materialId, note }), now, now, now);
+        .run(randomUUID(), dealId, actor, "dd.request_updated", "dd_request", itemId, JSON.stringify({ status: saved.status, materialId: current.materialId, note: current.note }), JSON.stringify({ status, materialId, note, sourceVersionId: document?.versionId, conflictNumbers }), now, now, now);
     })();
     return this.listRequests(dealId).find((r) => r.id === itemId)!;
   }
 
   founderRequest(dealId: string, locale: "zh" | "en"): string {
-    // Conflict items reach the founder only while the conflict is open and every source names the metric itself.
-    const sendable = new Set(this.workspace.company(dealId).conflicts.filter((c) => conflictIsSendable(c.metricKey, this.judgmentSources(c))).map((c) => `conflict:${c.id}`));
-    const open = this.listRequests(dealId).filter((r) => (r.status === "not_requested" || r.status === "requested") && (!r.itemKey.startsWith("conflict:") || r.status === "requested" || sendable.has(r.itemKey)));
-    return founderRequestText(open.map((r) => ({ line: r.line, title: locale === "zh" ? r.titleZh : r.titleEn })), locale);
+    // Export current, supportable asks only. Keep the sent snapshot on the timeline for audit.
+    const live = new Map<string, DrlTemplateItem>();
+    for (const conflict of this.workspace.company(dealId).conflicts) {
+      const sources = this.judgmentSources(conflict);
+      if (conflictIsSendable(conflict.metricKey, sources)) {
+        const item = conflictRequest({ id: conflict.id, metricKey: conflict.metricKey, summary: conflict.summary, periodLabel: conflict.periodLabel, sources });
+        live.set(item.itemKey, item);
+      }
+    }
+    const open = this.listRequests(dealId).flatMap((r) => {
+      if (r.status !== "not_requested" && r.status !== "requested" && r.status !== "discrepancy") return [];
+      const current = r.itemKey.startsWith("conflict:") ? live.get(r.itemKey) : r;
+      if (!current) return [];
+      const title = locale === "zh" ? current.titleZh : current.titleEn;
+      const prefix = r.status !== "discrepancy" ? "" : locale === "zh" ? "请补充说明或提供修订资料：" : "Follow-up on the response: ";
+      return [{ line: current.line, title: prefix + title }];
+    });
+    return founderRequestText(open, locale);
   }
 
   // ---------------------------------------------------------------- Term asks
@@ -385,6 +467,11 @@ export class VcDdWorkflowService {
     return source;
   }
 
+  private exclusionSupported(review: RiskReviewRow): boolean {
+    const ids = parse<string[]>(review.evidence_json, []);
+    return ids.length > 0 && citationsStand(this.sqlite, ids);
+  }
+
   private listRisks(dealId: string, requests: DrlItemDto[], asks: TermAskDto[], checkSize: number | null): RiskDto[] {
     const drlStatus = new Map(requests.map((r) => [r.id, r.status] as const));
     const termStatus = new Map(asks.map((t) => [t.id, t.status] as const));
@@ -417,7 +504,7 @@ export class VcDdWorkflowService {
         inherentRating: a.inherentRating, residualRating: a.residualRating, mitigated: a.mitigated, residualIgnored: a.residualIgnored,
         falsePositiveEligible: Boolean(source),
         excludedFromGate: Boolean(source && latest?.action === "exclude"
-          && latest.conflict_id === source.id && latest.conflict_updated_at === source.updated_at),
+          && latest.conflict_id === source.id && latest.conflict_updated_at === source.updated_at && this.exclusionSupported(latest)),
         reviewHistory: history.map((review) => ({ action: review.action, reviewer: review.reviewer, evidenceIds: parse<string[]>(review.evidence_json, []),
           reason: review.reason, conflictId: review.conflict_id, reviewedAt: new Date(review.reviewed_at).toISOString() })),
         updatedAt: new Date(Number(r.updated_at)).toISOString(),
@@ -436,9 +523,9 @@ export class VcDdWorkflowService {
     const latest = new Map(this.judgmentNotes(deal.id).map((n) => [n.subjectKey, n] as const));
     const lapsed = new Set([...latest.values()].filter((n) => n.evidenceWithdrawn)
       .flatMap((n) => [n.drlItemId, ...n.evidenceIds.map((id) => (materialOf.get(id) as { id: string } | undefined)?.id)]));
-    const live = this.sqlite.prepare("SELECT 1 FROM evidence_items ei JOIN source_versions sv ON sv.id=ei.source_version_id WHERE sv.deal_material_id=? AND ei.disabled_at IS NULL LIMIT 1");
-    for (const r of this.listRequests(deal.id)) {
-      if (r.status !== "verified" || !(lapsed.has(r.id) || (r.materialId && (lapsed.has(r.materialId) || !live.get(r.materialId))))) continue;
+    const documents = this.requestDocuments(deal.id);
+    for (const r of this.listRequests(deal.id, documents, true)) {
+      if (r.status !== "verified" || !r.materialId || !(lapsed.has(r.id) || lapsed.has(r.materialId) || !documents.get(r.materialId)?.usable)) continue;
       this.updateRequest(r.id, { status: "received" }, actor);
     }
   }
@@ -486,7 +573,11 @@ export class VcDdWorkflowService {
         add(`sanity:${s.id}`, category, s.titleZh, s.detailZh, evidenceIds, s.tier === "impossible" || s.tier === "reconcile" ? 3 : 2, 3);
       }
       if (diag.cashValley.status === "underfunded" || diag.cashValley.status === "tight") {
-        add("cash-valley", "financial", diag.cashValley.status === "underfunded" ? "本轮资金不足以覆盖到下一个里程碑" : "融资后跑道偏紧", diag.cashValley.summaryZh, diag.cashValley.evidence.map((e) => e.evidenceId), diag.cashValley.status === "underfunded" ? 3 : 2, 3);
+        // The model's time bands describe a scenario at unchanged burn, not the cost or timing of this deal's actual milestones.
+        const short = diag.cashValley.status === "underfunded";
+        add("cash-valley", "financial", short ? "融资后跑道低于 12 个月参考线" : "融资后跑道低于 18 个月参考线",
+          diag.cashValley.summaryZh + "仅按筛查参考线提示，请核对里程碑所需时间、现金和到账节奏。",
+          diag.cashValley.evidence.map((e) => e.evidenceId), 2, 3);
       }
       for (const f of diag.privateCleanupFlags) add(`cleanup:${f.code}`, "financial", f.titleZh, f.detailZh, f.evidence ? [f.evidence.evidenceId] : [], 2, f.severity === "critical" ? 3 : 2);
       for (const f of revenue.findings) {
@@ -603,7 +694,7 @@ export class VcDdWorkflowService {
     const open = comp.conflicts.find((c) => c.id === conflictId);
     const prior = this.sqlite.prepare("SELECT sources_json FROM vc_judgment_notes WHERE deal_id=? AND subject_key=? ORDER BY seq DESC LIMIT 1").get(dealId, subjectKey) as { sources_json: string } | undefined;
     if (!open && !prior) throw new VcImportError("vc_judgment_subject_invalid", 404);
-    const dealEvidence = new Set(comp.evidence.filter((e) => !e.disabledAt).map((e) => e.id));
+    const dealEvidence = new Set(this.reviewEvidence(dealId, comp.evidence).map((e) => e.id));
     if (evidenceIds.some((id) => !dealEvidence.has(id))) throw new VcImportError("vc_judgment_evidence_invalid", 422);
     if (drlItemId && !this.sqlite.prepare("SELECT 1 FROM vc_dd_requests WHERE id=? AND deal_id=?").get(drlItemId, dealId)) throw new VcImportError("vc_judgment_request_invalid", 422);
     const sources = open ? this.judgmentSources(open) : JSON.parse(prior!.sources_json) as JudgmentSource[];
@@ -678,9 +769,9 @@ export class VcDdWorkflowService {
         if (designated.reviewer.toLowerCase() !== reviewer.toLowerCase()) throw new VcImportError("vc_dd_risk_reviewer_not_authorized", 403);
         if (!eligible) throw new VcImportError("vc_dd_risk_conflict_not_dismissed", 409);
         if (evidenceIds.length === 0) throw new VcImportError("vc_dd_risk_review_evidence_required", 422);
-        const known = new Set(this.workspace.company(dealId).evidence.filter((e) => !e.disabledAt).map((e) => e.id));
+        const known = new Set(this.reviewEvidence(dealId).map((e) => e.id));
         if (evidenceIds.some((id) => !known.has(id))) throw new VcImportError("vc_dd_risk_review_evidence_invalid", 422);
-        if (latest?.action === "exclude" && latest.conflict_updated_at === eligible.updated_at) return;
+        if (latest?.action === "exclude" && latest.conflict_updated_at === eligible.updated_at && this.exclusionSupported(latest)) return;
       }
       if (action === "reopen" && latest?.action !== "exclude") throw new VcImportError("vc_dd_risk_not_excluded", 409);
       const source = sources.find((s) => s.id === conflictId);
@@ -736,11 +827,11 @@ export class VcDdWorkflowService {
 
   private summaryArrClaims(dealId: string) {
     const rows = this.sqlite
-      .prepare(`SELECT id, claim_text, normalized_value_numeric, normalized_unit, period_label FROM claims c WHERE deal_id=? AND metric_key='arr' AND normalized_value_numeric IS NOT NULL AND ${CLAIM_STANDS}`)
+      .prepare(`SELECT id, claim_text, normalized_value_numeric, normalized_unit, period_label FROM claims c WHERE deal_id=? AND metric_key='arr' AND claim_type<>'inference' AND normalized_value_numeric IS NOT NULL AND ${CLAIM_STANDS}`)
       .all(dealId) as Array<{ id: string; claim_text: string; normalized_value_numeric: number; normalized_unit: string | null; period_label: string | null }>;
     return rows
       .filter((r) => (r.normalized_unit ?? "") !== "percent")
-      .map((r) => ({ claimId: r.id, value: Number(r.normalized_value_numeric), periodLabel: r.period_label, text: r.claim_text }));
+      .map((r) => ({ claimId: r.id, value: Number(r.normalized_value_numeric), periodLabel: r.period_label, currency: /^(USD|GBP|EUR|CNY|SGD)\b/.exec(r.normalized_unit ?? "")?.[1] ?? null, text: r.claim_text }));
   }
 
   revenueQuality(dealId: string) {
@@ -752,7 +843,8 @@ export class VcDdWorkflowService {
   saveRevenueQuality(dealId: string, input: RevenueQualityInput, actor: string) {
     this.workspace.company(dealId);
     if (!input || !Array.isArray(input.years) || !Array.isArray(input.revenueLines) || input.years.length > 15 || input.revenueLines.length > 40) throw new VcImportError("vc_dd_revenue_invalid", 422);
-    const clean: RevenueQualityInput = { ...emptyRevenueQualityInput(), ...input, salesCapacity: { ...emptyRevenueQualityInput().salesCapacity, ...(input.salesCapacity ?? {}) } };
+    const clean: RevenueQualityInput = { ...emptyRevenueQualityInput(), ...input, currency: input.currency && REVENUE_CURRENCIES.includes(input.currency) ? input.currency : null,
+      salesCapacity: { ...emptyRevenueQualityInput().salesCapacity, ...(input.salesCapacity ?? {}) } };
     this.upsertInputs(dealId, "revenue_quality_json", JSON.stringify(clean), actor);
     return this.revenueQuality(dealId);
   }
@@ -790,9 +882,28 @@ export class VcDdWorkflowService {
       reopen: syncPlan.reopen.length,
     };
     const comp = this.workspace.company(dealId);
-    const requests = this.listRequests(dealId);
+    const documents = this.requestDocuments(dealId);
+    const requests = this.listRequests(dealId, documents);
     const termAsks = this.listTermAsks(dealId);
-    const risks = this.listRisks(dealId, requests, termAsks, comp.deal.requestedCheckSize ?? null);
+    const currentEvidence = this.reviewEvidence(dealId, comp.evidence, documents);
+    const historicalEvidence = new Map(comp.evidence.map(e => [e.id, e]));
+    const activeRevisions = new Map<string, string>();
+    // Reclassifying a quote (e.g. marking the same passage fact-checked) changes its ID but not the risk it supports.
+    for (const live of currentEvidence) {
+      for (let id = live.supersedesId; id;) {
+        const prior = historicalEvidence.get(id);
+        if (!prior || prior.quotedText !== live.quotedText || activeRevisions.has(id)) break;
+        activeRevisions.set(id, live.id);
+        id = prior.supersedesId;
+      }
+    }
+    const liveByConflict = new Map(comp.conflicts.map(c => [c.id, c.members.flatMap(m => m.evidence.map(e => e.id))]));
+    const risks = this.listRisks(dealId, requests, termAsks, comp.deal.requestedCheckSize ?? null).map(r => {
+      const conflictId = sourceConflictId(r.sourceKey);
+      const cited = [...r.evidenceIds, ...(conflictId ? liveByConflict.get(conflictId) ?? [] : [])];
+      const evidenceIds = [...new Set(cited.map(id => activeRevisions.get(id) ?? id))];
+      return { ...r, evidenceIds };
+    });
     // An open hard conflict blocks even before anyone imports it into the register (viewing never writes).
     const registered = new Set(risks.map((r) => sourceConflictId(r.sourceKey)).filter(Boolean));
     const unregisteredConflicts = comp.conflicts.filter((c) => !registered.has(c.id))
@@ -819,8 +930,8 @@ export class VcDdWorkflowService {
       riskCount: risks.length,
       riskGate: gate.gate,
     });
-    const documentTexts = comp.evidence.filter((e) => !e.disabledAt && !e.publicLead).map((e) => ({ evidenceId: e.id, text: e.quotedText }));
-    const materials = (this.sqlite.prepare("SELECT id, title FROM deal_materials WHERE deal_id=? AND deleted_at IS NULL ORDER BY created_at").all(dealId) as Array<{ id: string; title: string }>);
+    const documentTexts = currentEvidence.map((e) => ({ evidenceId: e.id, text: e.quotedText }));
+    const materials = Array.from(documents.values(), ({ id, title, usable }) => ({ id, title, canVerify: Boolean(usable) }));
     const counts = Object.fromEntries(DRL_STATUSES.map((s) => [s, requests.filter((r) => r.status === s).length])) as Record<DrlStatus, number>;
     return {
       dealId,
@@ -830,11 +941,11 @@ export class VcDdWorkflowService {
       risks,
       unregisteredConflicts,
       suggestedRequests,
-      judgment: this.judgmentSubjects(dealId, comp.conflicts, requests, comp.evidence),
+      judgment: this.judgmentSubjects(dealId, comp.conflicts, requests, currentEvidence),
       dealOwner: comp.deal.owner,
       riskReviewer: this.riskReviewer(dealId),
       // Labels for the evidence that risks cite, so a reviewer can pick what they checked.
-      evidenceLabels: Object.fromEntries(comp.evidence.filter((e) => !e.disabledAt && risks.some((r) => r.evidenceIds.includes(e.id)))
+      evidenceLabels: Object.fromEntries(currentEvidence.filter((e) => risks.some((r) => r.evidenceIds.includes(e.id)))
         .map((e) => [e.id, `${e.materialTitle} · ${e.quotedText.replace(/\s+/g, " ").slice(0, 80)}`])),
       riskGate: gate,
       termAsks,

@@ -19,3 +19,18 @@ export function roundLabels(deals: DashboardDeal[], zh: boolean) {
   }
   return result;
 }
+
+/** Only canonicalize whole common round labels. Extensions are distinct financings. */
+export function canonicalFilingRound(value: string | null | undefined): string {
+  const label = value?.normalize("NFKC").trim().replace(/\s+/g, " ") ?? "";
+  const compact = label.toLowerCase().replace(/\s+/g, "").replace(/(?:round|轮)$/, "");
+  if (/^pre[-‐‑‒–—]?seed$/.test(compact)) return "Pre-seed";
+  if (compact === "seed" || compact === "种子") return "Seed";
+  const series = /^(?:series)?([a-l])$/.exec(compact);
+  return series ? "Series " + series[1]!.toUpperCase() : label;
+}
+
+export function canFileReviewedRound(deal: Pick<DashboardDeal, "roundName" | "stage">, reviewedRound: string | null | undefined): boolean {
+  const target = canonicalFilingRound(reviewedRound).toLowerCase();
+  return !target || canonicalFilingRound(deal.roundName?.trim() || deal.stage).toLowerCase() === target;
+}

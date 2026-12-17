@@ -1,4 +1,4 @@
-import { roundLabels } from "../round-labels";
+import { canFileReviewedRound, roundLabels } from "../round-labels";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -30,7 +30,8 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
   const captions = roundLabels(matches, zh);
   const duplicate = preview?.duplicate && companyKey(preview.duplicate.name) === key ? preview.duplicate : null;
   const companyId = matches[0]?.companyId ?? duplicate?.id;
-  const existing = matches.find(d => d.id === target);
+  const canFile = (d: DashboardDeal) => !preview?.reviewRevision || canFileReviewedRound(d, preview.roundName);
+  const existing = matches.find(d => d.id === target && canFile(d));
   const create = !companyId || target === "new";
   const canSubmit = name.trim() && (existing || create) && (files.length < 2 || confirmed);
   // No round named in the file means "阶段未确认", never a guessed Seed.
@@ -149,7 +150,7 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
                   <select id="import-target" required value={target} onChange={e => setTarget(e.target.value)}>
                     <option value="">{zh ? "请选择项目或新轮次" : "Select a deal or a new round"}</option>
                     {matches.map(d => (
-                      <option key={d.id} value={d.id} disabled={!!preview?.reviewRevision&&!!preview.roundName&&!!(d.roundName||d.stage)&&!([d.roundName,d.stage].filter(Boolean).map(v=>v.toLowerCase()).includes(preview.roundName.toLowerCase()))}>
+                      <option key={d.id} value={d.id} disabled={!canFile(d)}>
                         {d.companyName} · {captions.get(d.id) ?? stageLabel(d.roundName || d.stage, zh)}
                       </option>
                     ))}

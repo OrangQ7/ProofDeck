@@ -2,10 +2,10 @@
  * ProofDeck IFTE0012 Financial Forensics Service
  *
  * Manages per-deal persisted Financial Forensics models in an isolated SQLite table
- * (`vc_deal_forensics_models`) and auto-hydrates initial detections from primary deal
- * evidence (never public leads) and live VCM valuation assumptions.
+ * (`vc_deal_forensics_models`) using reviewed inputs and live VCM valuation assumptions.
  */
 
+import { randomUUID } from "node:crypto";
 import type { ArrBasis } from "./transaction-terms.js";
 import type Database from "better-sqlite3";
 import type { VcCompanyWorkspaceService } from "./workspace-service.js";
@@ -46,7 +46,6 @@ function checkForensics(input: FinancialForensicsInput) {
   number(c.threePRevenueShare, "threePRevenueShare", 0, 1);
   for (const k of ["volumeGrowthPct", "priceMixGrowthPct", "reportedGrowthPct"] as const) number(c[k], k, -100);
   for (const k of ["maImpactPct", "fxImpactPct", "accountingImpactPct"] as const) {
-    if (c[k] == null) invalid(k);
     number(c[k], k, -Number.MAX_SAFE_INTEGER);
   }
   const sources = input.moat.selectedSources;
@@ -79,42 +78,11 @@ export class VcFinancialForensicsService {
     `);
   }
 
-  private hydrateFromEvidence(dealId: string, base: FinancialForensicsInput): FinancialForensicsInput {
-    const comp = this.workspace.company(dealId);
-    const primaryText = comp.evidence
-      .filter((e) => !e.disabledAt && !e.publicLead)
-      .map((e) => e.quotedText)
-      .join("\n");
-
-    const next: FinancialForensicsInput = {
-      ...base,
-      commercial: { ...base.commercial },
-      moat: { ...base.moat, selectedSources: [...base.moat.selectedSources] },
-      evBridge: { ...base.evBridge },
-      workingCapital: { ...base.workingCapital },
-      maExit: { ...base.maExit },
-    };
-
-    if (/(?:network\s+effect|网络效应|双边网络)/i.test(primaryText)) {
-      next.moat.claimsNetworkEffect = true;
-      // A phrase in a deck can identify a claim, but cannot verify causality.
-      // Only a reviewer may confirm two-sided value creation.
-    }
-    if (/(?:gmv|gross\s+merchandise|交易总额|流水规模)/i.test(primaryText)) {
-      next.commercial.businessModel = /(?:1p|自营|库存)/i.test(primaryText) ? "hybrid_1p_3p" : "marketplace";
-    }
-    if (/(?:roll-?up|并购整合|横向并购)/i.test(primaryText)) {
-      next.maExit.startupReliesOnRollup = true;
-      next.maExit.archetype = "rollup_fragmented";
-    }
-
-    return next;
-  }
-
   getForensics(dealId: string): {
     input: FinancialForensicsInput;
     output: FinancialForensicsOutput;
     persisted: boolean;
+    invalidSavedModel: boolean;
     /** The VC sensitivity trial may have a different currency than an older saved bridge. */
     valuationCurrency: string;
     currentArr: number | null;
@@ -123,13 +91,9 @@ export class VcFinancialForensicsService {
     const comp = this.workspace.company(dealId);
     const val = this.analytics.getValuation(dealId);
 
-    const defaults = this.hydrateFromEvidence(
-      dealId,
-      buildDefaultForensicsInput({
-        currency: val.input.currency,
-        sector: comp.deal.sector,
-      }),
-    );
+    // A keyword in a document can occur in a denial or a competitor comparison.
+    // Do not promote it to an investment finding without an analyst's review.
+    const defaults = buildDefaultForensicsInput({ currency: val.input.currency, sector: comp.deal.sector });
 
     const saved = this.sqlite
       .prepare("SELECT forensics_input_json FROM vc_deal_forensics_models WHERE deal_id=?")
@@ -137,6 +101,7 @@ export class VcFinancialForensicsService {
 
     let input: FinancialForensicsInput = defaults;
     let persisted = false;
+    let invalidSavedModel = false;
     if (saved?.forensics_input_json) {
       try {
         const parsed = JSON.parse(saved.forensics_input_json) as Partial<FinancialForensicsInput>;
@@ -153,7 +118,9 @@ export class VcFinancialForensicsService {
         checkForensics(input);
         persisted = true;
       } catch {
-        throw new Error("已保存的财务穿透数据无法解析，请核对原始记录。");
+        // Leave the stored bytes untouched, and do not re-label defaults as saved evidence.
+        input = { ...defaults, legacyReviewRequired: true };
+        invalidSavedModel = true;
       }
     }
 
@@ -161,15 +128,17 @@ export class VcFinancialForensicsService {
       input,
       output: evaluateFinancialForensics(input, val.input),
       persisted,
+      invalidSavedModel,
       valuationCurrency: val.input.currency,
       currentArr: val.input.currentArr,
       ...(val.input.arrBasis ? { arrBasis: val.input.arrBasis } : {}),
     };
   }
 
-  saveForensics(dealId: string, patch: Partial<FinancialForensicsInput>) {
+  saveForensics(dealId: string, patch: Partial<FinancialForensicsInput>, actor = "Analyst") {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("请输入有效的财务穿透参数。");
     const previous = this.getForensics(dealId);
+    if (previous.invalidSavedModel && patch.legacyReviewRequired !== false) throw new Error("vc_forensics_recovery_confirmation_required");
     const current = previous.input;
     if (patch.currency !== undefined && patch.currency !== current.currency) throw new Error("币种已变更，请先重新加载，不能直接更改已录入金额的币种。");
     for (const key of ["commercial", "moat", "evBridge", "workingCapital", "maExit"] as const) {
@@ -191,16 +160,22 @@ export class VcFinancialForensicsService {
     checkForensics(merged);
     const output = evaluateFinancialForensics(merged, this.analytics.getValuation(dealId).input);
     const now = Date.now();
-    this.sqlite
-      .prepare(
-        `INSERT INTO vc_deal_forensics_models (deal_id, forensics_input_json, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(deal_id) DO UPDATE SET forensics_input_json = excluded.forensics_input_json, updated_at = excluded.updated_at`,
-      )
-      .run(dealId, JSON.stringify(merged), now);
+    this.sqlite.transaction(() => {
+      if (previous.invalidSavedModel) {
+        const old = this.sqlite.prepare("SELECT forensics_input_json FROM vc_deal_forensics_models WHERE deal_id=?").get(dealId) as { forensics_input_json: string | null } | undefined;
+        this.sqlite.prepare(`INSERT INTO audit_events(id,deal_id,actor,action,entity_type,entity_id,before_value,occurred_at,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?)`).run(randomUUID(), dealId, actor, "forensics.model_recovered", "deal", dealId,
+            JSON.stringify({ serializedInput: old?.forensics_input_json ?? null }), now, now, now);
+      }
+      this.sqlite.prepare(`INSERT INTO vc_deal_forensics_models (deal_id, forensics_input_json, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(deal_id) DO UPDATE SET forensics_input_json = excluded.forensics_input_json, updated_at = excluded.updated_at`)
+        .run(dealId, JSON.stringify(merged), now);
+    })();
 
     return {
       ...previous,
+      invalidSavedModel: false,
       input: merged,
       output,
       persisted: true,

@@ -47,7 +47,7 @@ import { RecurringRevenue } from "./RecurringRevenue";
 import { EvidenceList } from "./EvidenceList";
 import { EvidenceDrawer } from "./EvidenceDrawer";
 import type { ValuationPanelHandle } from "./ValuationPanel";
-import { LoadFailure } from "./LoadFailure";
+import { isUnavailableDemoCase, LoadFailure } from "./LoadFailure";
 import { SlidingTabContainer } from "./MotionPrimitives";
 import { DdWorkflowPanel } from "./DdWorkflowPanel";
 import { ProjectBriefSummary } from "./ProjectBriefSummary";
@@ -74,6 +74,7 @@ interface DealWorkspaceProps {
   initialTab?: DetailTab;
   initialImport?: ImportResult;
   onBack: () => void;
+  onReopenDemo?: () => void;
   onMutated: () => Promise<void>;
 }
 
@@ -136,7 +137,7 @@ function ArrComparison({ data, inspect, zh }: { zh:boolean; data: CompanyWorkspa
   </section>;
 }
 
-export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBack, onMutated }: DealWorkspaceProps) {
+export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBack, onReopenDemo, onMutated }: DealWorkspaceProps) {
   const [data, setData] = useState<CompanyWorkspace | null>(null);
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
   const [tab, setTab] = useState<DetailTab>(() => initialTab ?? readInitialTab());
@@ -437,8 +438,8 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
   };
 
   const retryWorkspace = () => { void load(); };
-  if (!data && loadError) {
-    return <LoadFailure error={loadError.error} locale={locale} retry={retryWorkspace} onBack={onBack} />;
+  if (loadError && (!data || (onReopenDemo && isUnavailableDemoCase(loadError.error)))) {
+    return <LoadFailure error={loadError.error} locale={locale} retry={retryWorkspace} onBack={onBack} onReopenDemo={onReopenDemo} />;
   }
   if (!data) {
     return (

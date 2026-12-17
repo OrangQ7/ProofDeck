@@ -119,10 +119,69 @@ export function decisionNotes(d: DealDecisionPayloadDto, zh: boolean): string[] 
   return lines;
 }
 
+function savedPlan(dd: DdWorkflowDto, zh: boolean): string[] {
+  const plan = dd.icPlan;
+  if (!plan) return [];
+  const routes = {
+    strategic: ["战略出售", "Strategic sale"], financial: ["财务买家收购", "Financial buyer"],
+    ipo: ["上市", "IPO"], secondary: ["老股转让", "Secondary"],
+  } as const;
+  const lines: string[] = [];
+  if (plan.useOfFunds.trim()) lines.push((zh ? "资金用途：" : "Use of funds: ") + plan.useOfFunds);
+  for (const item of plan.milestones) {
+    if (!item.milestone.trim()) continue;
+    lines.push([ (zh ? "里程碑：" : "Milestone: ") + item.milestone,
+      item.metric || (zh ? "待补验证指标" : "Metric pending"),
+      item.targetDate || (zh ? "待补目标时间" : "Target time pending") ].join(" · "));
+  }
+  if (plan.fundSupport.length) lines.push((zh ? "拟提供的基金支持：" : "Proposed fund support: ") + plan.fundSupport.join(zh ? "；" : "; "));
+  for (const item of plan.exitOptions) {
+    if (!item.name.trim() && !item.rationale.trim()) continue;
+    const route = routes[item.route]?.[zh ? 0 : 1];
+    lines.push([ (zh ? "退出选项：" : "Exit option: ") + (route || ""), item.name, item.rationale,
+      item.verified ? (zh ? "分析师标记已核实" : "Marked verified by analyst") : (zh ? "未核实" : "Unverified") ].filter(Boolean).join(" · "));
+  }
+  return lines;
+}
+
+function approvedValuationNotes(draft: ValuationDraftDto, zh: boolean): string[] {
+  const approval = draft.approval;
+  if (!approval) return [];
+  if (approval.stale) return [zh ? "依据已变，已撤下上次估值结果，需要重新确认。" : "The sources or assumptions changed. The old result is withheld and needs re-confirmation."];
+  const row = approval.scenarios.find(s => s.adopted);
+  if (!row || row.value == null || !Number.isFinite(row.value) || row.versusAskPct == null || !Number.isFinite(row.versusAskPct)) return [];
+  const kinds = {
+    verified: ["已核实", "verified"], reconciled: ["暂用，待独立核实", "provisional"],
+    confirmed: ["人工选定，未必独立核实", "analyst-selected, not necessarily independently verified"],
+    assumption: ["假设", "assumed"], stated: ["公司披露，待核实", "stated, unverified"],
+  } as const;
+  const labels = (kind: keyof typeof kinds) => kinds[kind][zh ? 0 : 1];
+  const unit = (value: { amount: number; currency: string; kind: keyof typeof kinds }) => amount(value.amount, value.currency) + " (" + labels(value.kind) + ")";
+  const label = (chinese: string, english: string) => zh ? chinese + "：" : english + ": ";
+  const lines = [
+    label("带入上会的人", "Carried into IC by") + approval.author,
+    label("采用 ARR", "Adopted ARR") + unit(approval.arr) + (row.period ? " · " + row.period : ""),
+    label("估值倍数", "Multiple") + approval.multiple + "× " + (approval.basis === "ev" ? "EV/ARR" : (zh ? "投前股权/ARR" : "pre-money equity/ARR")) + " (" + labels(approval.multipleKind) + ")",
+  ];
+  if (approval.netCash) lines.push(label("融资前净现金", "Pre-round net cash") + unit(approval.netCash));
+  if (approval.fxRate && approval.fxCurrency && (row.currency !== approval.preMoney.currency || (approval.netCash && row.currency !== approval.netCash.currency))) {
+    lines.push(label("假设汇率", "Assumed FX") + "1 USD = " + approval.fxRate + " " + approval.fxCurrency);
+  }
+  const pct = (row.versusAskPct > 0 ? "+" : "") + row.versusAskPct + "%";
+  lines.push(label("估算投前股权价值", "Illustrative pre-money equity value") + amount(row.value, row.currency)
+    + " · " + label("对比投前报价", "Versus pre-money ask") + pct + " (" + unit(approval.preMoney) + ")");
+  if (row.citations.length) lines.push(label("ARR 依据", "ARR sources") + row.citations.map(c => c.label).join(" / "));
+  lines.push(zh ? "本节是确认带入讨论的情景，不代表独立定价或风险闸门放行。"
+    : "This scenario was carried into the discussion. It is not an independent pricing conclusion or clearance to proceed.");
+  return lines;
+}
+
 export function memoSections(dd: DdWorkflowDto | null | undefined, draft: ValuationDraftDto | null | undefined,
   decision: DealDecisionPayloadDto | null | undefined, zh: boolean): MemoSection[] {
   return [
     { heading: zh ? "报价敏感性 · 待核对" : "Ask sensitivity · for review", lines: draft ? ratioNotes(draft, zh) : [] },
+    { heading: zh ? "带入上会的估值情景" : "Confirmed valuation scenario", lines: draft ? approvedValuationNotes(draft, zh) : [] },
+    { heading: zh ? "资金用途、里程碑和退出选项" : "Use of funds, milestones and exits", lines: dd ? savedPlan(dd, zh) : [] },
     { heading: zh ? "决策树压力测试" : "Decision stress test", lines: decision ? decisionNotes(decision, zh) : [] },
     { heading: zh ? "补件与关联判断" : "Document requests and review history", lines: dd ? requests(dd, zh) : [] },
   ].filter(s => s.lines.length);

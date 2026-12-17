@@ -31,7 +31,7 @@ describe("Industry suggestions", () => {
 });
 const quarter = ["2025 年第三季度报告","项目 本报告期 本报告期比上年同","期增减 年初至报告期末 年初至报告期末比上","年同期增减"];
 const apple = ["CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS (Unaudited)",
-  "(In millions, except number of shares, which are reflected in thousands, and per-share amounts)",
+  "(In millions of USD, except number of shares, which are reflected in thousands, and per-share amounts)",
   "Three Months Ended Twelve Months Ended", "September 27,", "2025", "September 28,", "2024"];
 describe("Financial disclosure import", () => {
   it("only counts organisations with evidence of a customer relationship", () => {
@@ -165,7 +165,7 @@ describe("Source attribution and financing history", () => {
   });
   it("distinguishes transactions, subsidiaries and adjusted income from consolidated financials", () => {
     assert.deepEqual(table("Total transaction revenue was $1.0 billion.", "The acquisition contributed $52 million of revenue.", "Adjusted Net Income was $421 million.", "Stablecoin revenue was $245 million."), []);
-    const facts = table("Condensed Consolidated Statements of Operations","(In thousands, except per share data)",
+    const facts = table("Condensed Consolidated Statements of Operations","(In thousands of USD, except per share data)",
       "Three Months Ended September 30, Nine Months Ended September 30,", "2025 2024 2025 2024",
       "Total revenue ............................................. 1,850 1,250 5,400 4,200");
     assert.deepEqual(facts.map(f => f.slice(1,3)), [["2025-09-3M",1850000],["2024-09-3M",1250000],["2025-09-9M",5400000],["2024-09-9M",4200000]]);
@@ -184,7 +184,7 @@ describe("Source attribution and financing history", () => {
 describe("Comparative statements and financing announcements", () => {
   it("keeps the December end month on a single pair of quarter columns", () => {
     const facts = table("CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS (Unaudited)",
-      "(In millions, except share data)", "Three Months Ended", "December 28,", "2024", "December 30,", "2023",
+      "(In millions of USD, except share data)", "Three Months Ended", "December 28,", "2024", "December 30,", "2023",
       "Total net sales (1) 120 115", "Net income ! 31 ! 28",
       "CONDENSED CONSOLIDATED STATEMENTS OF CASH FLOWS", "Three Months Ended", "Net income 31 28");
     assert.deepEqual(facts, [

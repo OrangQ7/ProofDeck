@@ -61,7 +61,7 @@ export function WebStart({zh,choose,hide,reading}:{zh:boolean;choose:()=>void;hi
       <span><FileUp size={24}/></span>
       <div><h3>{zh?"核对自己的项目":"Review your own deal"}</h3>
       <p>{zh?"拖入同一公司的材料。网页服务会用规则解析文本，不调用外部 AI。":"Drop files for one company. The trial server reads text using rules, without external AI."}</p>
-      <small>PDF　PPTX　DOCX　XLSX　CSV　MD　TXT</small></div>
+      <small>PDF　PPTX　DOCX　XLSX　CSV　MD　TXT · {zh?"每份最多 80 MiB":"80 MiB per file"}</small></div>
       <button className="btn-secondary" onClick={choose} disabled={reading}>{reading?"…":zh?"选择文件":"Choose files"}<FileUp size={15}/></button>
     </article>
     <footer>{zh?"Jessie Zhao 基于 NxcoreAI 的 EverRoom 改造英国案例与尽调流程。":"UK case and diligence workflow adapted by Jessie Zhao from NxcoreAI’s EverRoom."}

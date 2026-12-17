@@ -1,4 +1,5 @@
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
+import { configuredAnthropicClient } from "./anthropic-client.js";
 
 import { VcImportError } from "./import-service.js";
 import { SCREENING_MODULE_OUTPUT_SCHEMA, SCREENING_SYSTEM_PROMPT, type ScreeningModuleInput, type ScreeningModuleRuntime, type UsageSink } from "./screening-agent-service.js";
@@ -21,7 +22,7 @@ export class AnthropicStructuredScreeningRuntime implements ScreeningModuleRunti
   readonly timeoutMs = 240_000;
   private readonly client: Anthropic;
   constructor(private readonly config: { apiKey: string; baseUrl?: string | undefined; model?: string | undefined; maxTokens?: number; effort?: Effort }) {
-    this.client = new Anthropic({ apiKey: config.apiKey, ...(config.baseUrl ? { baseURL: config.baseUrl } : {}) });
+    this.client = configuredAnthropicClient(config.apiKey, config.baseUrl);
     this.parameters = { effort: config.effort ?? "high", maxTokens: config.maxTokens ?? 16_000, structuredOutput: true };
   }
   get model(): string { return this.config.model || DEFAULT_ANTHROPIC_SCREENING_MODEL; }

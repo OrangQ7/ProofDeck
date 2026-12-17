@@ -1,16 +1,19 @@
 import type { vcApi } from "./api";
+import { webTrial } from "./case-mode";
 
 // Keep in sync with VcImportService. A match prompts a choice, never an automatic merge.
 export const companyKey = (value: string) =>
   value.normalize("NFKC").trim().toLocaleLowerCase().replace(/[\s._-]+/g, " ");
 
-export function validateMaterials(files: File[], zh: boolean): string | null {
+export function validateMaterials(files: File[], zh: boolean, trial = webTrial): string | null {
+  // Base64 and JSON must fit the trial’s 112 MiB request limit or the desktop’s 140 MiB limit.
+  const maxMiB = trial ? 80 : 100;
   for (const file of files) {
     if (!/\.(pdf|pptx|docx|xlsx|csv|md|markdown|txt|text)$/i.test(file.name))
       return file.name + (zh ? " 格式不支持。请选择 PDF、PPTX、DOCX、XLSX、CSV、MD 或 TXT。" : " is unsupported. Choose PDF, PPTX, DOCX, XLSX, CSV, MD or TXT.");
     if (!file.size) return file.name + (zh ? " 是空文件，请检查下载是否完整。" : " is empty. Check the download.");
-    // Leave room for Base64 and JSON within the gateway's 140 MiB body limit.
-    if (file.size > 100 * 1024 * 1024) return file.name + (zh ? " 超过 100 MiB，请拆分后上传。" : " exceeds 100 MiB. Split the file first.");
+    if (file.size > maxMiB * 1024 * 1024)
+      return file.name + (zh ? ` 超过 ${maxMiB} MiB，请拆分后上传。` : ` exceeds ${maxMiB} MiB. Split the file first.`);
   }
   return null;
 }

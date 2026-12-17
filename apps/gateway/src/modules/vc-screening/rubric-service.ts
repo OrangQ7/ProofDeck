@@ -57,7 +57,9 @@ export class VcRubricService {
 
   ensureTemplates(actor = "system"): { created: number } {
     const fund = this.fund(false); if (!fund) return { created: 0 }; const now = Date.now();
-    if (!parseJson<string[]>(fund.target_stages, []).length) this.sqlite.prepare("UPDATE funds SET target_stages=?,target_sectors=?,target_geographies=?,check_size_min=?,check_size_max=?,hard_exclusions=?,updated_at=? WHERE id=?").run(json(STAGES), json(["B2B AI", "Enterprise AI", "AI infrastructure"]), json(["China", "Singapore", "Southeast Asia"]), 1_000_000, 4_000_000, json(["Pure hardware", "Consumer social", "Gambling"]), now, fund.id);
+    const initialized = this.sqlite.prepare("SELECT 1 FROM rubric_versions WHERE fund_id=? LIMIT 1").get(fund.id)
+      || this.sqlite.prepare("SELECT 1 FROM audit_events WHERE fund_id=? AND action='fund.settings_updated' LIMIT 1").get(fund.id);
+    if (!initialized && !parseJson<string[]>(fund.target_stages, []).length) this.sqlite.prepare("UPDATE funds SET target_stages=?,target_sectors=?,target_geographies=?,check_size_min=?,check_size_max=?,hard_exclusions=?,updated_at=? WHERE id=?").run(json(STAGES), json(["B2B AI", "Enterprise AI", "AI infrastructure"]), json(["China", "Singapore", "Southeast Asia"]), 1_000_000, 4_000_000, json(["Pure hardware", "Consumer social", "Gambling"]), now, fund.id);
     const refreshed = this.fund()!; let created = 0;
     for (const stage of STAGES) { const current = this.sqlite.prepare("SELECT rv.id,(SELECT COUNT(*) FROM rubric_dimensions rd WHERE rd.rubric_version_id=rv.id AND rd.deleted_at IS NULL) count FROM rubric_versions rv WHERE rv.fund_id=? AND lower(rv.stage)=lower(?) AND rv.status='published' AND rv.deleted_at IS NULL ORDER BY rv.version DESC LIMIT 1").get(fund.id, stage) as { id: string; count: number } | undefined; if (!current || current.count < CRITERIA.length) { this.createTemplate(refreshed, stage, actor, current?.id ?? null); created += 1; } }
     return { created };
@@ -67,7 +69,46 @@ export class VcRubricService {
 
   updateFund(input: { thesis: string; targetStages: string[]; targetSectors: string[]; targetGeographies: string[]; checkSizeMin: number | null; checkSizeMax: number | null; defaultCheckSize?: number | null; fundSize?: number | null; hardExclusions: string[]; actor: string }): VcFundSettings {
     const fund = this.fund()!; if (!input.thesis.trim()) throw new VcImportError("vc_fund_thesis_required"); if (input.checkSizeMin !== null && input.checkSizeMax !== null && input.checkSizeMin > input.checkSizeMax) throw new VcImportError("vc_check_size_range_invalid"); if (input.defaultCheckSize != null && (!Number.isFinite(input.defaultCheckSize) || input.defaultCheckSize < 0)) throw new VcImportError("vc_check_size_invalid"); if (input.fundSize != null && (!Number.isFinite(input.fundSize) || input.fundSize <= 0)) throw new VcImportError("vc_fund_size_invalid"); const now = Date.now();
-    this.sqlite.transaction(() => { this.sqlite.prepare("UPDATE funds SET thesis=?,target_stages=?,target_sectors=?,target_geographies=?,check_size_min=?,check_size_max=?,default_check_size=?,fund_size=?,hard_exclusions=?,updated_at=? WHERE id=?").run(input.thesis.trim(), json(input.targetStages), json(input.targetSectors), json(input.targetGeographies), input.checkSizeMin, input.checkSizeMax, input.defaultCheckSize === undefined ? fund.default_check_size : input.defaultCheckSize, input.fundSize === undefined ? fund.fund_size : input.fundSize, json(input.hardExclusions), now, fund.id); this.audit(fund.id, null, input.actor, "fund.settings_updated", "fund", fund.id, input, now); })(); return this.settings();
+    this.sqlite.transaction(() => {
+      this.sqlite.prepare("UPDATE funds SET thesis=?,target_stages=?,target_sectors=?,target_geographies=?,check_size_min=?,check_size_max=?,default_check_size=?,fund_size=?,hard_exclusions=?,updated_at=? WHERE id=?")
+        .run(input.thesis.trim(), json(input.targetStages), json(input.targetSectors), json(input.targetGeographies),
+          input.checkSizeMin, input.checkSizeMax, input.defaultCheckSize === undefined ? fund.default_check_size : input.defaultCheckSize,
+          input.fundSize === undefined ? fund.fund_size : input.fundSize, json(input.hardExclusions), now, fund.id);
+      this.audit(fund.id, null, input.actor, "fund.settings_updated", "fund", fund.id, input, now);
+      this.refreshFundGates(fund, this.fund()!, input.actor);
+    })();
+    return this.settings();
+  }
+
+  /** A fund settings save updates inherited gates by publishing a new version, not mutating the old decision. */
+  private refreshFundGates(previous: FundRow, next: FundRow, actor: string): void {
+    const inheritedNote = "Fund settings updated the inherited gates";
+    const published = this.sqlite.prepare("SELECT id,stage,change_note FROM rubric_versions WHERE fund_id=? AND status='published' AND deleted_at IS NULL")
+      .all(next.id) as Array<{ id: string; stage: Stage; change_note: string }>;
+    for (const row of published) {
+      const current = this.rubric(row.id);
+      const before = new Map(templateGates(row.stage, previous).map(gate => [gate.gateKey, gate]));
+      const after = new Map(templateGates(row.stage, next).map(gate => [gate.gateKey, gate]));
+      // Older stock rubrics may have missed settings saves. Custom rubrics only
+      // inherit matching old settings; overrides and unrelated criteria are retained.
+      const stock = row.change_note === "Step 7 complete stage template" || row.change_note === inheritedNote;
+      let changed = false;
+      const gates = current.hardGates.map(({ id: _id, ...gate }) => {
+        const prior = before.get(gate.gateKey), updated = after.get(gate.gateKey);
+        if (gate.gateKey === "stage" || !prior || !updated || gate.field !== prior.field || gate.operator !== prior.operator
+          || !(stock || json(gate.expectedValue) === json(prior.expectedValue))
+          || json(gate.expectedValue) === json(updated.expectedValue)) return gate;
+        changed = true;
+        return { ...gate, expectedValue: updated.expectedValue };
+      });
+      if (!changed) continue;
+      const version = Number((this.sqlite.prepare("SELECT COALESCE(MAX(version),0)+1 next FROM rubric_versions WHERE fund_id=? AND stage=?")
+        .get(next.id, current.stage) as { next: number }).next);
+      const draft = this.insertVersion({ fundId: next.id, stage: row.stage, version, status: "draft", name: `${current.stage} screening v${version}`,
+        changeNote: stock ? inheritedNote : "Fund settings updated inherited gates; custom gates preserved",
+        actor, supersedesId: current.id, criteria: current.criteria.map(({ id: _id, ...item }) => item), gates });
+      this.publish(draft.id, actor);
+    }
   }
 
   cloneDraft(input: { sourceRubricId: string; actor: string; changeNote: string }): VcRubricVersion {

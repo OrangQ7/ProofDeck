@@ -102,9 +102,10 @@ interface SourceRow { id: string; deal_material_id: string; version: number; con
 export class VcEvidenceService {
   constructor(private readonly sqlite: Database.Database, private readonly files: FilesService) {}
 
-  async generateForSourceVersion(sourceVersionId: string): Promise<{ created: number; total: number; parsedContentHash: string }> {
+  async generateForSourceVersion(sourceVersionId: string): Promise<{ created: number; total: number; parsedContentHash: string; retiredIds: string[]; dealId: string }> {
     const source = this.source(sourceVersionId);
-    if (!source.ai_processing_allowed) throw new VcImportError("vc_ai_processing_not_allowed", 403);
+    // This method makes local quotations from text already parsed in the project.
+    // Provider access is checked before OCR / model routing, not in local splitting.
     const metadata = JSON.parse(source.metadata) as { parsedText?: unknown };
     if (typeof metadata.parsedText !== "string" || !metadata.parsedText.trim()) throw new VcImportError("vc_source_not_parsed", 409);
     const parsedContentHash = hash(metadata.parsedText);
@@ -113,17 +114,38 @@ export class VcEvidenceService {
     const evidenceType: EvidenceType = source.rights_class === "public" || source.rights_class === "licensed" ? "external_evidence" : "founder_claim";
     const insert = this.sqlite.prepare("INSERT OR IGNORE INTO evidence_items(id,source_version_id,location_type,location_value,quoted_text,evidence_type,ingested_at,content_hash,block_index,locator_metadata,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
     let created = 0;
+    const retiredIds: string[] = [];
+    const replacementReason = "Superseded by reprocessing the original material";
+    const blockHashes = blocks.map(block => hash(`${sourceVersionId}\n${block.locationType}\n${block.locationValue}\n${evidenceType}\n${block.quotedText}`));
+    const incoming = new Set(blockHashes);
     this.sqlite.transaction(() => {
       this.sqlite.prepare("UPDATE source_versions SET parsed_content_hash=?,updated_at=? WHERE id=?").run(parsedContentHash, now, sourceVersionId);
-      blocks.forEach((block) => {
-        const contentHash = hash(`${sourceVersionId}\n${block.locationType}\n${block.locationValue}\n${evidenceType}\n${block.quotedText}`);
+      // Preserve human annotations on unchanged source blocks; when the source itself
+      // changes, descendants no longer count as active support but keep their history.
+      const active = this.sqlite.prepare(`WITH RECURSIVE chain(id, origin_hash) AS (
+        SELECT id,content_hash FROM evidence_items WHERE source_version_id=? AND created_by='pipeline' AND supersedes_id IS NULL
+        UNION SELECT e.id,chain.origin_hash FROM evidence_items e JOIN chain ON e.supersedes_id=chain.id WHERE e.source_version_id=?
+      ) SELECT chain.id,chain.origin_hash FROM chain JOIN evidence_items e ON e.id=chain.id WHERE e.disabled_at IS NULL`)
+        .all(sourceVersionId, sourceVersionId) as Array<{ id: string; origin_hash: string }>;
+      const retire = this.sqlite.prepare("UPDATE evidence_items SET disabled_at=?,disabled_reason=?,updated_at=? WHERE id=?");
+      for (const row of active) {
+        if (incoming.has(row.origin_hash)) continue;
+        retire.run(now, replacementReason, now, row.id);
+        retiredIds.push(row.id);
+      }
+      const restore = this.sqlite.prepare(`UPDATE evidence_items SET disabled_at=NULL,disabled_reason=NULL,updated_at=?
+        WHERE source_version_id=? AND content_hash=? AND created_by='pipeline' AND disabled_reason=?`);
+      blocks.forEach((block, index) => {
+        const contentHash = blockHashes[index]!;
         created += insert.run(randomUUID(), sourceVersionId, block.locationType, block.locationValue, block.quotedText, evidenceType, now, contentHash, block.blockIndex, JSON.stringify(block.locatorMetadata), "pipeline", now, now).changes;
+        restore.run(now, sourceVersionId, contentHash, replacementReason);
       });
+      if (retiredIds.length) this.audit(source.deal_id, "pipeline", "evidence.reprocessed", "source_version", sourceVersionId, { retiredIds, parsedContentHash }, now);
     })();
-    return { created, total: blocks.length, parsedContentHash };
+    return { created, total: blocks.length, parsedContentHash, retiredIds, dealId: source.deal_id };
   }
 
-  addAudioTranscript(input: { materialId: string; segments: Array<{ startMs: number; endMs: number; text: string; speaker?: string }>; actor: string }): { created: number; total: number; parsedContentHash: string } {
+  addAudioTranscript(input: { materialId: string; segments: Array<{ startMs: number; endMs: number; text: string; speaker?: string }>; actor: string }): { created: number; total: number; parsedContentHash: string; retiredIds: string[]; dealId: string } {
     const material = this.sqlite.prepare(`SELECT dm.id,dm.deal_id,dm.current_version,dm.material_type,sv.id source_version_id,sv.metadata FROM deal_materials dm JOIN source_versions sv ON sv.deal_material_id=dm.id AND sv.version=dm.current_version WHERE dm.id=? AND dm.deleted_at IS NULL`).get(input.materialId) as { id: string; deal_id: string; current_version: number; material_type: string; source_version_id: string; metadata: string } | undefined;
     if (!material) throw new VcImportError("vc_material_not_found", 404);
     if (material.material_type !== "audio") throw new VcImportError("vc_material_not_audio");
@@ -133,31 +155,57 @@ export class VcEvidenceService {
     const parsedContentHash = hash(parsedText); const now = Date.now(); const currentMetadata = JSON.parse(material.metadata);
     const insert = this.sqlite.prepare("INSERT OR IGNORE INTO evidence_items(id,source_version_id,location_type,location_value,quoted_text,evidence_type,ingested_at,content_hash,block_index,locator_metadata,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
     let created = 0;
+    const retiredIds: string[] = [];
+    const replacementReason = "Superseded by the corrected transcript";
+    const key = (location: string, quote: string) => JSON.stringify([location, quote]);
+    const incoming = new Set(valid.map(segment => key(`${formatTimestamp(segment.startMs)}-${formatTimestamp(segment.endMs)}`, segment.text.trim())));
     this.sqlite.transaction(() => {
+      const current = this.sqlite.prepare("SELECT id, location_value, quoted_text FROM evidence_items WHERE source_version_id=? AND location_type='timestamp' AND disabled_at IS NULL").all(material.source_version_id) as Array<{id:string;location_value:string;quoted_text:string}>;
+      const retire = this.sqlite.prepare("UPDATE evidence_items SET disabled_at=?,disabled_reason=?,updated_at=? WHERE id=?");
+      for (const row of current) {
+        if (incoming.has(key(row.location_value, row.quoted_text))) continue;
+        retire.run(now, replacementReason, now, row.id);
+        retiredIds.push(row.id);
+      }
       this.sqlite.prepare("UPDATE source_versions SET metadata=?,parsed_content_hash=?,updated_at=? WHERE id=?").run(JSON.stringify({ ...currentMetadata, parsedText, transcriptSegments: valid, parser: "vc-step5:timestamp-transcript" }), parsedContentHash, now, material.source_version_id);
       this.sqlite.prepare("UPDATE deal_materials SET processing_status='ready',processing_error=NULL,updated_at=? WHERE id=?").run(now, material.id);
       valid.forEach((segment, index) => {
         const locationValue = `${formatTimestamp(segment.startMs)}-${formatTimestamp(segment.endMs)}`;
         const contentHash = hash(`${material.source_version_id}\ntimestamp\n${locationValue}\nfounder_claim\n${segment.text.trim()}`);
-        created += insert.run(randomUUID(), material.source_version_id, "timestamp", locationValue, segment.text.trim(), "founder_claim", now, contentHash, index, JSON.stringify({ startMs: segment.startMs, endMs: segment.endMs, ...(segment.speaker ? { speaker: segment.speaker } : {}) }), input.actor, now, now).changes;
+        const locator = JSON.stringify({ startMs: segment.startMs, endMs: segment.endMs, ...(segment.speaker ? { speaker: segment.speaker } : {}) });
+        created += insert.run(randomUUID(), material.source_version_id, "timestamp", locationValue, segment.text.trim(), "founder_claim", now, contentHash, index, locator, input.actor, now, now).changes;
+        // An exact passage restored by a later transcript may become active again; a
+        // deliberate analyst withdrawal remains withdrawn and isn't overridden.
+        this.sqlite.prepare("UPDATE evidence_items SET block_index=?,locator_metadata=?,disabled_at=NULL,disabled_reason=NULL,updated_at=? WHERE source_version_id=? AND content_hash=? AND (disabled_at IS NULL OR disabled_reason=?)")
+          .run(index, locator, now, material.source_version_id, contentHash, replacementReason);
       });
-      this.audit(material.deal_id, input.actor, "material.transcript_attached", "deal_material", material.id, { segments: valid.length, parsedContentHash }, now);
+      this.audit(material.deal_id, input.actor, "material.transcript_attached", "deal_material", material.id, { segments: valid.length, parsedContentHash, retiredIds }, now);
     })();
-    return { created, total: valid.length, parsedContentHash };
+    return { created, total: valid.length, parsedContentHash, retiredIds, dealId: material.deal_id };
   }
 
   listDealEvidence(dealId: string, includeDisabled = false): VcEvidenceItem[] {
-    const rows = this.sqlite.prepare(`SELECT ei.*,dm.id material_id,dm.title material_title,dm.source_kind,dm.rights_class,dm.ai_processing_allowed,dm.storage_allowed,sv.version source_version,sv.storage_file_id,sv.parsed_content_hash,sv.mime_type
+    const rows = this.sqlite.prepare(`SELECT ei.*,dm.id material_id,
+      COALESCE(CASE WHEN json_valid(sv.metadata) THEN json_extract(sv.metadata,'$.originalFilename') END,dm.title) material_title,
+      dm.current_version,dm.updated_at material_updated_at,dm.source_kind,dm.rights_class,dm.ai_processing_allowed,dm.storage_allowed,
+      sv.version source_version,sv.storage_file_id,sv.parsed_content_hash,sv.mime_type
       FROM deal_materials dm JOIN source_versions sv ON sv.deal_material_id=dm.id JOIN evidence_items ei ON ei.source_version_id=sv.id
-      WHERE dm.deal_id=? AND dm.deleted_at IS NULL ${includeDisabled ? "" : "AND ei.disabled_at IS NULL"} ORDER BY dm.created_at,sv.version,ei.block_index,ei.created_at`).all(dealId) as Array<Record<string, unknown>>;
-    return rows.map(toEvidenceDto);
+      WHERE dm.deal_id=? AND dm.deleted_at IS NULL ${includeDisabled ? "" : "AND ei.disabled_at IS NULL AND sv.version=dm.current_version"}
+      ORDER BY dm.created_at,sv.version,ei.block_index,ei.created_at`).all(dealId) as Array<Record<string, unknown>>;
+    return rows.map(row => toEvidenceDto(row.source_version !== row.current_version && row.disabled_at == null
+      ? { ...row, disabled_at: row.material_updated_at, disabled_reason: "source_version_superseded" }
+      : row));
   }
 
   async originalPdfPage(evidenceId: string) {
     const row = this.evidenceRow(evidenceId);
     const source = this.source(String(row.source_version_id));
     if (!row.storage_allowed) throw new VcImportError("vc_storage_not_allowed", 403);
-    if (source.material_type !== "pdf" || row.location_type !== "page" || !/^\d+$/.test(String(row.location_value))) {
+    const metadata = JSON.parse(source.metadata) as { originalFilename?: string; parser?: string };
+    const isPdf = metadata.originalFilename ? /\.pdf$/i.test(metadata.originalFilename)
+      : metadata.parser ? metadata.parser === "vc-step4:pdf"
+      : source.material_type === "pdf";
+    if (!isPdf || row.location_type !== "page" || !/^\d+$/.test(String(row.location_value))) {
       throw new VcImportError("vc_not_pdf_page", 422);
     }
     const path = source.storage_file_id && this.files.storagePathOf(source.storage_file_id);
@@ -231,21 +279,26 @@ export function isPublicLead(sourceKind: unknown, evidenceType: unknown): boolea
 
 /** Passages that do not come from the company: third-party sources, or ones an analyst marked verified after checking. */
 export function independentEvidence(sqlite: Database.Database, dealId: string): Set<string> {
-  const rows = sqlite.prepare("SELECT ei.id,ei.evidence_type type,dm.source_kind kind FROM evidence_items ei JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE dm.deal_id=? AND ei.disabled_at IS NULL AND ei.evidence_type IN ('verified_fact','external_evidence')").all(dealId) as Array<{ id: string; type: string; kind: string }>;
+  const rows = sqlite.prepare("SELECT ei.id,ei.evidence_type type,dm.source_kind kind FROM evidence_items ei JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE dm.deal_id=? AND dm.deleted_at IS NULL AND dm.processing_status='ready' AND sv.version=dm.current_version AND ei.disabled_at IS NULL AND ei.evidence_type IN ('verified_fact','external_evidence')").all(dealId) as Array<{ id: string; type: string; kind: string }>;
   return new Set(rows.filter((r) => !isPublicLead(r.kind, r.type)).map((r) => r.id));
 }
 
 /**
- * Whether anything a record cites is still in use. A passage survives being re-labelled (revising replaces its row),
- * but not being disabled or having its text changed: the figure then rests on something nobody stands behind.
+ * Every passage the record chose to cite must still stand. One surviving
+ * passage does not establish that it alone supports the original conclusion.
+ * Re-labelling identical text stays valid; disabling, changing or superseding a passage does not.
  */
 export function citationsStand(sqlite: Database.Database, evidenceIds: string[]): boolean {
   if (!evidenceIds.length) return true;
-  const live = sqlite.prepare(`WITH RECURSIVE chain(id,quote) AS (
-    SELECT id,quoted_text FROM evidence_items WHERE id IN (${evidenceIds.map(() => "?").join(",")})
-    UNION SELECT ei.id,chain.quote FROM evidence_items ei JOIN chain ON ei.supersedes_id=chain.id
-  ) SELECT 1 FROM chain JOIN evidence_items ei ON ei.id=chain.id WHERE ei.disabled_at IS NULL AND ei.quoted_text=chain.quote LIMIT 1`).get(...evidenceIds);
-  return live !== undefined;
+  const live = sqlite.prepare(`WITH RECURSIVE chain(origin,id,quote) AS (
+    SELECT id,id,quoted_text FROM evidence_items WHERE id IN (${evidenceIds.map(() => "?").join(",")})
+    UNION SELECT chain.origin,ei.id,chain.quote FROM evidence_items ei JOIN chain ON ei.supersedes_id=chain.id
+  ) SELECT count(DISTINCT chain.origin) count FROM chain JOIN evidence_items ei ON ei.id=chain.id
+    JOIN source_versions sv ON sv.id=ei.source_version_id
+    JOIN deal_materials dm ON dm.id=sv.deal_material_id AND dm.current_version=sv.version
+    WHERE ei.disabled_at IS NULL AND ei.quoted_text=chain.quote AND dm.deleted_at IS NULL AND dm.processing_status='ready'
+      AND (dm.source_kind<>? OR ei.evidence_type='verified_fact')`).get(...evidenceIds, PUBLIC_LEAD_SOURCE_KIND) as { count: number };
+  return live.count === new Set(evidenceIds).size;
 }
 
 function toEvidenceDto(row: Record<string, unknown>): VcEvidenceItem {

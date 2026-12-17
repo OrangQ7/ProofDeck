@@ -147,7 +147,7 @@ export function DemoApp({ initial }: { initial: Locale }) {
     {failure && <p className="banner-error" role="alert">{webTrial?(zh ? "案例未能加载或已在别处重置。" : "Demo unavailable or reset in another tab."):(zh?"请启动 Start-ProofDeck.cmd 后重试，或点击上方「打开独立离线案例」。":"Restart Start-ProofDeck.cmd or open ProofDeck-Demo.html in the app folder.")}
       <button type="button" className="btn-secondary" onClick={() => void open()}>{zh ? "重新打开" : "Reopen"}</button></p>}
     {busy ? <p role="status" className="case-wait">{zh ? "正在读取示例 PDF，建立原文索引…" : "Reading the deck and indexing original pages…"}</p>
-      : id && !failure ? <DealWorkspace key={id} locale={locale} dealId={id} onBack={leave} onMutated={noRefresh} /> : null}
+      : id && !failure ? <DealWorkspace key={id} locale={locale} dealId={id} onBack={leave} onReopenDemo={() => void open()} onMutated={noRefresh} /> : null}
     {webTrial && <footer className="trial-credit">{zh?"Jessie Zhao 基于 NxcoreAI 的 EverRoom 改造。临时工作区闲置 1 小时后清理。":"Adapted by Jessie Zhao from NxcoreAI’s EverRoom. Trial expires after 1 hour idle."}</footer>}
   </main>;
 }

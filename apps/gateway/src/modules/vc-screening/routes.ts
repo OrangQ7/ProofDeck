@@ -86,7 +86,11 @@ export function vcScreeningRoutes(repository: VcScreeningRepository, imports: Vc
     }, async (request, reply) => {
       try {
         const buffer = Buffer.from(request.body.contentBase64, "base64");
-        return reply.code(201).send(await imports.uploadMaterial({ ...(request.body.aiTicket?{aiTicket:request.body.aiTicket}:{}), dealId: request.params.id, filename: request.body.filename, buffer, uploadedBy: request.body.uploadedBy, ...(request.body.mimeType ? { mimeType: request.body.mimeType } : {}), ...(request.body.materialId ? { materialId: request.body.materialId } : {}) }));
+        const material = await imports.uploadMaterial({ ...(request.body.aiTicket?{aiTicket:request.body.aiTicket}:{}), dealId: request.params.id, filename: request.body.filename, buffer, uploadedBy: request.body.uploadedBy, ...(request.body.mimeType ? { mimeType: request.body.mimeType } : {}), ...(request.body.materialId ? { materialId: request.body.materialId } : {}) });
+        // A revision immediately invalidates claims from the previous version. Only the deterministic
+        // extractor runs here; no AI screening or external request is implicitly triggered.
+        if (material.currentVersion > 1 && !material.duplicate) claims.analyzeDeal(request.params.id, request.body.uploadedBy);
+        return reply.code(201).send(material);
       } catch (error) { return sendImportError(error, reply); }
     });
     app.post("/v1/vc/materials/:id/retry", {
@@ -100,10 +104,24 @@ export function vcScreeningRoutes(repository: VcScreeningRepository, imports: Vc
     }, async (request) => ({ items: evidence.listDealEvidence(request.params.id, request.query.includeDisabled ?? false) }));
     app.post("/v1/vc/source-versions/:id/evidence/generate", {
       schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }) },
-    }, async (request, reply) => { try { return await evidence.generateForSourceVersion(request.params.id); } catch (error) { return sendImportError(error, reply); } });
+    }, async (request, reply) => {
+      try {
+        const { dealId, retiredIds, ...receipt } = await evidence.generateForSourceVersion(request.params.id);
+        claims.analyzeDeal(dealId, "pipeline");
+        for (const evidenceId of retiredIds) onEvidenceChanged?.(evidenceId, "pipeline");
+        return receipt;
+      } catch (error) { return sendImportError(error, reply); }
+    });
     app.post("/v1/vc/materials/:id/audio-transcript", {
       schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({ actor: Type.String({ minLength: 1 }), segments: Type.Array(Type.Object({ startMs: Type.Number({ minimum: 0 }), endMs: Type.Number({ exclusiveMinimum: 0 }), text: Type.String({ minLength: 1 }), speaker: Type.Optional(Type.String()) }), { minItems: 1 }) }) },
-    }, async (request, reply) => { try { return evidence.addAudioTranscript({ materialId: request.params.id, actor: request.body.actor, segments: request.body.segments }); } catch (error) { return sendImportError(error, reply); } });
+    }, async (request, reply) => {
+      try {
+        const { dealId, retiredIds, ...receipt } = evidence.addAudioTranscript({ materialId: request.params.id, ...request.body });
+        claims.analyzeDeal(dealId, request.body.actor);
+        for (const evidenceId of retiredIds) onEvidenceChanged?.(evidenceId, request.body.actor);
+        return receipt;
+      } catch (error) { return sendImportError(error, reply); }
+    });
     app.get("/v1/vc/evidence/:id/original-page", {
       schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }) },
     }, async (request, reply) => {

@@ -38,36 +38,43 @@ export const quotedFields = {
   roundRaiseAmount: /(?:本轮\s*(?:(?:pre-?)?(?:seed|[a-d]|种子|天使)\+?\s*轮?\s*)?(?:拟|计划|目标)?(?:融资|募资)(?:金额|总额)?(?:拟融|拟募)?|整轮(?:融资|募资)(?:金额|总额)?|\b(?:total (?:round|raise)|round size|round target|raising)\b)/i,
 };
 
-const currencyToken = "USD|US\\$|\\$|美元|CNY|RMB|人民币|[¥￥]|GBP|£|EUR|€|SGD";
+const currencyToken = "USD|US\\$|SGD|SG?\\$|新加坡元|新币|\\$|美元|CNY|RMB|人民币|[¥￥]|GBP|£|EUR|€";
 const amountPattern = new RegExp(`^(?:${currencyToken})?\\s*(\\d{1,3}(?:,\\d{3})+|\\d+)(\\.\\d+)?\\s*(million\\b|billion\\b|thousand\\b|[bm]n\\b|[kmb]\\b|千万|百万|万|亿)?\\s*(?:${currencyToken})?(?![\\d%a-z]|[.,]\\d|\\s*%)`, "i");
 const amountBeforePattern = new RegExp(`(?:^|[\\s(（@:,，;；])((?:${currencyToken})\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s*(?:million\\b|billion\\b|thousand\\b|[bm]n\\b|[kmb]\\b|千万|百万|万|亿)?|(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s*(?:million\\b|billion\\b|thousand\\b|[bm]n\\b|[kmb]\\b|千万|百万|万|亿)?\\s*(?:${currencyToken}))\\s*$`, "i");
 const amountScale: Record<string, number> = { thousand: .001, k: .001, million: 1, mn: 1, m: 1, billion: 1000, bn: 1000, b: 1000, 万: .01, 百万: 1, 千万: 10, 亿: 100 };
-const currencyAliases: Record<string, string> = { "$": "USD", "US$": "USD", 美元: "USD", RMB: "CNY", 人民币: "CNY", "¥": "CNY", "￥": "CNY", "£": "GBP", "€": "EUR" };
+const currencyAliases: Record<string, string> = { "$": "USD", "US$": "USD", "S$": "SGD", "SG$": "SGD", 新加坡元: "SGD", 新币: "SGD", 美元: "USD", RMB: "CNY", 人民币: "CNY", "¥": "CNY", "￥": "CNY", "£": "GBP", "€": "EUR" };
 const normalizeCurrency = (token: string) => currencyAliases[token] ?? token;
 
 /** Amounts stated right after (or right before, e.g. "$2.5M pre-money valuation") a label, with an explicit currency. Ranges and bare numbers are skipped. */
-export function quotedAmounts(text: string, label: RegExp): Array<{ millions: number; amount: number; currency: string }> {
+export function quotedAmounts(text: string, label: RegExp, options: { signedBalance?: boolean } = {}): Array<{ millions: number; amount: number; currency: string }> {
   const found: Array<{ millions: number; amount: number; currency: string }> = [];
   const parse = (raw: string) => {
-    const amount = amountPattern.exec(raw);
+    // A signed balance such as net cash can be zero or negative; an asking price or round cannot.
+    const mark = options.signedBalance ? new RegExp(`^(?:(${currencyToken})\\s*)?([+−-])\\s*`, "i").exec(raw) : null;
+    const retainedCurrency = mark?.[1] ?? "";
+    const amount = amountPattern.exec(mark ? retainedCurrency + raw.slice(mark[0].length) : raw);
     if (!amount) return null;
     const codes = [...new Set([...amount[0].matchAll(new RegExp(currencyToken, "gi"))].map((code) => normalizeCurrency(code[0].toUpperCase())))];
     if (codes.length !== 1) return null;
-    const millions = Number(amount[1]!.replace(/,/g, "") + (amount[2] ?? "")) * (amountScale[amount[3]?.toLowerCase() ?? ""] ?? .000001);
-    return millions > 0 && Number.isFinite(millions) ? { millions, amount: Math.round(millions * 1e6), currency: codes[0]!, len: amount[0].length } : null;
+    const sign = mark && mark[2] !== "+" ? -1 : 1;
+    const millions = sign * Number(amount[1]!.replace(/,/g, "") + (amount[2] ?? "")) * (amountScale[amount[3]?.toLowerCase() ?? ""] ?? .000001);
+    return (options.signedBalance || millions > 0) && Number.isFinite(millions)
+      ? { millions, amount: Math.round(millions * 1e6), currency: codes[0]!, len: amount[0].length + (mark?.[0].length ?? 0) - retainedCurrency.length }
+      : null;
   };
   for (const match of text.matchAll(new RegExp(label.source, "gi"))) {
-    const rest = text.slice(match.index + match[0].length).replace(/^\s*(?:[:：=]|为|约|(?:is|of|an?)\b)?\s*/i, "");
+    const rest = text.slice(match.index + match[0].length).replace(/^\s*(?:[:：=]|为|(?:is|of|an?)\b)?\s*/i, "");
+    if (/^(?:约|大约|[~≈]|\b(?:about|approximately|around|roughly|circa|approx\.?)\b)/i.test(rest)) continue;
     const after = parse(rest);
     if (after) {
-      if (!/^\s*(?:[+~～–—-]|至|到|or\b|to\b)/i.test(rest.slice(after.len))) found.push({ millions: after.millions, amount: after.amount, currency: after.currency });
+      if (!/^\s*(?:[+~～–—-]|至|到|左右|上下|or\b|to\b)/i.test(rest.slice(after.len))) found.push({ millions: after.millions, amount: after.amount, currency: after.currency });
       continue;
     }
     const prefix = text.slice(Math.max(0, match.index - 40), match.index);
     const beforeMatch = amountBeforePattern.exec(prefix);
     if (!beforeMatch) continue;
     const beforePrefix = prefix.slice(0, beforeMatch.index);
-    if (/(?:[~～–—<>≤≥-]=?|至|到|至少|超过|不低于|\b(?:to|or|over|above|under|at least|up to|more than|less than|about|approximately|around|roughly)\b)\s*$/i.test(beforePrefix)) continue;
+    if (/(?:[~～–—<>≤≥≈-]=?|至|到|至少|超过|不低于|约|大约|\b(?:to|or|over|above|under|at least|up to|more than|less than|about|approximately|around|roughly)\b)\s*$/i.test(beforePrefix)) continue;
     const before = parse(beforeMatch[1]!.trim());
     if (before) found.push({ millions: before.millions, amount: before.amount, currency: before.currency });
   }
@@ -126,23 +133,24 @@ type RoundContext = Pick<VcDealSummary, "stage" | "companyName">;
 // Intake and the model accept a direct seed term. Only the disclosure view
 // (with a selected deal) also reports completed financings by that issuer.
 function disclosedRounds(text: string, deal?: RoundContext) {
-  const seed = !deal || /^(?:pre-)?seed$/i.test(deal.stage);
-  if (seed ? !/\bseed\b/i.test(text) : !deal || !/^Series [A-L]$/i.test(deal.stage) || !/\bseries\s+[a-l]\b/i.test(text)) return [];
+  if (!/\b(?:seed|series\s+[a-l])\b/i.test(text)) return [];
+  const seedLabel = /\b(?:in\s+)?(?:pre[- ]?)?seed\s+(?:(?:funding|financing)(?:\s+round)?|round)\b/i;
+  const seriesLabel = /\b(?:in\s+)?series\s+[a-l](?:\s+(?:(?:funding|financing)\s+)?round|\s+fundrais(?:ing|e))?\b/i;
+  const directRound = new RegExp(String.raw`^(?:(?:[•*-]|our|(?:we (?:are )?)?raising|(?:current |our )?(?:raise|funding|round|ask|target))\s*[:=]?\s*)?(?:an?\s+)?(?:(?:${currencyToken})\s*[\d,.]+\s*(?:[kmb]|[bm]n|million|billion|thousand)?\s+)?(?:(?:pre[- ]?)?seed|series\s+[a-l])\s+(?:round|funding|financing)\b`, "i");
   return text.split(/[;；\n]|\.\s+(?=[A-Z])/).flatMap(sentence => {
     const series = sentence.match(/\bseries\s+[a-l]\b|\b(?:pre[- ]?)?seed(?=\s+(?:funding|financing|round)\b)/gi);
     if (series?.length !== 1 || (deal && series[0]!.toLowerCase().replace(/^pre[- ]?seed$/,"pre-seed") !== deal.stage.toLowerCase())) return [];
+    const seed = /\bseed$/i.test(series[0]!);
     const lead = sentence.trim().replace(/^#*\s*(?:today,\s*)?/i,"");
     const firstPerson = /\bwe(?:['’](?:re|ve)|\s+(?:are|have))?\s+(?:(?:pleased|excited|happy)\s+to\s+)?(?:announc(?:e|ing)|raised|completed|closed)\b/i;
     const namedIssuer = deal && lead.toLowerCase().startsWith(deal.companyName.toLowerCase()) &&
       /^\s+(?:(?:has|is)\s+)?(?:announc(?:es|ed|ing)|raised|completed|closed)\b/i.test(lead.slice(deal.companyName.length));
     // Standalone terms can appear after a KPI on the same slide.
     const terms = /\b(?:arr|mrr|customers?|clients?|pre[- ]money)\b/i.test(lead) ? lead.split(/[|•]|,(?!\d)/).map(part => part.trim()) : [lead];
-    const directSeedTerms = seed && terms.some(clause => /^(?:(?:[•*-]|our|(?:we (?:are )?)?raising|(?:current |our )?(?:raise|funding|round|ask|target))\s*[:=]?\s*)?(?:an?\s+)?(?:(?:GBP|£|USD|\$|EUR|€)\s*[\d,.]+\s*(?:[kmb]|[bm]n|million|billion|thousand)?\s+)?(?:pre[- ]?)?seed\s+(?:round|funding|financing)\b/i.test(clause));
-    if (!directSeedTerms && (!deal || (!namedIssuer && !firstPerson.test(sentence)))) return [];
+    const directTerms = terms.some(clause => directRound.test(clause));
+    if (!directTerms && (!deal || (!namedIssuer && !firstPerson.test(sentence)))) return [];
     if (/\b(?:last year|previously|prior|previous|historical|ago|about|approximately|around|roughly)\b|\+/i.test(sentence)) return [];
-    const amounts = quotedAmounts(sentence, seed
-      ? /\b(?:in\s+)?(?:pre[- ]?)?seed\s+(?:(?:funding|financing)(?:\s+round)?|round)\b/i
-      : /\b(?:in\s+)?series\s+[a-l](?:\s+(?:(?:funding|financing)\s+)?round|\s+fundrais(?:ing|e))?\b/i);
+    const amounts = quotedAmounts(sentence, seed ? seedLabel : seriesLabel);
     if (!amounts.length) return [];
     const fields = extractAllClaimFields(sentence);
     return amounts.filter(q => fields.some(f => f.metricKey === "funding_raised" &&

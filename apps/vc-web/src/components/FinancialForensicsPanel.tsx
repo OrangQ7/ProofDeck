@@ -228,10 +228,13 @@ function DealForensics({ dealId, locale, onBack }: FinancialForensicsPanelProps)
 
       {!reviewed && (
         <div className="banner-alert banner-alert-warn">
-          <p>{zh ? "旧版可能将投前股权估值当成经营 EV，并预填现金、债务和股数等假设。请逐项核对，删除没有依据的数字，再勾选并保存。" : "Older versions may have used a pre-money equity quote as EV and supplied illustrative figures. Review all fields and clear unsupported values before confirming."}</p>
+          <p>{basis?.invalidSavedModel
+            ? (zh ? "旧分析无法读取。本页是空白恢复稿，保存前不会更改旧记录。按原始材料填写并确认后，旧记录会保留在审计历史。" : "The saved analysis could not be read. This is a recovery draft. Rebuild it from the original documents; saving will retain the damaged snapshot in audit history.")
+            : (zh ? "旧版可能将投前股权估值当成经营 EV，并预填现金、债务和股数等假设。请逐项核对，删除没有依据的数字，再勾选并保存。" : "Older versions may have used a pre-money equity quote as EV and supplied illustrative figures. Review all fields and clear unsupported values before confirming.")}</p>
           <label><input type="checkbox" checked={!draft.legacyReviewRequired} disabled={saving || loading}
             onChange={(e) => setDraft({ ...draft, legacyReviewRequired: !e.target.checked })} />
-            {zh ? "已核对旧版输入，保留的 EV 有独立依据" : "I reviewed the legacy inputs and any retained EV has an independent basis."}
+            {basis?.invalidSavedModel ? (zh ? "确认以这份恢复稿替换，保留旧记录" : "Replace with this recovery draft and retain the old record.")
+              : (zh ? "已核对旧版输入，保留的 EV 有独立依据" : "I reviewed the legacy inputs and any retained EV has an independent basis.")}
           </label>
         </div>
       )}
@@ -497,8 +500,8 @@ function DealForensics({ dealId, locale, onBack }: FinancialForensicsPanelProps)
               <input
                 type="number"
                 className="input"
-                value={draft.commercial.maImpactPct}
-                onChange={(e) => setDraft({ ...draft, commercial: { ...draft.commercial, maImpactPct: Number(e.target.value) || 0 } })}
+                value={draft.commercial.maImpactPct ?? ""}
+                onChange={(e) => setDraft({ ...draft, commercial: { ...draft.commercial, maImpactPct: e.target.value === "" ? null : Number(e.target.value) } })}
               />
             </div>
             <div>
@@ -506,8 +509,8 @@ function DealForensics({ dealId, locale, onBack }: FinancialForensicsPanelProps)
               <input
                 type="number"
                 className="input"
-                value={draft.commercial.fxImpactPct}
-                onChange={(e) => setDraft({ ...draft, commercial: { ...draft.commercial, fxImpactPct: Number(e.target.value) || 0 } })}
+                value={draft.commercial.fxImpactPct ?? ""}
+                onChange={(e) => setDraft({ ...draft, commercial: { ...draft.commercial, fxImpactPct: e.target.value === "" ? null : Number(e.target.value) } })}
               />
             </div>
             <div>
@@ -515,8 +518,8 @@ function DealForensics({ dealId, locale, onBack }: FinancialForensicsPanelProps)
               <input
                 type="number"
                 className="input"
-                value={draft.commercial.accountingImpactPct}
-                onChange={(e) => setDraft({ ...draft, commercial: { ...draft.commercial, accountingImpactPct: Number(e.target.value) || 0 } })}
+                value={draft.commercial.accountingImpactPct ?? ""}
+                onChange={(e) => setDraft({ ...draft, commercial: { ...draft.commercial, accountingImpactPct: e.target.value === "" ? null : Number(e.target.value) } })}
               />
             </div>
           </div>
@@ -524,6 +527,9 @@ function DealForensics({ dealId, locale, onBack }: FinancialForensicsPanelProps)
             <span>
               {zh ? "调整后有机增速：" : "Organic Growth: "}
               <strong>{showResults && output.commercial.organicGrowthPct != null ? `${output.commercial.organicGrowthPct}%` : "—"}</strong>
+              {draft.commercial.reportedGrowthPct != null && [draft.commercial.maImpactPct, draft.commercial.fxImpactPct, draft.commercial.accountingImpactPct].some(value => value == null)
+                ? <small> {zh ? "待填三项调整；确认无影响时填 0" : "Enter all three adjustments; use 0 only for no impact."}</small>
+                : null}
             </span>
             <span>
               {zh ? "隐含抽佣率：" : "Implied Take Rate: "}

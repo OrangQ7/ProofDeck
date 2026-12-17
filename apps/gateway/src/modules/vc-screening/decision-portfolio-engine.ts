@@ -244,7 +244,7 @@ function scoreToProb(score: number | null | undefined, fallback: number): number
 export function buildDefaultDecisionModel(signals: DealContextSignals): DealDecisionModelInput {
   const baseUncertainty = signals.coveragePct >= 75 ? 0.08 : signals.coveragePct >= 50 ? 0.14 : 0.20;
   const mProb = scoreToProb(signals.dimScores.market, 0.72);
-  const pProb = scoreToProb(signals.dimScores.product, 0.70);
+  const pProb = scoreToProb(signals.dimScores.product_moat ?? signals.dimScores.product, 0.70);
   const tProb = scoreToProb(signals.dimScores.team, 0.75);
   const fProb = scoreToProb(signals.dimScores.financing_deal, 0.68);
 

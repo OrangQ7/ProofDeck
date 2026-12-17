@@ -27,11 +27,11 @@ export interface CommercialModelInput {
   /** Reported YoY revenue growth (%) */
   reportedGrowthPct: number | null;
   /** FX / currency tailwind (+) or headwind (-) in percentage points */
-  fxImpactPct: number;
+  fxImpactPct: number | null;
   /** Inorganic M&A contribution in percentage points */
-  maImpactPct: number;
+  maImpactPct: number | null;
   /** Accounting policy / 53-week calendar distortion in percentage points */
-  accountingImpactPct: number;
+  accountingImpactPct: number | null;
   /** Volume growth % (customers / orders) */
   volumeGrowthPct: number | null;
   /** Price / mix growth % (AOV / ARPU) */
@@ -270,9 +270,9 @@ export function buildDefaultForensicsInput(params: {
       netRevenue: null,
       threePRevenueShare: null,
       reportedGrowthPct: null,
-      fxImpactPct: 0,
-      maImpactPct: 0,
-      accountingImpactPct: 0,
+      fxImpactPct: null,
+      maImpactPct: null,
+      accountingImpactPct: null,
       volumeGrowthPct: null,
       priceMixGrowthPct: null,
       growthTactic: null,
@@ -433,8 +433,8 @@ export function evaluateFinancialForensics(
       : null;
 
   const organicGrowthPct =
-    c.reportedGrowthPct != null
-      ? r2(c.reportedGrowthPct - (c.fxImpactPct || 0) - (c.maImpactPct || 0) - (c.accountingImpactPct || 0))
+    c.reportedGrowthPct != null && c.fxImpactPct != null && c.maImpactPct != null && c.accountingImpactPct != null
+      ? r2(c.reportedGrowthPct - c.fxImpactPct - c.maImpactPct - c.accountingImpactPct)
       : null;
   const distortionGapPct =
     c.reportedGrowthPct != null && organicGrowthPct != null

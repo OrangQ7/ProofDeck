@@ -202,7 +202,8 @@ export function runDealDiagnostics(params: {
   claims: VcClaimItem[];
   openConflicts: Array<{ id: string; metricKey: string; periodLabel?: string; summary: string; conflictKind: string; values?: string[]; verified?: { stated: string; independent: boolean } | null }>;
   latestRunCriteria: Array<{ criterionKey: string; label: string; rawScore: number | null; verified: boolean }>;
-  /** CNY per USD assumed by an analyst, if any. */
+  /** Explicit foreign-currency units per USD. The legacy scalar supports only CNY. */
+  fxRates?: Partial<Record<string, number | null>>;
   fxRate?: number | null;
 }): DealDiagnosticsReport {
   // Scan only active, non-public-lead primary materials + analyst notes
@@ -392,13 +393,16 @@ export function runDealDiagnostics(params: {
   const materialCurrency = new Map<string, string>();
   for (const ev of primaryEvidence) {
     if (ev.evidenceType === "analyst_note") continue;
-    const mScale = /\(\s*(?:unaudited;\s*)?(?:all\s+)?(?:amounts?\s+)?(?:(?:in|expressed\s+in)\s+)?(?:(?:RMB|CNY|USD|US\$|\$)\s+)?(?:in\s+)?(thousands|millions|billions)\b|单位\s*[:：]\s*(千元|万元|百万元|亿元)/i.exec(ev.quotedText);
+    const mScale = /\(\s*(?:unaudited;\s*)?(?:all\s+)?(?:amounts?\s+)?(?:(?:in|expressed\s+in)\s+)?(?:(?:RMB|CNY|USD|GBP|EUR|SGD|US\$|S\$|[$£€¥￥])\s*)?(?:in\s+)?(thousands|millions|billions)\b|单位\s*[:：]\s*(千元|万元|百万元|亿元)/i.exec(ev.quotedText);
     if (mScale) {
       const tok = (mScale[1] ?? mScale[2] ?? "").toLowerCase();
       const factor = tok === "billions" ? 1e9 : tok === "millions" || tok === "百万元" ? 1e6 : tok === "亿元" ? 1e8 : tok === "万元" ? 1e4 : 1e3;
       materialScale.set(pageId(ev), factor);
-      if (/\b(?:RMB|CNY)\b|人民币|元/i.test(ev.quotedText)) materialCurrency.set(pageId(ev), "CNY");
-      else if (/\bUSD\b|US\$|\$/i.test(ev.quotedText)) materialCurrency.set(pageId(ev), "USD");
+      const token = mScale[0];
+      const stated = /\b(USD|GBP|EUR|SGD)\b/i.exec(token)?.[1]?.toUpperCase()
+        ?? (/\b(?:RMB|CNY)\b|人民币|元|[¥￥]/i.test(token) ? "CNY"
+          : /£/.test(token) ? "GBP" : /€/.test(token) ? "EUR" : /S\$/i.test(token) ? "SGD" : /\$/.test(token) ? "USD" : null);
+      if (stated) materialCurrency.set(pageId(ev), stated);
     }
   }
   for (const ev of primaryEvidence) {
@@ -419,12 +423,14 @@ export function runDealDiagnostics(params: {
         if (quote) add(figures, { value: quote.amount, currency: quote.currency, ev });
       }
     };
-    const row = /^(?:cash\s+and\s+cash\s+equivalents|现金及现金等价物)\s+([$￥¥]?)\s*([\d,]+(?:\.\d+)?)(?:\s+[$￥¥]?\s*[\d,]+(?:\.\d+)?)+\s*$/i.exec(ev.quotedText.trim());
+    const row = /^(?:cash\s+and\s+cash\s+equivalents|现金及现金等价物)\s+([$£€￥¥]?)\s*([\d,]+(?:\.\d+)?)(?:\s+[$£€￥¥]?\s*[\d,]+(?:\.\d+)?)+\s*$/i.exec(ev.quotedText.trim());
     if (row) {
       const factor = materialScale.get(pageId(ev));
-      if (factor) add(cashFigures, {
+      const explicitCurrency = row[1] === "£" ? "GBP" : row[1] === "€" ? "EUR" : /[¥￥]/.test(row[1]!) ? "CNY" : null;
+      const statedCurrency = explicitCurrency ?? materialCurrency.get(pageId(ev)) ?? (row[1] === "$" ? "USD" : null);
+      if (factor && statedCurrency) add(cashFigures, {
         value: Number(row[2]!.replace(/,/g,"")) * factor,
-        currency: row[1] === "$" ? "USD" : materialCurrency.get(pageId(ev)) ?? (/现金|[￥¥]/.test(row[0]) ? "CNY" : "USD"), ev,
+        currency: statedCurrency, ev,
       });
     } else if (!/cash and cash equivalents,\s*(?:beginning|ending)|restricted cash/i.test(ev.quotedText)) {
       collect(/现金余额|账面现金|cash balance|cash position|cash and cash equivalents/gi, cashFigures);
@@ -441,6 +447,14 @@ export function runDealDiagnostics(params: {
   const cash = unique(cashFigures);
   const burn = unique(burnFigures);
   const raise = params.openConflicts.some((c) => c.metricKey === "funding_raised") ? undefined : unique(roundFigures);
+  const reportYear = (figure: Figure | undefined) => {
+    const text = figure?.ev.quotedText ?? "";
+    const dated = [...text.matchAll(/(?:\b(?:as\s+(?:of|at)|in|for|FY|ended|ending|at|on)\s+|截至\s*)(20\d{2})(?!\d|\.\d)|\b(20\d{2})(?=\s*年)/gi)];
+    const years = new Set(dated.map(match => match[1] ?? match[2]));
+    return years.size === 1 ? [...years][0] : null;
+  };
+  const cashYear = reportYear(cash), burnYear = reportYear(burn);
+  const incompatiblePeriods = cashYear != null && burnYear != null && cashYear !== burnYear;
   const roundMonths = (n: number) => Math.round(n * 10) / 10;
   let monthlyBurn: number | null = null;
   let cashBalance: number | null = cash?.value ?? null;
@@ -453,15 +467,20 @@ export function runDealDiagnostics(params: {
   let cashStatus: CashValleyAssessment["status"] = "insufficient_data";
   let cashSummaryZh = "请补充同一币种的现金余额、月均净现金消耗和整轮融资金额，并核对分月现金流预测。";
   let cashSummaryEn = "Confirm the cash balance, monthly net burn and round size in one currency. Obtain a monthly cash flow forecast.";
-  if (cash && burn && cash.currency === burn.currency && burn.value > 0) {
+  if (incompatiblePeriods && cash && burn) {
+    cite(burn.ev);
+    cashSummaryZh = `现金余额与月净消耗来自不同年份（${cashYear}、${burnYear}），不能据此估算当前或融资后跑道。请确认同一基准期的现金余额和月净消耗。`;
+    cashSummaryEn = `Cash balance and monthly net burn refer to different years (${cashYear} and ${burnYear}). Use a matching reporting period before estimating current or post-round runway.`;
+  } else if (cash && burn && cash.currency === burn.currency && burn.value > 0) {
     cashBalance = cash.value;
     monthlyBurn = burn.value;
     runwayMonths = roundMonths(cash.value / burn.value);
     cite(cash.ev);
     cite(burn.ev);
-    const rate = params.fxRate;
+    const pair = raise?.currency === "USD" ? cash.currency : cash.currency === "USD" ? raise?.currency : undefined;
+    const rate = pair && pair !== "USD" ? (params.fxRates?.[pair] ?? (pair === "CNY" ? params.fxRate : null)) : null;
     const convert = rate && Number.isFinite(rate) && rate > 0
-      ? (raise?.currency === "USD" && cash.currency === "CNY" ? rate : raise?.currency === "CNY" && cash.currency === "USD" ? 1 / rate : null)
+      ? (raise?.currency === "USD" ? rate : cash.currency === "USD" ? 1 / rate : null)
       : null;
     const scale = raise?.currency === cash.currency ? 1 : convert;
     const post = raise && scale ? (cash.value + raise.value * scale) / burn.value : null;
@@ -471,7 +490,7 @@ export function runDealDiagnostics(params: {
       cashStatus = post >= 18 ? "covered" : post >= 12 ? "tight" : "underfunded";
     }
     const amount = (n: number) => n.toLocaleString("en-US");
-    const fx = convert ? " (1 USD = " + rate + " CNY)" : "";
+    const fx = convert ? " (1 USD = " + rate + " " + pair + ")" : "";
     const afterZh = postRoundRunwayMonths != null && raise
       ? "若整轮 " + amount(raise.value) + " " + raise.currency + fx + " 全部到账且月消耗不变，融资后约 " + postRoundRunwayMonths + " 个月。"
       : "整轮融资额或对应币种的汇率尚待明确，暂不判断融资后跑道。";
@@ -578,7 +597,7 @@ export class VcDealAnalyticsService {
 
   /**
    * The ARR the calculators start from, in millions of the model currency, with its basis. A verified judgment wins;
-   * while sources disagree the lowest figure is used for a trial run and labelled as unverified.
+   * while sources disagree no single figure enters the default model.
    */
   private dealArr(dealId: string, currency: string): { millions: number | null; basis: ArrBasis } {
     type Row = { id: string; quote: string; source: string | null; metric_key: "arr" | "mrr" | "revenue"; value: number; unit: string | null; period: string | null };
@@ -630,11 +649,12 @@ export class VcDealAnalyticsService {
           conflicted = false;
         }
       }
-      // A raw minimum is meaningless across different or missing currencies.
-      if (conflicted && currencies.size > 1) return { millions: null, basis: { kind: "unverified_conflict", metric } };
+      // An FX gap must not hide an unresolved dispute or elevate its low number into a headline.
+      // Both values remain available in the evidence comparison; the calculation has no default winner.
+      if (conflicted) return { millions: null, basis: { kind: "unverified_conflict", metric } };
       const selected = exactRevenue ?? [...group].sort((x, y) => x.value - y.value)[0]!;
       const source = this.sqlite.prepare("SELECT dm.title,ei.id evidenceId,ei.location_value loc FROM claim_evidence_links cel JOIN evidence_items ei ON ei.id=cel.evidence_item_id JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE cel.claim_id=? AND cel.deleted_at IS NULL AND cel.relationship='supports' AND dm.deleted_at IS NULL AND ei.disabled_at IS NULL ORDER BY ei.block_index LIMIT 1").get(selected.id) as { title: string; loc: string; evidenceId: string } | undefined;
-      return build(selected.value * times, code(selected.unit), { kind: conflicted ? "unverified_conflict" : "company_stated", metric, ...(source ? { evidenceId: source.evidenceId, citation: `${source.title} · ${source.loc}` } : {}) });
+      return build(selected.value * times, code(selected.unit), { kind: "company_stated", metric, ...(source ? { evidenceId: source.evidenceId, citation: `${source.title} · ${source.loc}` } : {}) });
     }
     return none;
   }
@@ -647,7 +667,7 @@ export class VcDealAnalyticsService {
   }
 
   /** The analyst's verified figure for the conflict these claims belong to, if the latest record verifies one. */
-  private verifiedArr(dealId: string, rows: Array<{ id: string; value: number }>): { amount: number; currency: string | undefined; author: string; stated: string; independent: boolean } | null {
+  private verifiedArr(dealId: string, rows: Array<{ id: string; value: number; unit: string | null }>): { amount: number; currency: string | undefined; author: string; stated: string; independent: boolean } | null {
     if (!this.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vc_judgment_notes'").get()) return null;
     const note = this.sqlite.prepare(
       `SELECT status,verified_value value,author,sources_json sources,evidence_json evidence FROM vc_judgment_notes WHERE deal_id=? AND subject_key IN
@@ -656,8 +676,8 @@ export class VcDealAnalyticsService {
     if (note?.status !== "verified" || !note.value) return null;
     if (!citationsStand(this.sqlite, JSON.parse(note.evidence) as string[])) return null;
     // A verification does not cover figures from documents that arrived after it.
-    const seen = new Set((JSON.parse(note.sources) as Array<{ value: string | null }>).map((s) => Number((s.value ?? "").split(" ")[0]!.replace(/,/g, ""))));
-    if (rows.some((r) => !seen.has(r.value))) return null;
+    const seen = new Set((JSON.parse(note.sources) as Array<{ value: string | null }>).map((s) => s.value));
+    if (rows.some((r) => !seen.has(rawConflictValue({ normalizedValueNumeric: r.value, normalizedUnit: r.unit })))) return null;
     const known = independentEvidence(this.sqlite, dealId);
     const independent = (JSON.parse(note.evidence) as string[]).some((id) => known.has(id));
     const parsed = extractAllClaimFields(`ARR ${note.value}`).find((f) => f.metricKey === "arr");
@@ -739,9 +759,9 @@ export class VcDealAnalyticsService {
         summary: c.summary,
         conflictKind: c.conflictKind,
         values: c.members.map(rawConflictValue),
-        verified: c.metricKey === "arr" ? this.verifiedArr(dealId, c.members.map((m) => ({ id: m.id, value: m.normalizedValueNumeric ?? 0 }))) : null,
+        verified: c.metricKey === "arr" ? this.verifiedArr(dealId, c.members.map((m) => ({ id: m.id, value: m.normalizedValueNumeric ?? 0, unit: m.normalizedUnit }))) : null,
       })),
-      fxRate: this.fxRate(dealId),
+      fxRates: Object.fromEntries(["CNY", "GBP", "EUR", "SGD"].map(code => [code, this.fxRate(dealId, code)])),
       latestRunCriteria: (latestRun?.criteria ?? []).map((c) => ({
         criterionKey: c.criterionKey,
         label: c.label,
@@ -751,14 +771,18 @@ export class VcDealAnalyticsService {
     });
   }
 
+  private projectChequeAudit(dealId: string): { id: string; occurredAt: number } | null {
+    return this.sqlite.prepare("SELECT id,occurred_at occurredAt FROM audit_events WHERE deal_id=? AND action='deal.check_size_updated' ORDER BY occurred_at DESC,rowid DESC LIMIT 1").get(dealId) as { id: string; occurredAt: number } | undefined ?? null;
+  }
+
   getValuation(dealId: string): { input: ValuationModelInput; output: ValuationModelOutput; persisted: boolean } {
     const comp = this.workspace.company(dealId);
     const fundRow = this.sqlite.prepare("SELECT f.base_currency,f.fund_size FROM funds f JOIN deals d ON d.fund_id=f.id WHERE d.id=? AND f.deleted_at IS NULL").get(dealId) as { base_currency?: string; fund_size?: number | null } | undefined;
     // Fund Settings stores full currency units; the valuation card works in millions.
     const fundSize = fundRow?.fund_size != null && fundRow.fund_size > 0 ? fundRow.fund_size / 1_000_000 : null;
     const saved = this.sqlite
-      .prepare("SELECT valuation_input_json FROM vc_deal_financial_models WHERE deal_id=?")
-      .get(dealId) as { valuation_input_json: string | null } | undefined;
+      .prepare("SELECT valuation_input_json,updated_at FROM vc_deal_financial_models WHERE deal_id=?")
+      .get(dealId) as { valuation_input_json: string | null; updated_at: number } | undefined;
 
     const scorecardDimensions = this.buildScorecardDimensions(dealId);
     const currency = fundRow?.base_currency?.toUpperCase().trim() || "UNKNOWN";
@@ -800,7 +824,13 @@ export class VcDealAnalyticsService {
     let persisted = false;
     if (saved?.valuation_input_json) {
       try {
-        const parsed = JSON.parse(saved.valuation_input_json) as Partial<ValuationModelInput>;
+        const { projectChequeAtSave, projectChequeAuditId, ...parsed } = JSON.parse(saved.valuation_input_json) as Partial<ValuationModelInput> & { projectChequeAtSave?: number | null; projectChequeAuditId?: string | null };
+        // Preserve a deliberate valuation adjustment until the deal card itself changes.
+        // Compare the edit identity as well as the amount: an edit back to the original
+        // value must not resurrect an override made before that decision.
+        const latestCheque = this.projectChequeAudit(dealId);
+        const chequeChanged = (projectChequeAtSave !== undefined && projectChequeAtSave !== comp.deal.requestedCheckSize) ||
+          (projectChequeAuditId !== undefined ? (latestCheque?.id ?? null) !== projectChequeAuditId : Boolean(latestCheque && latestCheque.occurredAt > saved.updated_at));
         if (parsed.currency !== defaults.currency) {
           // Never carry over nominal amounts, projected exits or an analyst’s cheque after a currency change.
           input.modelWarning = "currency_changed";
@@ -833,10 +863,11 @@ export class VcDealAnalyticsService {
           if (parsed.comps?.metricValue === parsed.currentArr) input.comps = { ...input.comps, metricValue: defaults.comps.metricValue, metricLabel: defaults.comps.metricLabel };
         }
         if (parsed.currency === defaults.currency) {
-          if (!chequeConflict && sources.investmentAmount.kind === "assumption" && typeof parsed.investmentAmount === "number" && parsed.investmentAmount > 0) {
+          if (!chequeChanged && !chequeConflict && sources.investmentAmount.kind === "assumption" && typeof parsed.investmentAmount === "number" && parsed.investmentAmount > 0) {
             input.investmentAmount = parsed.investmentAmount;
           }
           for (const field of ["askingPreMoney", "roundRaiseAmount", "investmentAmount"] as const) {
+            if (field === "investmentAmount" && chequeChanged) continue;
             const value = parsed[field];
             if (parsed.transactionSources?.[field]?.kind === "analyst" && typeof value === "number" && Number.isFinite(value) && value > 0) {
               input[field] = value;
@@ -917,7 +948,7 @@ export class VcDealAnalyticsService {
          VALUES (?, ?, ?)
          ON CONFLICT(deal_id) DO UPDATE SET valuation_input_json = excluded.valuation_input_json, updated_at = excluded.updated_at`,
       )
-      .run(dealId, JSON.stringify(merged), now);
+      .run(dealId, JSON.stringify({ ...merged, projectChequeAtSave: this.workspace.company(dealId).deal.requestedCheckSize, projectChequeAuditId: this.projectChequeAudit(dealId)?.id ?? null }), now);
 
     return { input: merged, output: evaluateValuationModel(merged), persisted: true };
   }

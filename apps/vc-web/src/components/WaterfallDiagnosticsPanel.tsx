@@ -219,11 +219,11 @@ export function WaterfallDiagnosticsPanel({
 
   const cashStatusBadge =
     diag.cashValley.status === "covered"
-      ? { label: zh ? "现金谷底已覆盖" : "Cash Valley Covered", cls: "pill-proceed" }
+      ? { label: zh ? "试算跑道 ≥ 18 个月" : "Modeled runway ≥ 18 months", cls: "pill-proceed" }
       : diag.cashValley.status === "tight"
-        ? { label: zh ? "跑道偏紧" : "Runway Tight", cls: "pill-watch" }
+        ? { label: zh ? "试算跑道低于 18 个月" : "Modeled runway below 18 months", cls: "pill-watch" }
         : diag.cashValley.status === "underfunded"
-          ? { label: zh ? "现金谷底风险" : "Underfunded Trough", cls: "pill-reject" }
+          ? { label: zh ? "试算跑道低于 12 个月" : "Modeled runway below 12 months", cls: "pill-watch" }
           : { label: zh ? "待补月度现金流" : "Needs Cash Forecast", cls: "pill-neutral" };
 
   return (

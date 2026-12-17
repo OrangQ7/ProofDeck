@@ -73,8 +73,12 @@ function sectorScore(label: string, text: string): number {
 
 const MONTHS = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const DATE_LINE = new RegExp(`^(?:(?:${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTHS})\\.?,?\\s+\\d{4}|(?:${MONTHS})\\.?\\s+\\d{4}|\\d{4}\\s*年(?:\\s*\\d{1,2}\\s*月(?:\\s*\\d{1,2}\\s*日)?)?|\\d{4}[./-]\\d{1,2}(?:[./-]\\d{1,2})?|\\d{1,2}[./-]\\d{1,2}[./-]\\d{2,4})$`, "iu");
-const NON_TITLE_LINE = /^(?:第\s*\d+\s*页|page\s*\d+(?:\s*(?:of|\/)\s*\d+)?|\d+\s*\/\s*\d+|\d{4}[年./-]\d{1,2}(?:[月./-]\d{1,2}日?)?|dear\s+.+|news\s+release|press\s+release|media\s+release\b.*|earnings\s+release|financial\s+results|shareholder\s+letter|annual\s+letter|for\s+immediate\s+release|exhibit\s+99\b.*|confidential|strictly\s+confidential|internal|draft|company|overview|summary|table\s+of\s+contents|contents|目录|机密|内部资料|公开资料整理)$/iu;
+const NON_TITLE_LINE = /^(?:第\s*\d+\s*页|page\s*\d+(?:\s*(?:of|\/)\s*\d+)?|\d+\s*\/\s*\d+|\d{4}[年./-]\d{1,2}(?:[月./-]\d{1,2}日?)?|dear\s+.+|news\s+release|press\s+release|media\s+release\b.*|earnings\s+release|financial\s+results|shareholder\s+letter|annual\s+letter|for\s+immediate\s+release|exhibit\s+99\b.*|(?:private\s*(?:&|and)\s*|strictly\s+)?confidential(?:\s*(?:&|and)\s*proprietary)?|proprietary\s*(?:&|and)\s*confidential|management presentation|investor presentation|private placement memorandum|internal|draft|company|overview|summary|table\s+of\s+contents|contents|目录|机密|内部资料|公开资料整理)$/iu;
 const EXCLUDED_ROUND_CONTEXT = /\bIPO\b|科创板|上市募资|累计融资|总融资|共融资|total\s+funding|raised\s+.*over\s+\d+\s+rounds/iu;
+// A standalone ticker on the cover is an issuer badge, unlike a ticker
+// mentioned in a later sentence about a customer or competitor.
+const COVER_TICKER = /^(?:(?:listed[ \t]+on[ \t]+)?(?:NASDAQ|NYSE|HKEX|HKG|LSE|TSX)[ \t]*[:：][ \t]*[A-Z0-9.-]{1,12}|(?:ticker|stock[ \t]+symbol)[ \t]*[:：][ \t]*[A-Z0-9.-]{1,12}[ \t]*\([ \t]*(?:NASDAQ|NYSE|HKEX|HKG|LSE|TSX)[ \t]*\))[ \t]*$/i;
+
 
 export function extractDealProfile(rawText: string, filename: string, options: { targetSectors?: string[] } = {}): DealProfileSuggestion {
   const text = rawText.replace(/[\u2E80-\u2FDF]/g, (ch) => ch.normalize("NFKC"));
@@ -82,7 +86,7 @@ export function extractDealProfile(rawText: string, filename: string, options: {
   // A title is a markdown heading or a short line that is not a sentence or page marker; otherwise fall back to a meaningful file name.
   const isCandidateTitle = (line: string) => {
     const stripped = line.replace(/^#+\s*/u, "").trim();
-    return Boolean(stripped) && !/^[●•➔▪]/.test(stripped) && !NON_TITLE_LINE.test(stripped) && !DATE_LINE.test(stripped) && /[A-Za-z\u4e00-\u9fff]/u.test(stripped);
+    return Boolean(stripped) && !/^[●•➔▪]/.test(stripped) && !NON_TITLE_LINE.test(stripped) && !COVER_TICKER.test(stripped) && !DATE_LINE.test(stripped) && /[A-Za-z\u4e00-\u9fff]/u.test(stripped);
   };
   // A bare stage word ("Seed deck", "B 轮融资") names the round, not the company.
   const onlyStage = (line: string) => { const n = cleanName(line); return !n || STAGES.some(([pattern]) => pattern.test(n) && n.replace(pattern, "").replace(/\s/g, "").length <= 2); };
@@ -101,7 +105,8 @@ export function extractDealProfile(rawText: string, filename: string, options: {
     .trim();
   const labeled = (label: RegExp) => lines.slice(0, 24).map(line =>
     label.exec(line.replace(/^[#*\s-]+/, ""))?.[1]?.trim()).find(Boolean);
-  const explicitName = labeled(/^(?:公司全称|公司名称|企业名称|项目名称|company name)\s*[:：]\s*([^：:，,。；;|]{2,60})(?:[。；;]|$)/i);
+  const explicitName = labeled(/^(?:公司全称|公司名称|企业名称|项目名称|company name)\s*[:：]\s*([^：:。；;|]{2,75})/i)
+    ?.replace(/\s*[,，]\s*(?:以下简称|简称|亦称|下称|hereinafter\b|also known as\b).*$/i,"").trim();
   const explicitSector = labeled(/^(?:行业|所属行业|赛道|sector|industry)\s*[:：]\s*([^:：，,。；;|]{2,32})$/i);
   const cover = lines.slice(0, 12).join("\n");
   // Company decks often lead with a product list or a decorative ticker glyph.
@@ -122,16 +127,23 @@ export function extractDealProfile(rawText: string, filename: string, options: {
     && (v === subject || v.toLowerCase() === fileStem.toLowerCase() || title.startsWith("Sharing ") || text.slice(lines[0]?.length ?? 0).includes(v)));
   const name = listedName ?? (explicitName && !onlyStage(explicitName) ? explicitName : null) ?? legalTitle ?? headlineName ?? (article ? null : heading ? cleanName(heading) : null) ?? (GENERIC_FILE_NAMES.test(fileStem.replace(DECK_WORDS, "").trim()) ? null : cleanName(fileStem));
 
-  const publicTicker = /(?:证券|股票|公司)代码\s*[:：]\s*\d{6}\b|[\uE000-\uF8FF](?:NYSE|NASDAQ|HKEX)[\uE000-\uF8FF:]\s*[A-Z.-]+\)/i.test(cover) || /\(\s*(?:NASDAQ|NYSE|HKEX|HKG|LSE|TSX)\s*[:：]\s*[A-Z0-9.-]+(?:\s*(?:;|,|\/|\band\b)\s*(?:NASDAQ|NYSE|HKEX|HKG|LSE|TSX)\s*[:：]\s*[A-Z0-9.-]+)*\s*\)|\b(?:HKEX\s+)?Stock\s+Code\s*[:：]\s*\d{4,6}\b/i.test(text);
+  const publicTicker = coverLines.some(line => COVER_TICKER.test(line.replace(/^[#*\s-]+/,""))) || /(?:证券|股票|公司)代码\s*[:：]\s*\d{6}\b|[\uE000-\uF8FF](?:NYSE|NASDAQ|HKEX)[\uE000-\uF8FF:]\s*[A-Z.-]+\)/i.test(cover) || /\(\s*(?:NASDAQ|NYSE|HKEX|HKG|LSE|TSX)\s*[:：]\s*[A-Z0-9.-]+(?:\s*(?:;|,|\/|\band\b)\s*(?:NASDAQ|NYSE|HKEX|HKG|LSE|TSX)\s*[:：]\s*[A-Z0-9.-]+)*\s*\)|\b(?:HKEX\s+)?Stock\s+Code\s*[:：]\s*\d{4,6}\b/i.test(text);
   const roundContext = /round|raise|raising|funding|financing|investment brief|轮|融资|募资|领投|跟投/iu;
   // Listed public companies (with exchange tickers like NASDAQ:RKLB / NYSE:TOST) must never be misclassified as Series A because of preferred share classes.
-  const tender = /\btender offer\b/i.test(cover) && !/\b(?:we|company) (?:have |has )?raised\s+(?:a\s+series|[$£€])/i.test(cover);
+  const coverClauses = cover.split(/[;；。\n]|\.\s+(?=[A-Z])/);
+  const separatePrimary = coverClauses.some(clause => !/\btender offer\b|\bsecondary\b|老股|回购/i.test(clause) &&
+    /\b(?:we|company)\s+(?:(?:have|has|are|is)\s+)?rais(?:ed|ing|es?)\s+(?:an?\s+)?(?:series\b|[$£€¥￥]|\b(?:GBP|USD|SGD|EUR)\b)/i.test(clause));
+  const tender = /\btender offer\b/i.test(cover) && !separatePrimary;
   const headlineRound = (title.length < 120 && !/\b(?:previous|last|prior)\b/i.test(title) && (title.match(/\bseries\s+[A-L]\b/gi) ?? []).length === 1
     ? /\bseries\s+[A-L]\b/i.exec(title)?.[0] : undefined)
     ?? /this post is from our (series\s+[A-L])\b/i.exec(cover)?.[1];
+  // A specific answer in the issuer's current profile outranks in-passing
+  // references to previous teams, partners or customers' financing history.
+  const explicitStage = labeled(/^(?:融资阶段|融资轮次|本轮轮次|funding\s+(?:stage|round)|financing\s+stage|current\s+round)\s*[:：]\s*([^；;，,。|\n]{1,35})/i);
+  const declared = explicitStage && STAGES.find(([pattern]) => pattern.test("融资阶段：" + explicitStage));
   const stage: [RegExp, string, string] | undefined = publicTicker
     ? [/public/, "已上市", "已上市"]
-    : tender ? undefined : STAGES.find(([pattern, label]) => {
+    : tender ? undefined : declared || STAGES.find(([pattern, label]) => {
         if (headlineRound && !/preferred\b/i.test(title)) return pattern.test(headlineRound);
         if (label !== "Seed" && label !== "Pre-seed") {
           const global = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
@@ -161,10 +173,14 @@ export function extractDealProfile(rawText: string, filename: string, options: {
     if (based && (own !== line || /^(?:we are|the company is)\b/i.test(own))) return [based[1]!];
     const marker = /(?:总部(?:设在|位于)?|注册地(?:址)?|办公地址|所在地|公司地址|^地区|^国家|^geography|^location|\bheadquarter(?:s|ed)\b|^(?:head|registered) office\b|\bHQ\b|^(?:is |we are |the company is )?based in\b)/i.exec(own);
     if (!marker || /greater china|net sales by|(?:regional|geographic) (?:sales|revenue)|按地区|区域收入/i.test(line)) return [];
-    if (/\b(?:clients?|customers?|investors?|partners?)\b/i.test(own.slice(0,marker.index))) return [];
+    // Read the destination of this HQ marker, not a market from the
+    // previous bullet/pipe-delimited segment. Also allow "Singapore HQ".
+    const prefix = own.slice(0,marker.index).split(/[。；;|]|\.\s+/).at(-1)!.trim();
+    if (/\b(?:clients?|customers?|investors?|partners?)\b/i.test(prefix)) return [];
     if (/历史变更|迁址|原注册地址/.test(line)) return [];
-    const start = marker.index + (/ office$/i.test(marker[0]) ? marker[0].length : 0);
-    return [own.slice(/\bHQ\b/i.test(marker[0]) ? Math.max(0,start-22) : start,start+65).split(/[。；;|]|\.\s|\b(?:with|serving|customers?|clients?|offices?|markets?)\b/i)[0]!];
+    const start = marker.index + marker[0].length;
+    const suffix = own.slice(start,start+65).split(/[。；;|]|\.\s|\b(?:with|serving|customers?|clients?|offices?|markets?)\b/i)[0]!;
+    return [suffix.trim() || (/\bHQ\b/i.test(marker[0]) ? prefix.slice(-35) : "")];
   }).join("\n");
   const geography = GEOGRAPHIES.map(([label, pattern]) => ({ label, hits: count(domicile, pattern) })).sort((left, right) => right.hits - left.hits)[0];
 
@@ -188,6 +204,7 @@ export function extractDealProfile(rawText: string, filename: string, options: {
   // Prefer the round being raised now over past rounds, IPO plans, or cumulative funding totals.
   const paragraphs = lines.flatMap(line => line.split(/[。；;]|\.\s+(?=[A-Z])/))
     .map(item => item.split(/,\s*bringing\b/i)[0]!)
+    .filter(item => !/\btender offer\b|\bsecondary\b|老股|回购/i.test(item))
     .filter(item => !EXCLUDED_ROUND_CONTEXT.test(item) && !/\bsince (?:early |late )?20\d\d\b/i.test(item))
     .filter(item => {
       const named = item.match(/\bseries\s+[a-l]\b|(?<![a-z])[a-l]\s*轮/gi) ?? [];

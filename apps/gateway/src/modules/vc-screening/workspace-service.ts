@@ -18,7 +18,7 @@ export class VcCompanyWorkspaceService {
 
   dashboard() {
     return this.repository.listDeals().map((deal) => {
-      const run = this.sqlite.prepare("SELECT id,model FROM screening_runs WHERE deal_id=? AND status='completed' AND deleted_at IS NULL ORDER BY completed_at DESC,id DESC LIMIT 1").get(deal.id) as { id: string; model: string | null } | undefined;
+      const run = this.sqlite.prepare("SELECT sr.id,sr.model,sr.created_at,rv.status rubric_status FROM screening_runs sr JOIN rubric_versions rv ON rv.id=sr.rubric_version_id WHERE sr.deal_id=? AND sr.status='completed' AND sr.deleted_at IS NULL ORDER BY sr.completed_at DESC,sr.id DESC LIMIT 1").get(deal.id) as { id: string; model: string | null; created_at: number; rubric_status: string } | undefined;
       const count = (sql: string, id: string) => (this.sqlite.prepare(sql).get(id) as { n: number }).n;
       const unknownCount = run ? count("SELECT COUNT(*) n FROM dimension_scores WHERE screening_run_id=? AND raw_score IS NULL", run.id) : 0;
       const incompleteModules = run ? count("SELECT COUNT(*) n FROM screening_module_runs WHERE screening_run_id=? AND status<>'completed'", run.id) : 0;
@@ -31,8 +31,11 @@ export class VcCompanyWorkspaceService {
       const risks = redFlags.length;
       // The offline rules score which kind of evidence exists, not the company, so they never yield a proceed/reject call.
       const offline = /^local-evidence-constrained-v1(?:\s*·\s*回测导入)?$/.test(run?.model?.trim() ?? "") && deal.suggestedResult !== null && deal.fundFit !== "fail";
-      const suggestionReason = offline ? "离线规则只看有没有材料，不评价公司好坏；请接入模型重跑，或人工复核后再下结论" : explainSuggestion({ suggestedResult: deal.suggestedResult, fundFit: deal.fundFit, screeningScore: deal.screeningScore, evidenceCoverage: deal.evidenceCoverage, criticalRiskCount: risks, decisionRule: read<{ decisionRule?: string }>(result?.snapshot, {}).decisionRule ?? "v1" });
-      const staleCitations = run ? (this.sqlite.prepare("SELECT COUNT(DISTINCT j.value) n FROM dimension_scores ds JOIN json_each(ds.evidence_ids) j LEFT JOIN evidence_items ei ON ei.id=j.value LEFT JOIN source_versions sv ON sv.id=ei.source_version_id LEFT JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE ds.screening_run_id=? AND (ei.id IS NULL OR ei.disabled_at IS NOT NULL OR dm.deleted_at IS NOT NULL OR dm.ai_processing_allowed=0 OR dm.deal_id<>?)").get(run.id, deal.id) as { n: number }).n : 0;
+      const mandateStale = !!run && (run.rubric_status === "superseded" ||
+        Boolean(this.sqlite.prepare("SELECT 1 FROM audit_events WHERE deal_id=? AND action='deal.check_size_updated' AND occurred_at>? LIMIT 1")
+          .get(deal.id, run.created_at)));
+      const suggestionReason = mandateStale ? "基金规则或拟投金额已更新；此初筛仅保留为历史，请重新核对" : offline ? "离线规则只看有没有材料，不评价公司好坏；请接入模型重跑，或人工复核后再下结论" : explainSuggestion({ suggestedResult: deal.suggestedResult, fundFit: deal.fundFit, screeningScore: deal.screeningScore, evidenceCoverage: deal.evidenceCoverage, criticalRiskCount: risks, decisionRule: read<{ decisionRule?: string }>(result?.snapshot, {}).decisionRule ?? "v1" });
+      const staleCitations = run ? (this.sqlite.prepare("SELECT COUNT(DISTINCT j.value) n FROM dimension_scores ds JOIN json_each(ds.evidence_ids) j LEFT JOIN evidence_items ei ON ei.id=j.value LEFT JOIN source_versions sv ON sv.id=ei.source_version_id LEFT JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE ds.screening_run_id=? AND (ei.id IS NULL OR ei.disabled_at IS NOT NULL OR dm.deleted_at IS NOT NULL OR dm.current_version<>sv.version OR dm.ai_processing_allowed=0 OR dm.deal_id<>?)").get(run.id, deal.id) as { n: number }).n : 0;
       const latest = this.sqlite.prepare("SELECT status FROM screening_runs WHERE deal_id=? AND deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 1").get(deal.id) as { status: string } | undefined;
       // Power-Law Spike & Deal-Breaker detection: surface extreme 4/4 outliers so weighted averages never bury spiky unicorns.
       const runScores = run
@@ -45,10 +48,11 @@ export class VcCompanyWorkspaceService {
         .filter((s) => s.raw_score === 0)
         .map((s) => ({ criterionKey: s.criterion_key, dimensionKey: s.dimension_key, label: read<{ label?: string }>(s.criterion_snapshot, {}).label ?? s.criterion_key }));
       const isOutlierSpike = spikes.length >= 2 && dealBreakers.length === 0 && openConflicts === 0;
-      const attention = [!run ? "尚未完成筛选" : null, unknownCount ? `${unknownCount} 项评分 Unknown` : null, incompleteModules ? `${incompleteModules} 个模块未完成` : null, openConflicts ? `${openConflicts} 项当前证据冲突` : null, deal.evidenceCoverage != null && deal.evidenceCoverage < 65 ? "证据覆盖不足 65%" : null, deal.fundFit === "fail" ? "Fund Fit 不匹配" : null, latest && latest.status !== "completed" ? `最近运行：${latest.status}` : null].filter((item): item is string => item !== null);
+      const attention = [!run ? "尚未完成筛选" : null, unknownCount ? `${unknownCount} 项评分 Unknown` : null, incompleteModules ? `${incompleteModules} 个模块未完成` : null, openConflicts ? `${openConflicts} 项当前证据冲突` : null, deal.evidenceCoverage != null && deal.evidenceCoverage < 65 ? "证据覆盖不足 65%" : null, mandateStale ? "基金匹配待更新" : deal.fundFit === "fail" ? "Fund Fit 不匹配" : null, latest && latest.status !== "completed" ? `最近运行：${latest.status}` : null].filter((item): item is string => item !== null);
       if (risks) attention.push(`${risks} 项已记录关键风险`);
       if (staleCitations) attention.push(`${staleCitations} 条评分引用失效或权限已变更`);
-      return { ...deal, ...(offline ? { suggestedResult: "watch" as const } : {}), latestRunId: run?.id ?? null, model: run?.model ?? null, unknownCount, incompleteModules, openConflicts, spikes, dealBreakers, isOutlierSpike, attention, redFlags, suggestionReason };
+      return { ...deal, ...(mandateStale ? { fundFit: "unknown" as const, suggestedResult: "watch_requires_review" as const }
+        : offline ? { suggestedResult: "watch" as const } : {}), mandateStale, latestRunId: run?.id ?? null, model: run?.model ?? null, unknownCount, incompleteModules, openConflicts, spikes, dealBreakers, isOutlierSpike, attention, redFlags, suggestionReason };
     });
   }
 
@@ -62,7 +66,7 @@ export class VcCompanyWorkspaceService {
       FROM claims c JOIN claim_evidence_links l ON c.id=l.claim_id JOIN evidence_items ei ON l.evidence_item_id=ei.id
         JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON sv.deal_material_id=dm.id
       WHERE c.deal_id=? AND dm.deal_id=c.deal_id AND dm.deleted_at IS NULL AND c.deleted_at IS NULL
-        AND c.disabled_at IS NULL AND l.deleted_at IS NULL AND ei.disabled_at IS NULL AND l.relationship='supports'
+        AND c.disabled_at IS NULL AND l.deleted_at IS NULL AND ei.disabled_at IS NULL AND dm.current_version=sv.version AND l.relationship='supports'
         AND c.claim_type NOT IN ('inference','analyst_note') AND c.normalized_value_numeric IS NOT NULL
         AND c.metric_key IN ('revenue','net_income','net_income_parent','net_income_adjusted','gross_margin',
                              'customer_count','net_revenue_retention','churn')
@@ -127,7 +131,7 @@ export class VcCompanyWorkspaceService {
       FROM claims c JOIN claim_evidence_links l ON c.id=l.claim_id JOIN evidence_items ei ON l.evidence_item_id=ei.id
       JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON sv.deal_material_id=dm.id
       WHERE c.deal_id=? AND dm.deal_id=c.deal_id AND dm.deleted_at IS NULL AND c.deleted_at IS NULL
-        AND c.disabled_at IS NULL AND l.deleted_at IS NULL AND ei.disabled_at IS NULL AND l.relationship='supports'
+        AND c.disabled_at IS NULL AND l.deleted_at IS NULL AND ei.disabled_at IS NULL AND dm.current_version=sv.version AND l.relationship='supports'
         AND c.metric_key='mrr' AND c.claim_type<>'inference' AND c.normalized_value_numeric IS NOT NULL
       ORDER BY c.period_label DESC, c.created_at DESC, c.id`).all(dealId) as Array<{ period: string; amount: number; unit: string; evidenceId: string }>;
     const monthly = new Map<string, Point>();

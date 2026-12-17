@@ -1,4 +1,5 @@
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
+import { configuredAnthropicClient } from "./anthropic-client.js";
 import { createHash } from "node:crypto";
 import { extractText } from "unpdf";
 
@@ -60,7 +61,7 @@ export class OpenAiPdfVisionProvider implements PdfVisionProvider {
 export class AnthropicPdfVisionProvider implements PdfVisionProvider {
   private readonly client: Anthropic;
   constructor(private readonly config: { apiKey: string; baseUrl?: string | undefined; model?: string | undefined; maxTokens?: number }) {
-    this.client = new Anthropic({ apiKey: config.apiKey, ...(config.baseUrl ? { baseURL: config.baseUrl } : {}) });
+    this.client = configuredAnthropicClient(config.apiKey, config.baseUrl);
   }
   get model(): string { return this.config.model || DEFAULT_ANTHROPIC_SCREENING_MODEL; }
 

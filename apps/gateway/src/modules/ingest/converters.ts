@@ -7,7 +7,7 @@ import { destroyPdfDocument, openPdfDocument } from "../document-understanding/p
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { extname, join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { convertRawEmailToMarkdown } from "./email-content.js";
@@ -155,11 +155,21 @@ export async function emlToMarkdown(buffer: Buffer): Promise<string> {
 }
 
 /** 单元格 → GFM 安全文本（竖线/换行转义，空值占位）。 */
-function cellText(value: ExcelJS.CellValue): string {
+function cellText(cell: ExcelJS.Cell): string {
+  const value = cell.value;
   if (value === null || value === undefined) return " ";
+  const numeric = typeof value === "number" ? value : typeof value === "object" && "result" in value && typeof value.result === "number" ? value.result : null;
+  // An Excel percentage is stored as 0.35. Preserve the semantic unit in the
+  // evidence quote; never infer percentages from an unformatted numeric fraction.
+  if (numeric !== null && Number.isFinite(numeric) && cell.numFmt) {
+    const sections = cell.numFmt.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, "").split(";");
+    const display = sections[numeric === 0 && sections.length >= 3 ? 2 : numeric < 0 && sections.length >= 2 ? 1 : 0] ?? "";
+    if (display.includes("%")) return `${Number((numeric * 100).toPrecision(14))}%`;
+  }
   let text: string;
   if (typeof value === "object") {
-    if ("text" in value && value.text !== null && value.text !== undefined) text = String(value.text);
+    if ("richText" in value && Array.isArray(value.richText)) text = value.richText.map(run => run.text).join("");
+    else if ("text" in value && value.text !== null && value.text !== undefined) text = String(value.text);
     else if ("result" in value && value.result !== null && value.result !== undefined) text = String(value.result);
     else if (value instanceof Date) text = value.toISOString();
     else text = " ";
@@ -183,7 +193,7 @@ export async function xlsxToMarkdown(buffer: Buffer, options: { keepEmptyRows?: 
       const rows: string[] = [];
       sheet.eachRow({ includeEmpty: options.keepEmptyRows === true }, (row) => {
         const cells = Array.from({ length: Math.max(row.cellCount, 1) }, (_, index) =>
-          cellText(row.getCell(index + 1).value));
+          cellText(row.getCell(index + 1)));
         rows.push(`| ${cells.join(" | ")} |`);
       });
       if (rows.length === 0) return;
@@ -209,9 +219,16 @@ export async function legacySpreadsheetToMarkdown(buffer: Buffer, filename: stri
   }
 }
 
+/** Detect explicit Unicode BOMs; do not guess the encoding of unlabeled exports. */
+export function decodeTextFile(buffer: Buffer): string {
+  if (buffer[0] === 0xff && buffer[1] === 0xfe) return new TextDecoder("utf-16le", { fatal: true }).decode(buffer.subarray(2));
+  if (buffer[0] === 0xfe && buffer[1] === 0xff) return new TextDecoder("utf-16be", { fatal: true }).decode(buffer.subarray(2));
+  return new TextDecoder("utf-8").decode(buffer);
+}
+
 /** csv → md：首行当表头，RFC4180 引号规则解析。 */
 export function csvToMarkdown(buffer: Buffer): string {
-  const text = buffer.toString("utf8");
+  const text = decodeTextFile(buffer);
   const rows = parseCsv(text);
   if (rows.length === 0) throw new IngestError("csv 无数据行", "empty_content");
   const width = Math.max(...rows.map((row) => row.length));
@@ -253,29 +270,49 @@ function parseCsv(text: string): string[][] {
   return rows.filter((line) => line.some((value) => value.trim().length > 0));
 }
 
-/**
- * pptx → md：jszip 解 slideN.xml，`<a:t>` 文本聚合为页级列表。
- * 首段文本当页标题（PPT 结构事实：占位符文本顺序即阅读顺序）。
- */
+/** PowerPoint relationships give the display order; package filenames are not page numbers. */
+async function orderedSlides(zip: JSZip): Promise<string[]> {
+  const natural = Object.keys(zip.files)
+    .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
+    .sort((a, b) => slideNumberOf(a) - slideNumberOf(b));
+  const presentation = zip.file("ppt/presentation.xml");
+  const relationships = zip.file("ppt/_rels/presentation.xml.rels");
+  if (!presentation || !relationships) return natural;
+  const [deck, rel] = await Promise.all([presentation.async("string"), relationships.async("string")]);
+  const attr = (tag: string, name: string) => new RegExp(`(?:^|\\s)${name}\\s*=\\s*(['"])(.*?)\\1`).exec(tag)?.[2];
+  const byId = new Map<string, string>();
+  for (const match of rel.matchAll(/<(?:[\w.-]+:)?Relationship\b[^>]*>/g)) {
+    const tag = match[0];
+    const id = attr(tag, "Id"), target = attr(tag, "Target"), type = attr(tag, "Type");
+    if (!id || !target || !type?.endsWith("/slide") || attr(tag, "TargetMode") === "External") continue;
+    const path = posix.resolve("/ppt", decodeXmlEntities(target)).slice(1);
+    if (/^ppt\/slides\/slide\d+\.xml$/.test(path) && zip.file(path)) byId.set(id, path);
+  }
+  const list = /<(?:[\w.-]+:)?sldIdLst\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?sldIdLst>/i.exec(deck)?.[1] ?? "";
+  const ids = [...list.matchAll(/<(?:[\w.-]+:)?sldId\b[^>]*>/g)];
+  const order = ids.map(tag => {
+    const ref = /\s[\w.-]+:id\s*=\s*(['"])(.*?)\1/i.exec(tag[0])?.[2] ?? "";
+    return byId.get(ref);
+  });
+  return order.length && order.every((file): file is string => Boolean(file)) ? order : natural;
+}
+
+/** PPTX -> markdown: retain slide numbers separately from all visible text. */
 export async function pptxToMarkdown(buffer: Buffer): Promise<string> {
   try {
     const zip = await JSZip.loadAsync(buffer);
-    const slideNames = Object.keys(zip.files)
-      .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
-      .sort((a, b) => slideNumberOf(a) - slideNumberOf(b));
+    const slideNames = await orderedSlides(zip);
     if (slideNames.length === 0) throw new IngestError("pptx 无幻灯片", "empty_content");
     const parts: string[] = [];
-    for (const name of slideNames) {
+    for (const [index, name] of slideNames.entries()) {
       const xml = await zip.files[name]!.async("string");
-      const texts = [...xml.matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g)]
-        .map((match) => decodeXmlEntities(match[1] ?? "").trim())
-        .filter((value) => value.length > 0);
-      if (texts.length === 0) continue;
-      const [heading, ...bullets] = texts;
-      parts.push([
-        `## 第 ${slideNumberOf(name)} 页：${heading}`,
-        ...(bullets.length > 0 ? ["", ...bullets.map((bullet) => `- ${bullet}`)] : []),
-      ].join("\n"));
+      const readRuns = (source: string) => [...source.matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g)]
+        .map((match) => decodeXmlEntities(match[1] ?? ""));
+      const paragraphs = [...xml.matchAll(/<a:p(?:\s[^>]*)?>([\s\S]*?)<\/a:p>/g)]
+        .map(match => readRuns(match[1]!).join("").trim()).filter(Boolean);
+      const texts = paragraphs.length ? paragraphs : readRuns(xml).map(value => value.trim()).filter(Boolean);
+      if (!texts.length) continue;
+      parts.push(`## 第 ${index + 1} 页\n\n${texts.join("\n\n")}`);
     }
     if (parts.length === 0) throw new IngestError("pptx 无可提取文本", "empty_content");
     return parts.join("\n\n");

@@ -83,6 +83,13 @@ function reviewStatusText(count: number, level: "critical" | "significant") {
   return `${status} (${count} open ${level} ${count === 1 ? "risk" : "risks"})`;
 }
 
+function requestSummary(dd: DdWorkflowDto, zh: boolean) {
+  const c = dd.requestCounts;
+  return zh
+    ? `总计 ${dd.requests.length} 项（已核实 ${c.verified} · 已收到 ${c.received} · 已发送 ${c.requested} · 未发送 ${c.not_requested} · 有出入 ${c.discrepancy} · 不适用 ${c.not_applicable}）`
+    : `${dd.requests.length} total (${c.verified} verified, ${c.received} received, ${c.requested} sent, ${c.not_requested} unsent, ${c.discrepancy} ${c.discrepancy === 1 ? "discrepancy" : "discrepancies"}, ${c.not_applicable} N/A)`;
+}
+
 function conflictPeriod(p: string, zh: boolean) {
   if (zh) return "（" + (p === "unspecified" ? "未注明期间" : p) + "）";
   return " (" + (p === "unspecified" ? "period unspecified" : p) + ")";
@@ -164,7 +171,7 @@ export function buildMarkdownMemo(
       ? [
           `## ${zh ? "实时尽调进度与风险登记册" : "Due diligence and open risks"}`,
           ...(zh ? [`- **风险闸门**：${gateText}`] : []),
-          `- **${zh ? "资料清单 (DRL)" : "Document requests"}**${sep}${zh ? `总计 ${ddWorkflow.requests.length} 项（已核实 ${ddWorkflow.requestCounts.verified} · 已收到 ${ddWorkflow.requestCounts.received} · 已发送 ${ddWorkflow.requestCounts.requested} · 未发送 ${ddWorkflow.requestCounts.not_requested}）` : `${ddWorkflow.requests.length} total (${ddWorkflow.requestCounts.verified} verified, ${ddWorkflow.requestCounts.received} received, ${ddWorkflow.requestCounts.requested} sent, ${ddWorkflow.requestCounts.not_requested} unsent)`}`,
+          `- **${zh ? "资料清单 (DRL)" : "Document requests"}**${sep}${requestSummary(ddWorkflow, zh)}`,
           ...ddWorkflow.risks.filter((risk) => risk.excludedFromGate).map((risk) =>
             `- **${zh ? "历史误报已排除" : "Historical false positive excluded"}** · ${riskLabel(risk, zh, diagnostics)} · ${risk.reviewHistory?.find((review) => review.action === "exclude")?.reviewer ?? "—"}`),
           ...(ddWorkflow.unregisteredConflicts ?? []).map((c) => `- **[${zh ? "严重风险 · 未登记冲突" : "CRITICAL · unregistered conflict"}]** ${metricLabel(c.metricKey, zh)}${conflictPeriod(c.periodLabel, zh)}`),
@@ -431,7 +438,7 @@ function MemoForRun({ locale, data, run, onClose, followup="" }: IcMemoModalProp
       ? `<div style="margin:12px 0;padding:10px 14px;border-radius:6px;background:${ddWorkflow.riskGate.gate === "blocked" ? "#FBEAEA" : "#f6f7f9"};border:1px solid ${ddWorkflow.riskGate.gate === "blocked" ? "#F1C9C8" : "#E2E6EC"}">
            <strong>${zh ? "实时尽调与风险闸门" : "IC status"}:</strong>
            ${ddWorkflow.riskGate.gate === "blocked" ? (zh ? `阻断（${ddWorkflow.riskGate.openCritical} 项严重风险未缓释）` : "Blocked") : ddWorkflow.riskGate.gate === "conditional" ? (zh ? "有条件" : "Conditional") : (zh ? "暂未登记阻断项" : "No blockers on record")}
-           · ${zh ? "DRL" : "Documents"}: ${ddWorkflow.requestCounts.verified}/${ddWorkflow.requests.length} ${zh ? "已核实" : "verified"} · ${zh ? "上会完整性" : "IC readiness"} ${ddWorkflow.icReadiness.completeCount}/9
+           · ${zh ? "DRL" : "Documents"}: ${escRow(requestSummary(ddWorkflow, zh))} · ${zh ? "上会完整性" : "IC readiness"} ${ddWorkflow.icReadiness.completeCount}/9
          </div>`
       : "";
     const esc = (text: string) => text.replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]!);
@@ -634,7 +641,7 @@ function MemoForRun({ locale, data, run, onClose, followup="" }: IcMemoModalProp
                         : zh ? "暂未登记阻断项" : "No blockers on record"}
                   </strong>
                   <span className="company-sub" style={{ fontSize: 12 }}>
-                    {zh ? `资料请求清单：共 ${ddWorkflow.requests.length} 项 · 已核实 ${ddWorkflow.requestCounts.verified} · 已收到 ${ddWorkflow.requestCounts.received} · 已发送 ${ddWorkflow.requestCounts.requested} · 未发送 ${ddWorkflow.requestCounts.not_requested}` : `DRL: ${ddWorkflow.requestCounts.verified} verified · ${ddWorkflow.requestCounts.requested} sent · ${ddWorkflow.requestCounts.not_requested} open`}
+                    {zh ? "资料请求清单：" : "DRL: "}{requestSummary(ddWorkflow, zh)}
                   </span>
                 </div>
                 {excludedCount > 0 && <p>{zh ? `已排除 ${excludedCount} 项历史误报，可在尽调登记册查看复核记录。` : `${excludedCount} historical false positives excluded. Reviews are in the risk register.`}</p>}

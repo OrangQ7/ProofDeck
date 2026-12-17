@@ -3,18 +3,13 @@ import {FileText,ArrowRight,X} from "lucide-react"
 import {vcApi,tickets,type RuntimeConfigDto,type DocumentReview,type ProfilePreview,type DashboardDeal} from "../api"
 import {companyKey,incompleteImport,type ImportResult} from "../material-import"
 import {ImportModal} from "./ImportModal"
+import {canFileReviewedRound, canonicalFilingRound as stage} from "../round-labels"
+import {comparableReviewDisagreements} from "../review-comparison"
 import "./ai-review.css"
 type Row={file:File;review?:DocumentReview;error?:string;name:string;round:string;done?:boolean}
 type Batch={files:File[];rt:RuntimeConfigDto}
 const zhLabels:Record<string,string>={deck:"路演材料",financial:"财务材料",contract:"合同",note:"纪要",other:"其他材料",funding_raised:"融资额",valuation:"估值",revenue:"营业收入",gross_margin:"毛利率",customer_count:"客户数",net_income:"净利润",net_revenue_retention:"净收入留存",churn:"流失率",reported:"公司披露",ask:"本轮要价",forecast:"预测 / 目标",third_party:"第三方",historical:"历史",unclear:"待核实"}
 const label=(key:string,zh:boolean)=>zh&&zhLabels[key]?zhLabels[key]:key.length===3?key.toUpperCase():key.replace(/_/g," ")
-const stage=(s:string)=>{
-  const v=s.trim().toLowerCase().replace(/\s+|轮|round/g,"")
-  if(["seed","种子"].includes(v))return "Seed"
-  if(["preseed","pre-seed"].includes(v))return "Pre-seed"
-  const series=/^(?:series)?([a-l])$/.exec(v)
-  return series?"Series "+series[1].toUpperCase():s.trim()
-}
 const groupKey=(r:Row)=>JSON.stringify([companyKey(r.name),stage(r.round).toLowerCase()])
 const order=(a:string,b:string)=>a<b?-1:a>b?1:0
 export function groups(rows:Row[]){
@@ -27,15 +22,8 @@ export function groups(rows:Row[]){
   return Array.from(result.values())
 }
 function conflicts(reviews:DocumentReview[],zh:boolean){
-  const keys=new Map<string,Set<string>>()
-  for(const doc of reviews)for(const f of doc.facts){
-    if(!["reported","ask"].includes(f.basis))continue
-    const key=[label(f.metric,zh),f.period|| (zh?"期间未标明":"period unknown"),label(f.basis,zh)].join(" · ")
-    const values=keys.get(key)||new Set<string>()
-    values.add(f.amount!=null?f.amount+" "+f.unit:f.value)
-    keys.set(key,values)
-  }
-  return Array.from(keys).filter(([,v])=>v.size>1).map(([k,v])=>k+" — "+[...v].join(" / "))
+  return comparableReviewDisagreements(reviews).map(({metric,period,basis,unit,amounts})=>
+    [label(metric,zh),period,label(basis,zh)].join(" · ") + " — " + amounts.map(amount=>amount+" "+unit).join(" / "))
 }
 function Evidence({doc,zh}:{doc:DocumentReview;zh:boolean}){
   return <>
@@ -100,7 +88,7 @@ export function AiReview({batch,zh,close,deals,created,attach,target}:Props){
   const choices=groups(rows)
   const unresolved=rows.filter(r=>!r.done&&(!r.review||!r.name.trim())).length
   const failed=rows.filter(r=>!r.review).length
-  const targetMatch=target&&choices.length===1&&!unresolved&&companyKey(choices[0][0].name)===companyKey(target.companyName)&&(!choices[0][0].round||stage(choices[0][0].round)===stage(target.roundName||target.stage)||(target.stage==="阶段未确认"&&!target.roundName))
+  const targetMatch=target&&choices.length===1&&!unresolved&&companyKey(choices[0][0].name)===companyKey(target.companyName)&&(canFileReviewedRound(target, choices[0][0].round)||(target.stage==="阶段未确认"&&!target.roundName))
   if(selected&&created){
     const first=selected[0], stageName=stage(first.round)
     const asks=selected.flatMap(r=>r.review!.facts.filter(f=>f.metric==="funding_raised"&&["reported","ask"].includes(f.basis)&&!!f.amount))

@@ -70,6 +70,10 @@ const FIELD_PATTERNS: Record<"preMoney" | "postMoney" | "roundSize" | "investmen
   roundSize: quotedFields.roundRaiseAmount,
   investment: /(?:本基金(?:拟|计划)?(?:投资|投)(?:金额)?|\b(?:our|fund) (?:cheque|check|investment)\b)/i,
 };
+// Keep interpretation within the actual financing / multiple sentence, including decimal-point amounts.
+const reportClauses = (text: string) => text.split(/[;；。！？\n]|[.!?](?=\s+\S)/);
+const previousRound = /\b(?:last (?:year|round)|(?:previous|prior|preceding) (?:funding |financing )?round|previously|historical)\b|上一?轮|去年|往轮|历史估值/i;
+const currentRound = /\b(?:current|this|proposed) (?:round|(?:pre[- ]money|post[- ]money) valuation)\b|本轮|当前/i;
 const NET_CASH_PATTERN = /(?:净现金|净负债|\bnet (?:cash|debt)\b)/i;
 const EV_WORDS = /\bEV\b|企业价值|enterprise value/i;
 const EQUITY_WORDS = /投前(?:估值)?\s*(?:[/÷]\s*ARR|倍数)|股权价值|\bpre[- ]money\s*\/\s*ARR|equity value/i;
@@ -134,32 +138,33 @@ export function draftCandidates(item: VcEvidenceItem, origin: "report" | "projec
     return row ? [{ ...base, ...row, id: `${item.id}:${row.field}:0` }] : [];
   }
   const location = item.locationType === "page" ? `第 ${item.locationValue} 页` : item.locationType === "cell" ? null : `第 ${item.locationValue} 段`;
-  const found: Array<Pick<DraftCandidate, "field" | "amount" | "currency" | "period" | "nature" | "basis">> = [];
+  const found: Array<Pick<DraftCandidate, "field" | "amount" | "currency" | "period" | "nature" | "basis" | "historical">> = [];
   for (const f of extractAllClaimFields(item.quotedText)) {
     if (f.metricKey !== "arr" || !f.normalizedValueNumeric) continue;
     found.push({ field: "arr", amount: f.normalizedValueNumeric, currency: /^[A-Z]{3}(?=\/|$)/.exec(f.normalizedUnit ?? "")?.[0] ?? null, period: f.periodLabel === "unspecified" ? null : f.periodLabel, nature: "stated" });
   }
-  for (const [field, label] of Object.entries(FIELD_PATTERNS) as Array<[keyof typeof FIELD_PATTERNS, RegExp]>) {
-    for (const q of quotedAmounts(item.quotedText, label)) found.push({ field, amount: q.amount, currency: q.currency, period: null, nature: "stated" });
-  }
-  for (const m of item.quotedText.matchAll(new RegExp(NET_CASH_PATTERN.source, "gi"))) {
-    const sign = /负债|debt/i.test(m[0]) ? -1 : 1;
-    for (const q of quotedAmounts(item.quotedText.slice(m.index), new RegExp(`^${NET_CASH_PATTERN.source}`, "i"))) found.push({ field: "netCash", amount: sign * q.amount, currency: q.currency, period: null, nature: "stated" });
-  }
-  for (const pattern of MULTIPLE_PATTERNS) {
-    for (const m of item.quotedText.matchAll(pattern)) {
-      const around = item.quotedText.slice(Math.max(0, m.index - 30), m.index + m[0].length + 20);
-      // Only the multiple's own sentence may name its basis; a pre-money quoted elsewhere says nothing about it.
-      const start = Math.max(...["。", "；", ";", "\n"].map((mark) => item.quotedText.lastIndexOf(mark, m.index))) + 1;
-      const end = item.quotedText.slice(m.index + m[0].length).search(/[。；;\n]/);
-      const sentence = item.quotedText.slice(start, end < 0 ? undefined : m.index + m[0].length + end);
-      found.push({ field: "multiple", amount: Number(m[1]), currency: null, period: null, basis: basisIn(sentence), nature: /假设|assum/i.test(around) ? "assumption" : "stated" });
+  for (const clause of reportClauses(item.quotedText)) {
+    const historical = previousRound.test(clause) && !currentRound.test(clause);
+    const nature = /\b(?:assum(?:e|ed|es|ing|ption)|illustrat(?:ive|ion)|hypothetical)\b|假设|情景试算|仅供试算/i.test(clause) ? "assumption" as const : "stated" as const;
+    for (const [field, label] of Object.entries(FIELD_PATTERNS) as Array<[keyof typeof FIELD_PATTERNS, RegExp]>) {
+      for (const q of quotedAmounts(clause, label)) found.push({ field, amount: q.amount, currency: q.currency, period: null, nature, ...(historical ? { historical } : {}) });
+    }
+    for (const m of clause.matchAll(new RegExp(NET_CASH_PATTERN.source, "gi"))) {
+      const sign = /负债|debt/i.test(m[0]) ? -1 : 1;
+      for (const q of quotedAmounts(clause.slice(m.index), new RegExp(`^${NET_CASH_PATTERN.source}`, "i"), { signedBalance: true })) {
+        found.push({ field: "netCash", amount: sign * q.amount, currency: q.currency, period: null, nature, ...(historical ? { historical } : {}) });
+      }
+    }
+    for (const pattern of MULTIPLE_PATTERNS) {
+      for (const m of clause.matchAll(pattern)) {
+        found.push({ field: "multiple", amount: Number(m[1]), currency: null, period: null, basis: basisIn(clause), nature, ...(historical ? { historical } : {}) });
+      }
     }
   }
   const seen = new Set<string>();
   return found
     .filter((f) => {
-      const key = `${f.field}:${f.amount}:${f.currency}:${f.basis ?? ""}:${f.period ?? ""}`;
+      const key = `${f.field}:${f.amount}:${f.currency}:${f.basis ?? ""}:${f.period ?? ""}:${Boolean(f.historical)}`;
       if ((f.amount <= 0 && f.field !== "netCash") || seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -353,7 +358,7 @@ export class VcValuationDraftService {
 
   private field(key: DraftField, all: DraftCandidate[], state: DraftState, basis: ArrBasis | undefined): DraftFieldView {
     // The same multiple quoted once with its basis and once without is one figure, not two.
-    const usable = all.filter((c) => !c.lead && !(key === "multiple" && !c.basis && all.some((o) => !o.lead && o.basis && o.amount === c.amount)));
+    const usable = all.filter((c) => !c.lead && !c.historical && !(key === "multiple" && !c.basis && all.some((o) => !o.lead && !o.historical && o.basis && o.amount === c.amount)));
     // Figures for different years are a history, not a disagreement.
     const current = key === "arr" ? currentRunRates(usable) : usable;
     const eligible = new Set(current);
@@ -362,9 +367,17 @@ export class VcValuationDraftService {
     const assumed = state.assumed[key] ?? null;
     const settled = key === "arr" && basis && (basis.kind === "verified" || basis.kind === "reconciled") && basis.originalAmount
       ? { amount: basis.originalAmount, currency: basis.originalCurrency ?? null, kind: basis.kind, ...(basis.author ? { author: basis.author } : {}) } : null;
-    const [confirmedStands, assumedStands] = [this.stands(confirmed?.evidenceId), this.stands(assumed?.evidenceId)];
+    // Already-saved selections must not resurrect an older quote which is now correctly identified as historical.
+    const scoped = (value: HumanValue | null) => {
+      if (!value?.evidenceId) return true;
+      const represents = (c: DraftCandidate) => c.evidenceId === value.evidenceId && c.amount === value.amount;
+      return !candidates.some(c => c.historical && represents(c)) || current.some(represents);
+    };
+    const confirmedStands = this.stands(confirmed?.evidenceId) && scoped(confirmed);
+    const assumedStands = this.stands(assumed?.evidenceId) && scoped(assumed);
     const withdrawn = Boolean((confirmed && !confirmedStands) || (assumed && !assumedStands));
-    const conflict = new Set(current.map(valueKey)).size > 1 || (key === "arr" && all.length > 0 && basis?.kind === "unverified_conflict");
+    const conflict = new Set(current.map(valueKey)).size > 1
+      || (key === "arr" && basis?.kind === "unverified_conflict" && (!basis.metric || basis.metric === "arr"));
     const confirmationStale = Boolean(confirmed && current.some((c) => !(confirmed.seen ?? []).includes(seenKey(c))));
     const only = conflict ? undefined : current[0];
     const contestedArr = key === "arr" && conflict;
