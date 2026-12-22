@@ -88,10 +88,10 @@ writeFileSync(out('ThirdPartyNotices.txt'),notices);
 writeFileSync(out('version.json'),JSON.stringify(info,null,2)+'\n');
 writeFileSync(out('Start-ProofDeck.cmd'),[
   '@echo off','setlocal','cd /d "%~dp0" || exit /b 1','set "NODE_OPTIONS="','set "NODE_PATH="','set "PD_AI_DATA="',
-  'set "VC_WEB_PORT=5228"','title ProofDeck RC9 - Keep this window open',
-  'echo Starting ProofDeck RC9 on this computer. Leave this window open.',
+  'set "VC_WEB_PORT=5228"','title ProofDeck RC10 - Keep this window open',
+  'echo Starting ProofDeck RC10 on this computer. Leave this window open.',
   'if /i "%~1"=="--no-browser" (','  "runtime\\node.exe" serve.mjs --no-browser',') else (','  "runtime\\node.exe" serve.mjs',')',
   'set "STATUS=%ERRORLEVEL%"','if not "%STATUS%"=="0" pause','exit /b %STATUS%',''
 ].join('\r\n'));
-copy('docs/RC9-start.txt','README.txt');
+copy('docs/RC10-start.txt','README.txt');
 console.log(info.id,installed.size,'runtime packages',relative(process.cwd(),dest));

@@ -18,6 +18,7 @@ import type { VcCompanyWorkspaceService } from "./workspace-service.js";
 import { CLAIM_STANDS, extractAllClaimFields, reportedStep } from "./claim-service.js";
 import { citationsStand, independentEvidence } from "./evidence-service.js";
 import type { VcClaimItem, VcEvidenceItem } from "./types.js";
+import { customerExposure, conditionalRunway } from "./decision-checks.js";
 import { includesSecondary, mixedActiveRounds, currentRunRates, extractQuotedTransaction, primaryRoundAmounts, quotedAmounts, quotedFields, transactionClauses, type ArrBasis, type TransactionSources } from "./transaction-terms.js";
 import {
   buildDefaultValuationInput,
@@ -415,6 +416,9 @@ export function runDealDiagnostics(params: {
   for (const ev of primaryEvidence) {
     if (ev.evidenceType === "analyst_note") continue;
     for (const m of ev.quotedText.matchAll(/(?:runway|现金跑道|账上现金可支撑)\s*[:：约]?\s*(\d+(?:\.\d+)?)\s*(?:months|个月|月)/gi)) {
+      const before = ev.quotedText.slice(0,m.index).split(/[;；。!?]|\.(?=\s)/).at(-1) ?? "";
+      const after = ev.quotedText.slice(m.index!+m[0].length).split(/[;；。!?]|\.(?=\s)/)[0] ?? "";
+      if (conditionalRunway(before + m[0] + after) || /(?:预计|预测|目标|计划|\b(?:target|forecast|projected|pro forma)\b)/i.test(before)) continue;
       if (Number.isFinite(Number(m[1]))) reportedMonths.add(Number(m[1]));
       cite(ev);
     }
@@ -535,15 +539,15 @@ export function runDealDiagnostics(params: {
     "材料显示业务或核心销售高度依赖创始人个人，未上市公司估值需考虑核心人折价及关键人保险/竞业条款。",
     "Business or key sales rely heavily on a single founder. Factor key-person discount and retention/non-compete covenants into valuation.",
   );
-  checkCleanup(
-    "customer_concentration",
-    "warning",
-    /(?:top\s*[1-3]\s*customers?\s*(?:account|represent)|最大客户占|单一客户占|客户集中度\s*[4-9]\d%|[5-9]\d%\s*of\s*(?:revenue|arr)\s*from)/i,
-    "大客户集中度风险（Customer Concentration）",
-    "High Customer Concentration Risk",
-    "头部客户收入占比偏高，需核查续约条款与单一客户流失对 ARR 和估值的冲击。",
-    "Material revenue concentration in top customers. Stress-test ARR and valuation against top-customer churn.",
-  );
+  const customer = primaryEvidence.find(e => e.evidenceType !== "analyst_note" && e.aiProcessingAllowed !== false
+    && e.storageAllowed !== false && e.quotedText.normalize("NFKC").split(/[;；。!?]|\.(?=\s)/).some(s=>customerExposure(s)));
+  if (customer) privateCleanupFlags.push({
+    id:"clean-customer_concentration", code:"customer_concentration", severity:"warning",
+    titleZh:"核对客户收入集中度", titleEn:"Review customer revenue concentration",
+    detailZh:"按披露期间核对主要客户的收入贡献、合同到期日和续约安排。收入占比不能直接当作损失。",
+    detailEn:"Review customer revenue shares, contract expiry and renewal terms for the reported period. The share is not a realised loss.",
+    evidence:toRef(customer),
+  });
   checkCleanup(
     "adjusted_ebitda_addbacks",
     "info",

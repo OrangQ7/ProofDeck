@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 
+import { liquidityIssue } from "./analyst-liquidity.js";
 import { businessIssue } from "./business-facts.js";
 import { routeEvidenceToDimensions } from "./evidence-routing.js";
 import { isPublicLead } from "./evidence-service.js";
@@ -349,7 +350,7 @@ function inputKey(input: ScreeningModuleInput | null): string { return json(inpu
 
 function checkBusinessClaims(texts: string[], evidence: ScreeningEvidenceInput[]) {
   const quotes = evidence.filter(e=>!e.publicLead && e.quotedText).map(e=>e.quotedText);
-  if (texts.some(t=>businessIssue(t,quotes,true))) throw new VcImportError("vc_screening_business_mismatch",422);
+  if (texts.some(t=>businessIssue(t,quotes,true) || liquidityIssue(t,quotes))) throw new VcImportError("vc_screening_business_mismatch",422);
 }
 
 export function validateOutput(candidate: unknown, input: ScreeningModuleInput): ScreeningModuleOutput {
@@ -367,8 +368,10 @@ export function validateOutput(candidate: unknown, input: ScreeningModuleInput):
     const criterionKey = typeof item.criterionKey === "string" ? item.criterionKey : "";
     if (!allowedCriteria.has(criterionKey) || seen.has(criterionKey)) throw new VcImportError("vc_screening_output_criterion_invalid", 422);
     seen.add(criterionKey);
-    const score = item.score === null ? null : Number(item.score);
-    const confidence = item.confidence === null ? null : Number(item.confidence);
+    const { score, confidence } = item;
+    if ((score !== null && typeof score !== "number") || (confidence !== null && typeof confidence !== "number")) {
+      throw new VcImportError("vc_screening_output_schema_invalid", 422);
+    }
     const ids = Array.isArray(item.evidenceIds) && item.evidenceIds.every((id) => typeof id === "string") ? item.evidenceIds as string[] : null;
     const conflictIds = Array.isArray(item.conflictingEvidenceIds) && item.conflictingEvidenceIds.every((id) => typeof id === "string") ? item.conflictingEvidenceIds as string[] : null;
     if ((score !== null && (!Number.isInteger(score) || score < 0 || score > 4)) || (confidence !== null && (!Number.isFinite(confidence) || confidence < 0 || confidence > 1)) || typeof item.assessment !== "string" || !item.assessment.trim() || !ids || !conflictIds || !Array.isArray(item.missingInformation) || item.missingInformation.some((entry) => typeof entry !== "string") || typeof item.inference !== "boolean") throw new VcImportError("vc_screening_output_schema_invalid", 422);

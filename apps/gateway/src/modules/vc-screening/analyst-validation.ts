@@ -4,6 +4,7 @@ import { transitionIssue } from "./business-facts.js";
 import { consistencyIssue, numericIssue } from "./analyst-checks.js";
 import { shipmentContext, shipmentIssue } from "./analyst-shipments.js";
 import { semanticIssue } from "./analyst-semantics.js";
+import { liquidityIssue } from "./analyst-liquidity.js";
 import { validLocator as originalLocation } from "../../../../shared/memo-source.js";
 import { endsInNegation, transaction, type Passage, type ReviewMode } from "./analyst-tools.js";
 import type { FinancialRow } from "./financial-tables.js";
@@ -205,7 +206,7 @@ function check(raw: unknown, {sent, pool, mode, terms, maxSources=4, financialRo
     const left=text.slice(0,text.indexOf(quote));
     return !joined.has(i) && endsInNegation.test(left);
   }))return {kind,code:"clipped_qualifier"};
-  const assumed=semanticIssue(verify,contexts) ?? transitionIssue(verify,contexts);
+  const assumed=semanticIssue(verify,contexts) ?? transitionIssue(verify,contexts) ?? liquidityIssue(verify,contexts,originals);
   if(assumed)return {kind,code:assumed};
   // A next step can repeat a factual figure. A copied number with the wrong
   // unit or scope is just as misleading there as in the main conclusion.

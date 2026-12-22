@@ -4,6 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { activeEvidence } from "../../../../shared/memo-source.js";
+import { decisionChecks } from "./decision-checks.js";
 import { rawConflictValue } from "../../../../shared/conflict-values.js";
 
 import type Database from "better-sqlite3";
@@ -395,8 +396,18 @@ export class VcDdWorkflowService {
    * Adds a request unless one already covers it: a request raised from a conflict reuses that conflict's request,
    * and a manual request with the same title (ignoring case and spacing) returns the existing one.
    */
-  addRequest(dealId: string, input: { line: DdLine; priority?: DdPriority; title: string; purpose?: string; conflictId?: string }, actor: string): DrlItemDto & { existing: boolean } {
+  addRequest(dealId: string, input: { line: DdLine; priority?: DdPriority; title: string; purpose?: string; conflictId?: string; reviewKey?: string }, actor: string): DrlItemDto & { existing: boolean } {
     const comp = this.workspace.company(dealId);
+    if (input.reviewKey != null) {
+      // Accept a pointer, never client-supplied copy or evidence from another deal.
+      const check = decisionChecks(this.reviewEvidence(dealId,activeEvidence(comp))).find(c=>c.itemKey===input.reviewKey);
+      if (!check || input.conflictId) throw new VcImportError("vc_dd_review_stale",409);
+      const existing = this.listRequests(dealId).find(r=>r.itemKey===check.itemKey);
+      if (existing) return { ...existing, existing:true };
+      this.insertRequest(dealId, { itemKey:check.itemKey, line:check.line, priority:"P0",
+        titleZh:check.askZh, titleEn:check.askEn, purposeZh:check.whyZh, purposeEn:check.whyEn, unblocks:[] }, "manual", actor);
+      return { ...this.listRequests(dealId).find(r=>r.itemKey===check.itemKey)!, existing:false };
+    }
     if (!DD_LINES.includes(input.line) || !input.title?.trim() || input.title.length > 500) throw new VcImportError("vc_dd_request_invalid", 422);
     const current = supportedRequests(comp.conflicts,new Map(activeEvidence(comp).map(e=>[e.id,e])));
     const requests = currentRequests(this.listRequests(dealId), current);
@@ -426,6 +437,9 @@ export class VcDdWorkflowService {
       return currentRequests([row], supportedRequests(comp.conflicts,new Map(activeEvidence(comp).map(e=>[e.id,e]))))[0]!;
     };
     const current = this.listRequests(dealId, documents).find((r) => r.id === itemId)!;
+    if (current.itemKey.startsWith("review:") && !decisionChecks(this.reviewEvidence(
+      dealId,activeEvidence(this.workspace.company(dealId)),documents
+    )).some(c=>c.itemKey===current.itemKey)) throw new VcImportError("vc_dd_review_stale",409);
     const materialId = patch.materialId === undefined ? current.materialId : patch.materialId;
     const document = materialId ? documents.get(materialId) : undefined;
     if (materialId && !document) throw new VcImportError("vc_dd_material_not_in_deal", 422);
@@ -455,8 +469,11 @@ export class VcDdWorkflowService {
   founderRequest(dealId: string, locale: "zh" | "en"): string {
     // Export current, supportable asks only. Keep the sent snapshot on the timeline for audit.
     const comp = this.workspace.company(dealId);
-    const live = supportedRequests(comp.conflicts,new Map(activeEvidence(comp).map(e=>[e.id,e])));
+    const sources = activeEvidence(comp);
+    const live = supportedRequests(comp.conflicts,new Map(sources.map(e=>[e.id,e])));
+    const available = new Set(decisionChecks(this.reviewEvidence(dealId,sources)).map(c=>c.itemKey));
     const open = this.listRequests(dealId).flatMap((r) => {
+      if (r.itemKey.startsWith("review:") && !available.has(r.itemKey)) return [];
       if (r.status !== "not_requested" && r.status !== "requested" && r.status !== "discrepancy") return [];
       const current = r.itemKey.startsWith("conflict:") ? live.get(r.itemKey) : r;
       if (!current) return [];
@@ -625,7 +642,12 @@ export class VcDdWorkflowService {
           diag.cashValley.summaryZh + "仅按筛查参考线提示，请核对里程碑所需时间、现金和到账节奏。",
           diag.cashValley.evidence.map((e) => e.evidenceId), 2, 3);
       }
-      for (const f of diag.privateCleanupFlags) add(`cleanup:${f.code}`, "financial", f.titleZh, f.detailZh, f.evidence ? [f.evidence.evidenceId] : [], 2, f.severity === "critical" ? 3 : 2);
+      // A disclosed sales mix is a request for verification, not an analyst's
+      // estimate of the likelihood and impact of losing those customers.
+      for (const f of diag.privateCleanupFlags) {
+        if (f.code === "customer_concentration") continue;
+        add(`cleanup:${f.code}`, "financial", f.titleZh, f.detailZh, f.evidence ? [f.evidence.evidenceId] : [], 2, f.severity === "critical" ? 3 : 2);
+      }
       for (const f of revenue.findings) {
         if (f.severity === "info") continue;
         add(`revenue:${f.code}:${f.titleEn}`, "financial", f.titleZh, f.detailZh, [], f.severity === "critical" ? 3 : 2, f.severity === "critical" ? 3 : 2);
@@ -932,9 +954,11 @@ export class VcDdWorkflowService {
       reopen: syncPlan.reopen.length,
     };
     const documents = this.requestDocuments(dealId);
-    const requests = currentRequests(this.listRequests(dealId, documents),supported);
     const termAsks = this.listTermAsks(dealId);
     const currentEvidence = this.reviewEvidence(dealId, comp.evidence, documents).filter(e=>active.has(e.id));
+    const checks = decisionChecks(currentEvidence);
+    const requests = currentRequests(this.listRequests(dealId, documents),supported)
+      .filter(r=>!r.itemKey.startsWith("review:") || checks.some(c=>c.itemKey===r.itemKey));
     const historicalEvidence = new Map(comp.evidence.map(e => [e.id, e]));
     const activeRevisions = new Map<string, string>();
     // Reclassifying a quote (e.g. marking the same passage fact-checked) changes its ID but not the risk it supports.
@@ -990,6 +1014,7 @@ export class VcDdWorkflowService {
     const counts = Object.fromEntries(DRL_STATUSES.map((s) => [s, requests.filter((r) => r.status === s).length])) as Record<DrlStatus, number>;
     return {
       dealId,
+      decisionChecks: checks,
       requests,
       requestCounts: counts,
       materials,

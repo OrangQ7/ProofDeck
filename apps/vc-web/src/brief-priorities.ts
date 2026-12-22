@@ -66,6 +66,7 @@ export interface BriefPriority {
   missing: string;
   where: string;
   requestKey?: string;
+  check?: NonNullable<DdWorkflowDto["decisionChecks"]>[number];
 }
 
 export interface BriefPriorities {
@@ -180,6 +181,20 @@ export function rankBriefPriorities(workflow: DdWorkflowDto | null, zh: boolean,
     });
   }
 
+  // Issuer disclosures warrant a question, never a fabricated critical rating.
+  // A linked request occupies only one slot even after its status changes.
+  for (const check of workflow.decisionChecks ?? []) {
+    const request = workflow.requests.find(r=>r.itemKey===check.itemKey);
+    if (request) shownRequests.add(request.id);
+    if (request?.status === "verified" || request?.status === "not_applicable") continue;
+    ranked.push({
+      id:check.itemKey, tier:request?.status==="discrepancy" ? 1 : 2.5, weight:0,
+      check, blocking:false, requestKey:request?.itemKey,
+      title:zh ? check.titleZh : check.titleEn, why:zh ? check.whyZh : check.whyEn,
+      missing:request && request.status!=="not_requested" ? requestState(request,zh) : zh ? check.askZh : check.askEn,
+      where:zh ? "查看披露原文" : "Inspect the disclosure",
+    });
+  }
   const requestTier: Record<string, number> = { discrepancy: 1, received: 3, not_requested: 4, requested: 5 };
   for (const request of workflow.requests) {
     if (shownRequests.has(request.id) || request.priority !== "P0") continue;

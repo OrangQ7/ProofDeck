@@ -63,7 +63,7 @@ server.once('error',async e=>{
 });
 server.listen(port,host,()=>{
   const url=origin+'/?lang='+(uk?'en':'zh');
-  console.log('ProofDeck RC9    '+url+'    |    Ctrl+C to stop');
+  console.log('ProofDeck RC10    '+url+'    |    Ctrl+C to stop');
   if(!process.argv.includes('--no-browser'))execFile('explorer.exe',[url],{windowsHide:true},()=>{});
 });
 const stop=()=>{server.close(async()=>{await api.close();process.exit(0)})};

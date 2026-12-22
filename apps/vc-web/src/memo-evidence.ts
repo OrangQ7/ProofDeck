@@ -1,5 +1,6 @@
 import { currentRequests, supportedRequests } from "../../gateway/src/modules/vc-screening/dd-workflow-engine";
 import { activeEvidence } from "../../shared/memo-source";
+import { decisionChecks } from "../../gateway/src/modules/vc-screening/decision-checks";
 import type { CompanyWorkspace, DdWorkflowDto, DealDecisionPayloadDto, DealDiagnosticsReportDto,
   DiagnosticEvidenceRefDto, EvidenceItem, ValuationDraftDto, ValuationOutputDto, WorkspaceRun } from "./api";
 import { isOfflineScreen } from "./brief-priorities";
@@ -111,8 +112,13 @@ export function memoEvidence(input: MemoInputs, zh: boolean) {
     // Rebuild its publication view against this memo's own original evidence.
     const live = supportedRequests(open, active);
     const materials = new Set(evidence.map(e=>e.materialId));
+    // Only republish checks still supported by this memo's own source snapshot.
+    const requested = new Set(ddWorkflow.decisionChecks?.map(c=>c.itemKey));
+    const checks = requested.size ? decisionChecks(evidence).filter(c=>requested.has(c.itemKey)) : [];
     ddWorkflow = { ...ddWorkflow,
-      requests: currentRequests(ddWorkflow.requests, live).map(r =>
+      decisionChecks: checks,
+      requests: currentRequests(ddWorkflow.requests, live).filter(r=>!r.itemKey.startsWith("review:") ||
+        checks.some(c=>c.itemKey===r.itemKey)).map(r =>
         r.materialId && !materials.has(r.materialId) ? {...r,materialTitle:null} : r),
       unregisteredConflicts: ddWorkflow.unregisteredConflicts?.map(c =>
         conflicts.some(found=>found.id===c.id) ? c : {...c,values:[]}),

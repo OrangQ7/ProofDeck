@@ -11,6 +11,13 @@ import type { VcRubricService } from "./rubric-service.js";
 import type { VcScreeningAgentService } from "./screening-agent-service.js";
 import type { VcCompanyWorkspaceService } from "./workspace-service.js";
 
+// A union emitted as anyOf lets Fastify coerce null into zero on the
+// numeric branch. Accept both types in one schema so Unknown survives.
+const nullableAmount = Type.Unsafe<number | null>({ type: ["number","null"], minimum: 0 });
+const nullableScore = Type.Unsafe<number | null>({ type: ["integer","null"], minimum: 0, maximum: 4 });
+const nullableConfidence = Type.Unsafe<number | null>({ type: ["number","null"], minimum: 0, maximum: 1 });
+const nullableFundSize = Type.Unsafe<number | null>({ type: ["number","null"], exclusiveMinimum: 0 });
+
 const RuntimeRevision = Type.Optional(Type.String({ minLength: 1, maxLength: 100 }));
 const DealInput = Type.Object({
   revision: RuntimeRevision,
@@ -23,7 +30,7 @@ const DealInput = Type.Object({
   description: Type.Optional(Type.String({ maxLength: 4000 })),
   stage: Type.String({ minLength: 1, maxLength: 100 }),
   roundName: Type.Optional(Type.String({ maxLength: 100 })),
-  requestedCheckSize: Type.Optional(Type.Number({ minimum: 0 })),
+  requestedCheckSize: Type.Optional(nullableAmount),
   owner: Type.Optional(Type.String({ maxLength: 200 })),
   nextAction: Type.Optional(Type.String({ maxLength: 500 })),
   actor: Type.String({ minLength: 1, maxLength: 200 }),
@@ -48,7 +55,7 @@ export function vcScreeningRoutes(repository: VcScreeningRepository, imports: Vc
     app.get("/v1/vc/workspace", async () => repository.workspace());
     app.get("/v1/vc/dashboard", async () => ({ items: workspace.dashboard() }));
     app.get("/v1/vc/deals/:id/workspace", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }) } }, async (request, reply) => { try { return workspace.company(request.params.id); } catch (error) { return sendImportError(error, reply); } });
-    app.patch("/v1/vc/deals/:id/check-size", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({ requestedCheckSize: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]), actor: Type.String({ minLength: 1, maxLength: 200 }), reason: Type.String({ minLength: 1, maxLength: 2000 }) }) } }, async (request, reply) => { try { return workspace.updateCheckSize(request.params.id, request.body); } catch (error) { return sendImportError(error, reply); } });
+    app.patch("/v1/vc/deals/:id/check-size", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({ requestedCheckSize: nullableAmount, actor: Type.String({ minLength: 1, maxLength: 200 }), reason: Type.String({ minLength: 1, maxLength: 2000 }) }) } }, async (request, reply) => { try { return workspace.updateCheckSize(request.params.id, request.body); } catch (error) { return sendImportError(error, reply); } });
     app.patch("/v1/vc/deals/:id/next-action", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({ nextAction: Type.String({ maxLength: 2000 }), actor: Type.String({ minLength: 1, maxLength: 200 }), reason: Type.String({ minLength: 1, maxLength: 2000 }) }) } }, async (request, reply) => { try { return workspace.updateNextAction(request.params.id, request.body); } catch (error) { return sendImportError(error, reply); } });
     app.get("/v1/vc/deals/:id", {
       schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }) },
@@ -68,9 +75,9 @@ export function vcScreeningRoutes(repository: VcScreeningRepository, imports: Vc
     }, async (request) => ({ items: imports.duplicates(request.query.name) }));
     app.post("/v1/vc/companies", { schema: { body: DealInput } }, async (request, reply) => {
       try {
-        const { revision, ...deal } = request.body;
+        const { revision, requestedCheckSize, ...deal } = request.body;
         checkMode(revision);
-        return reply.code(201).send(imports.createCompanyDeal(deal));
+        return reply.code(201).send(imports.createCompanyDeal({ ...deal, requestedCheckSize: requestedCheckSize ?? undefined }));
       }
       catch (error) { return sendImportError(error, reply); }
     });
@@ -175,12 +182,12 @@ export function vcScreeningRoutes(repository: VcScreeningRepository, imports: Vc
     const Criterion = Type.Object({ dimensionKey: Type.String({ minLength: 1 }), criterionKey: Type.String({ minLength: 1 }), label: Type.String({ minLength: 1 }), weightBps: Type.Integer({ minimum: 0, maximum: 10000 }), ordinal: Type.Integer({ minimum: 0 }), scoringGuide: Type.String({ minLength: 1 }), requiredEvidence: Type.Array(Type.String({ minLength: 1 })), scoreDefinitions: Type.Record(Type.String(), Type.String()), criticalRedFlags: Type.Array(Type.String()) });
     const HardGate = Type.Object({ gateKey: Type.String({ minLength: 1 }), label: Type.String({ minLength: 1 }), field: Type.String({ minLength: 1 }), operator: Type.Union([Type.Literal("in"), Type.Literal("not_in"), Type.Literal("between")]), expectedValue: Type.Unknown(), ordinal: Type.Integer({ minimum: 0 }) });
     app.get("/v1/vc/fund-settings", async (_request, reply) => { try { return rubrics.settings(); } catch (error) { return sendImportError(error, reply); } });
-    app.patch("/v1/vc/fund-settings", { schema: { body: Type.Object({ thesis: Type.String({ minLength: 1 }), targetStages: Type.Array(Type.String()), targetSectors: Type.Array(Type.String()), targetGeographies: Type.Array(Type.String()), checkSizeMin: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]), checkSizeMax: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]), defaultCheckSize: Type.Optional(Type.Union([Type.Number({ minimum: 0 }), Type.Null()])), fundSize: Type.Optional(Type.Union([Type.Number({ exclusiveMinimum: 0 }), Type.Null()])), hardExclusions: Type.Array(Type.String()), actor: Type.String({ minLength: 1 }) }) } }, async (request, reply) => { try { return rubrics.updateFund(request.body); } catch (error) { return sendImportError(error, reply); } });
+    app.patch("/v1/vc/fund-settings", { schema: { body: Type.Object({ thesis: Type.String({ minLength: 1 }), targetStages: Type.Array(Type.String()), targetSectors: Type.Array(Type.String()), targetGeographies: Type.Array(Type.String()), checkSizeMin: nullableAmount, checkSizeMax: nullableAmount, defaultCheckSize: Type.Optional(nullableAmount), fundSize: Type.Optional(nullableFundSize), hardExclusions: Type.Array(Type.String()), actor: Type.String({ minLength: 1 }) }) } }, async (request, reply) => { try { return rubrics.updateFund(request.body); } catch (error) { return sendImportError(error, reply); } });
     app.post("/v1/vc/rubrics/:id/clone", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({ actor: Type.String({ minLength: 1 }), changeNote: Type.String({ minLength: 1 }) }) } }, async (request, reply) => { try { return reply.code(201).send(rubrics.cloneDraft({ sourceRubricId: request.params.id, ...request.body })); } catch (error) { return sendImportError(error, reply); } });
     app.patch("/v1/vc/rubrics/:id", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({ name: Type.String({ minLength: 1 }), changeNote: Type.String({ minLength: 1 }), criteria: Type.Array(Criterion, { minItems: 1 }), hardGates: Type.Array(HardGate, { minItems: 1 }), actor: Type.String({ minLength: 1 }) }) } }, async (request, reply) => { try { return rubrics.updateDraft({ id: request.params.id, ...request.body }); } catch (error) { return sendImportError(error, reply); } });
     app.post("/v1/vc/rubrics/:id/publish", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({ actor: Type.String({ minLength: 1 }) }) } }, async (request, reply) => { try { return rubrics.publish(request.params.id, request.body.actor); } catch (error) { return sendImportError(error, reply); } });
     app.get("/v1/vc/deals/:id/fund-fit", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), querystring: Type.Object({ rubricVersionId: Type.Optional(Type.String({ format: "uuid" })) }) } }, async (request, reply) => { try { if (!request.query.rubricVersionId && !rubrics.hasTemplateForDeal(request.params.id)) return { status: "not_applicable", rubricVersionId: null, rubricContentHash: null, gates: [], note: "该阶段没有早期评分模板：只做数字抽取、原文核对和补件" }; return rubrics.fundFit(request.params.id, request.query.rubricVersionId); } catch (error) { return sendImportError(error, reply); } });
-    app.post("/v1/vc/deals/:id/evaluation-runs", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({ rubricVersionId: Type.Optional(Type.String({ format: "uuid" })), criterionScores: Type.Array(Type.Object({ criterionKey: Type.String({ minLength: 1 }), rawScore: Type.Union([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]), confidence: Type.Optional(Type.Union([Type.Number({ minimum: 0, maximum: 1 }), Type.Null()])), rationale: Type.String({ minLength: 1 }), evidenceIds: Type.Array(Type.String({ format: "uuid" })) })), criticalRiskCount: Type.Optional(Type.Integer({ minimum: 0 })), actor: Type.String({ minLength: 1 }) }) } }, async (request, reply) => { try { return reply.code(201).send(rubrics.createEvaluation({ dealId: request.params.id, ...request.body })); } catch (error) { return sendImportError(error, reply); } });
+    app.post("/v1/vc/deals/:id/evaluation-runs", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({ rubricVersionId: Type.Optional(Type.String({ format: "uuid" })), criterionScores: Type.Array(Type.Object({ criterionKey: Type.String({ minLength: 1 }), rawScore: nullableScore, confidence: Type.Optional(nullableConfidence), rationale: Type.String({ minLength: 1 }), evidenceIds: Type.Array(Type.String({ format: "uuid" })) })), criticalRiskCount: Type.Optional(Type.Integer({ minimum: 0 })), actor: Type.String({ minLength: 1 }) }) } }, async (request, reply) => { try { return reply.code(201).send(rubrics.createEvaluation({ dealId: request.params.id, ...request.body })); } catch (error) { return sendImportError(error, reply); } });
     app.get("/v1/vc/evaluation-runs/:id/reproduce", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }) } }, async (request, reply) => { try { return rubrics.reproduce(request.params.id); } catch (error) { return sendImportError(error, reply); } });
     app.post("/v1/vc/deals/:id/screening-runs", {
       schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({

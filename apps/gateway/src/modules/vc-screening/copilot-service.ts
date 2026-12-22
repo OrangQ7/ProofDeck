@@ -5,7 +5,7 @@ import { VC_OPENAI_MODEL, verifiedChat, VcOpenAIError } from "./openai-model.js"
 
 import { VcInstitutionalMemoryService } from "./institutional-memory-service.js";
 import { VcImportError } from "./import-service.js";
-import { computeScreeningResult } from "./rubric-service.js";
+import { computeScreeningResult, type ReviewContext } from "./rubric-service.js";
 import type { VcCompanyWorkspaceService } from "./workspace-service.js";
 
 export interface CopilotRuntimeConfig {
@@ -370,7 +370,7 @@ export class VcCopilotService {
       // A manual score changes the ranking, not the supporting evidence.
       // Reuse the exact rule version and computation used by rubric.reproduce().
       const snap = parseJson<Record<string, unknown>>(resultRow.computation_snapshot, {});
-      const computation = computeScreeningResult(items, resultRow.fund_fit, resultRow.critical_risk_count, String(snap.decisionRule ?? "v1"));
+      const computation = computeScreeningResult(items, resultRow.fund_fit, resultRow.critical_risk_count, String(snap.decisionRule ?? "v1"), snap.reviewContext as ReviewContext | undefined);
       nextScreeningScore = computation.screeningScore;
       nextSuggested = computation.suggestedResult;
       const evidenceCoverage = computation.evidenceCoverage;

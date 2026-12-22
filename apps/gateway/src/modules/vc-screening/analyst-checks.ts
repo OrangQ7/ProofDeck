@@ -1,5 +1,6 @@
 import { financialPhrasing, reportedLoss } from "./financial-phrasing.js";
 import { businessIssue } from "./business-facts.js";
+import { liquidityIssue } from "./analyst-liquidity.js";
 import { projected, semanticIssue, tentative } from "./analyst-semantics.js";
 import type { FinancialRow } from "./financial-tables.js";
 import { statementMetric, inferredPlan } from "./analyst-statement-metrics.js";
@@ -305,7 +306,8 @@ type Bindings = (FinancialRow | undefined)[];
 export function consistencyIssue(analysis: string, passages: string[], contexts: string[] = passages, bindings:Bindings=[], originals:string[]=[]): string | null {
   if (conflictingDirection(analysis)) return "conflicting_direction";
   if (unsupportedRecord(analysis, passages)) return "unsupported_record";
-  return numericIssue(analysis, contexts, bindings, originals) ?? semanticIssue(analysis,contexts);
+  return numericIssue(analysis, contexts, bindings, originals) ?? semanticIssue(analysis,contexts)
+    ?? liquidityIssue(analysis,contexts,originals);
 }
 
 type Fact = ReturnType<typeof facts>[number] & { table?: boolean; partialPeriod?:boolean; declaredQuarter?:number };

@@ -1,5 +1,6 @@
 import type { Passage, ReviewMode } from "./analyst-tools.js";
 import { validLocator } from "./analyst-validation.js";
+import { liquiditySignal } from "./analyst-liquidity.js";
 
 // Retrieval hints only. A reference can describe a plan, an exception or a
 // failure. Its presence does not certify revenue, durable growth or a moat.
@@ -31,7 +32,7 @@ const topics = [
       /operating cash flow|free cash flow|cash (?:flow|flows) from operations|net cash .{0,35}operating activities|cash burn|cash conversion|cash (?:collections?|collected|received)|\b(?:fcf|ocf)\b|经营(?:活动)?.{0,15}现金流|自由现金流|现金消耗|回款|现金转化/i,
       /accounts? receivable|days sales outstanding|working capital|overdue invoices?|collection period|inventory (?:days|turnover)|payment terms|capital expenditures?|应收账款|账期|营运资金|存货周转|逾期未付|资本开支/i,
       /(?:gross|operating|contribution|vehicle|unit) margins?|unit economics|cost per (?:unit|order|shipment)|cost of (?:revenue|goods sold)|(?:毛利率?|经营利润率|营业利润率|贡献利润|单位成本|单台成本|履约成本)/i,
-      /substantial doubt.{0,75}going concern|(?:insufficient|lack of) (?:working capital|liquidity|funds)|持续经营.{0,18}(?:重大疑虑|重大不确定)|资金缺口/i,
+      liquiditySignal,
     ],
   },
   {

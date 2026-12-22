@@ -6,6 +6,12 @@
 
 [RC4 research and review](docs/RC4.md) · [RC3 business fact checks and offline evaluation](docs/RC3.md) · [RC2 failure tracing and recovery](docs/RC2.md)
 
+## RC10 investment review
+
+- A missing rating stays unknown. Screening now shows how much of the rubric has a source and how much has a supported score. Incomplete analysis or conflicting evidence can put a recommendation on hold. Re-run older assessments if a missing value may have been saved as zero.
+- In the full workspace, open the quoted disclosure on the project brief, then choose **Add to requests** to include a question for the founder. The IC memo also shows unresolved questions. Adding a request sends nothing.
+- Checks cover going-concern uncertainty, short or financing-dependent runway, non-binding customer interest, contract terminations and customer concentration. A reported runway of up to six months, a single customer share of at least 20%, or a group of two to five accounting for at least 40% can prompt review. These are screening heuristics. They do not change the score or establish a loss. Read the full filing and check for later updates.
+
 ## RC9 workspace updates
 
 - Each deal identifies the source of the displayed result. Changing modes preserves the result until you select **Check offline** or **Run AI screening**.

@@ -1,6 +1,7 @@
 import type { Passage, ReviewMode } from "./analyst-tools.js";
 import { source, validLocator } from "./analyst-validation.js";
 import { noncashQuestion } from "./analyst-noncash.js";
+import { liquiditySignal } from "./analyst-liquidity.js";
 
 type Topic = "monetization" | "growth" | "cash" | "competition";
 type Pair = readonly [string, string];
@@ -11,6 +12,11 @@ type Test = { match:RegExp; topic:Topic; thesis:Pair; challenge:Pair };
 const noRevenue=/尚无收入|未产生收入|未确认收入|尚未实现收入|收入(?:为|是)?\s*(?:零|0(?![.\d]))|\b(?:no (?:recognized )?revenues?|pre.revenue|zero revenues?)\b|[$¥£€]\s*0(?:\.0+)?\s+(?:in )?(?:total )?revenues?\b|\brevenue (?:was |of )?[$¥£€]\s*0(?![.\d])/i;
 const multiStream=/hardware sales.{0,70}subscriptions?|subscriptions?.{0,60}hardware sales|硬件销售.{0,40}订阅|订阅.{0,40}硬件销售/i;
 const tests: Test[] = [
+  { topic:"cash",match:liquiditySignal,
+    thesis:["剔除尚未到账的融资和受限资金，现有现金能撑到哪个里程碑？请逐月核对银行余额、工资、到期债务和已签付款承诺。",
+      "Excluding restricted cash and unreceived funding, which milestone can the company reach? Match bank balances to monthly payroll, debt maturities and committed payments."],
+    challenge:["若本轮延期，哪笔必付支出会最先造成资金缺口？对照银行流水、债务到期表和交割凭证，核实资金能否及时到账。",
+      "If the round slips, which payment would first leave a cash shortfall? Check bank statements, debt maturities and closing receipts against that due date."] },
   { topic:"monetization",match:noRevenue,
     thesis:["这个报告期后是否有首笔付费？如有，请把订单、履约记录、收入确认日期和到账凭证逐笔对照。",
       "Was there a first paying customer after this reporting date? If so, reconcile the order, fulfilment, recognition date and payment receipt."],

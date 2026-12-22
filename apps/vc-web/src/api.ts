@@ -18,6 +18,7 @@ export interface DashboardDeal {
   fundFit: "pass" | "fail" | "unknown" | "out_of_scope" | null;
   mandateStale?: boolean;
   screeningScore: number | null;
+  scoredCoverage?: number | null;
   evidenceCoverage: number | null;
   suggestedResult: "reject" | "watch" | "watch_requires_review" | "proceed" | "check_only" | null;
   latestRunId: string | null;
@@ -188,9 +189,10 @@ export interface MaterialItem {
   createdAt: string;
 }
 
-export function computeRankingScore(deal: Pick<DashboardDeal, "screeningScore" | "evidenceCoverage" | "fundFit">): number {
+export function computeRankingScore(deal: Pick<DashboardDeal, "screeningScore" | "evidenceCoverage" | "scoredCoverage" | "fundFit">): number {
   if (deal.screeningScore === null) return deal.fundFit === "fail" ? -100 : -1;
-  const cov = Math.max(0, Math.min(100, deal.evidenceCoverage ?? 0)) / 100;
+  // Unknown criteria can have citations without supporting a score.
+  const cov = Math.max(0, Math.min(100, deal.evidenceCoverage ?? 0, deal.scoredCoverage ?? 100)) / 100;
   const priorWeight = 0.4;
   const shrunk = (deal.screeningScore * cov + 50 * priorWeight) / (cov + priorWeight);
   const rounded = Math.round(shrunk * 10) / 10;
@@ -275,6 +277,7 @@ export interface JudgmentSubjectDto {
 }
 
 export interface DdWorkflowDto {
+  decisionChecks?: import("../../gateway/src/modules/vc-screening/decision-checks").DecisionCheck[];
   /** "What changed our judgment": one subject per open conflict; records never change figures or the gate. */
   judgment?: JudgmentSubjectDto[];
   /** What "generate the checklist" would add or change; viewing a deal never writes. */
@@ -699,7 +702,7 @@ export const vcApi = {
   ddFounderRequest: (dealId: string, locale: "zh" | "en") => request<{ text: string }>(`/v1/vc/deals/${dealId}/dd-workflow/founder-request?locale=${locale}`),
   ddSyncRequests: (dealId: string) =>
     request<{ added: number; bySource: Record<string, number>; closed: number; reopened: number }>(`/v1/vc/deals/${dealId}/dd-requests/sync`, { method: "POST", body: "{}" }),
-  ddAddRequest: (dealId: string, body: { line: DdLine; priority?: "P0" | "P1"; title: string; purpose?: string; conflictId?: string }) =>
+  ddAddRequest: (dealId: string, body: { line: DdLine; priority?: "P0" | "P1"; title: string; purpose?: string; conflictId?: string; reviewKey?: string }) =>
     request<DrlItemDto & { existing: boolean }>(`/v1/vc/deals/${dealId}/dd-requests`, { method: "POST", body: JSON.stringify(body) }),
   ddUpdateRequest: (itemId: string, patch: { status?: DrlStatus; materialId?: string | null; note?: string | null }) =>
     request<DrlItemDto>(`/v1/vc/dd-requests/${itemId}`, { method: "PATCH", body: JSON.stringify(patch) }),

@@ -6,7 +6,9 @@ import { VcImportError } from "./import-service.js";
 import type { VcScreeningRepository } from "./repository.js";
 import { reportedStep, type VcClaimService } from "./claim-service.js";
 import type { VcEvidenceService } from "./evidence-service.js";
-import { explainSuggestion } from "./rubric-service.js";
+import {
+  explainSuggestion, MIN_COVERAGE_FOR_REJECT, MIN_COVERAGE_FOR_PROCEED, MIN_SCORE_FOR_PROCEED, type ReviewContext,
+} from "./rubric-service.js";
 
 type Row = Record<string, unknown>;
 function read<T>(value: unknown, fallback: T): T { try { return typeof value === "string" ? JSON.parse(value) as T : fallback; } catch { return fallback; } }
@@ -44,8 +46,9 @@ export class VcCompanyWorkspaceService {
           AND (ei.id IS NULL OR ei.disabled_at IS NOT NULL OR ei.quoted_text<>json_extract(j.value,'$.quotedText')
             OR dm.deleted_at IS NOT NULL OR dm.current_version<>sv.version OR dm.deal_id<>?
             OR dm.ai_processing_allowed=0 OR dm.storage_allowed=0 OR dm.processing_status<>'ready') LIMIT 1`).get(run.id,deal.id);
-      if (changed || blocked) {
-        const reason = changed ? "初筛引用失效或材料已更新，请重新核对" : "最新初筛未通过业务核验，请核对原文";
+      const staleCitations = run ? (query("SELECT COUNT(DISTINCT j.value) n FROM dimension_scores ds JOIN json_each(ds.evidence_ids) j LEFT JOIN evidence_items ei ON ei.id=j.value LEFT JOIN source_versions sv ON sv.id=ei.source_version_id LEFT JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE ds.screening_run_id=? AND (ei.id IS NULL OR ei.disabled_at IS NOT NULL OR dm.deleted_at IS NOT NULL OR dm.current_version<>sv.version OR dm.ai_processing_allowed=0 OR dm.storage_allowed=0 OR dm.processing_status<>'ready' OR dm.deal_id<>?)").get(run.id, deal.id) as { n: number }).n : 0;
+      if (changed || blocked || staleCitations) {
+        const reason = changed || staleCitations ? "初筛引用失效或材料已更新，请重新核对" : "最新初筛未通过业务核验，请核对原文";
         return { ...deal, screeningScore:null, evidenceCoverage:null, fundFit:"unknown" as const,
           suggestedResult:"watch_requires_review" as const, mandateStale:false, latestRunId:null, model:null,
           unknownCount:0, incompleteModules:0, openConflicts:count("SELECT COUNT(*) n FROM claim_conflicts WHERE deal_id=? AND status='open'",deal.id),
@@ -58,32 +61,54 @@ export class VcCompanyWorkspaceService {
       const redFlags = run ? [...new Set((query("SELECT output_json FROM screening_module_runs WHERE screening_run_id=? AND status='completed'").all(run.id) as Array<{ output_json: string | null }>).flatMap((item) => read<{ criticalRisks?: string[] }>(item.output_json, {}).criticalRisks ?? []).map((risk) => risk.trim())
         // Conflicts are counted live below; the offline run repeats one line per conflicting claim.
         .filter((risk) => risk && !risk.startsWith("Unresolved conflict:")))] : [];
-      // Single source of truth: never claim N red flags in the header when 0 itemized red flags exist.
-      const risks = redFlags.length;
+      // Manual evaluations may record a count without module-generated labels.
+      const risks = run?.model === "manual-rubric-engine" ? result?.n ?? 0 : redFlags.length;
+      const snapshot = read<{ decisionRule?: string; scoredCoverage?: number; reviewContext?: ReviewContext }>(result?.snapshot, {});
       // The offline rules score which kind of evidence exists, not the company, so they never yield a proceed/reject call.
       const offline = /^local-evidence-constrained-v1(?:\s*·\s*回测导入)?$/.test(run?.model?.trim() ?? "") && deal.suggestedResult !== null && deal.fundFit !== "fail";
       const mandateStale = !!run && (run.rubric_status === "superseded" ||
         Boolean(query("SELECT 1 FROM audit_events WHERE deal_id=? AND action='deal.check_size_updated' AND occurred_at>? LIMIT 1")
           .get(deal.id, run.created_at)));
-      const suggestionReason = mandateStale ? "基金规则或拟投金额已更新；此初筛仅保留为历史，请重新核对" : offline ? "离线规则只看有没有材料，不评价公司好坏；请接入模型重跑，或人工复核后再下结论" : explainSuggestion({ suggestedResult: deal.suggestedResult, fundFit: deal.fundFit, screeningScore: deal.screeningScore, evidenceCoverage: deal.evidenceCoverage, criticalRiskCount: risks, decisionRule: read<{ decisionRule?: string }>(result?.snapshot, {}).decisionRule ?? "v1" });
-      const staleCitations = run ? (query("SELECT COUNT(DISTINCT j.value) n FROM dimension_scores ds JOIN json_each(ds.evidence_ids) j LEFT JOIN evidence_items ei ON ei.id=j.value LEFT JOIN source_versions sv ON sv.id=ei.source_version_id LEFT JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE ds.screening_run_id=? AND (ei.id IS NULL OR ei.disabled_at IS NOT NULL OR dm.deleted_at IS NOT NULL OR dm.current_version<>sv.version OR dm.ai_processing_allowed=0 OR dm.deal_id<>?)").get(run.id, deal.id) as { n: number }).n : 0;
       const latest = query("SELECT status FROM screening_runs WHERE deal_id=? AND deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 1").get(deal.id) as { status: string } | undefined;
       // Power-Law Spike & Deal-Breaker detection: surface extreme 4/4 outliers so weighted averages never bury spiky unicorns.
       const runScores = run
-        ? (query("SELECT criterion_key,dimension_key,raw_score,criterion_snapshot FROM dimension_scores WHERE screening_run_id=?").all(run.id) as Array<{ criterion_key: string; dimension_key: string; raw_score: number | null; criterion_snapshot: string }>)
+        ? (query("SELECT criterion_key,dimension_key,raw_score,criterion_snapshot,json_array_length(evidence_ids) citations FROM dimension_scores WHERE screening_run_id=?").all(run.id) as Array<{ criterion_key: string; dimension_key: string; raw_score: number | null; criterion_snapshot: string; citations: number }>)
         : [];
-      const spikes = runScores
+      // Legacy results keep their historical decision. Do not promote one in
+      // the current queue if its supporting scores were sparse or disputed.
+      const scoredCoverage = !run || offline ? null : snapshot.scoredCoverage ?? Math.round(runScores.reduce((sum, row) =>
+        sum + (row.raw_score !== null && row.citations ? read<{weightBps?:number}>(row.criterion_snapshot,{}).weightBps ?? 0 : 0), 0)) / 100;
+      const review = snapshot.reviewContext;
+      const hold = !offline && deal.fundFit !== "fail" && run && (
+        openConflicts ? `${openConflicts} 项证据冲突尚未解决，请先核对原文` :
+        incompleteModules ? `${incompleteModules} 个模块未完成，请补跑后复核` :
+        review?.disputed ? "初筛中出现相互矛盾的证据，请核对后重新评分" :
+        review?.openConflicts ? "评分时存在证据冲突，请按核实后的材料重新评分" : null
+      );
+      const thin = scoredCoverage != null && deal.fundFit !== "fail" &&
+        (scoredCoverage < MIN_COVERAGE_FOR_REJECT || (scoredCoverage < MIN_COVERAGE_FOR_PROCEED && (deal.screeningScore ?? 0) >= MIN_SCORE_FOR_PROCEED));
+      const suggestedResult = mandateStale ? "watch_requires_review" as const : offline ? "watch" as const :
+        hold ? "watch_requires_review" as const : thin ? ((scoredCoverage ?? 0) < MIN_COVERAGE_FOR_REJECT ? "watch" as const : "watch_requires_review" as const) :
+        deal.suggestedResult;
+      const suggestionReason = mandateStale ? "基金规则或拟投金额已更新，需重新核对" :
+        offline ? "离线规则只核对材料。投资结论需接入模型重跑或由人工评估。" :
+        hold || (thin ? `有证据支持的评分仅覆盖 ${scoredCoverage}% 的权重，请补充材料后重评` :
+          explainSuggestion({ suggestedResult, fundFit: deal.fundFit, screeningScore: deal.screeningScore,
+            scoredCoverage, criticalRiskCount: risks, decisionRule: snapshot.decisionRule ?? "v1" }));
+      // Preserve the historical calculation for replay. A single cited score
+      // must not put a company at the top or bottom of the live ranking.
+      const withhold = mandateStale || !!hold || thin;
+      const currentRatings = !withhold && !offline ? runScores.filter(s=>s.citations > 0) : [];
+      const spikes = currentRatings
         .filter((s) => s.raw_score === 4)
         .map((s) => ({ criterionKey: s.criterion_key, dimensionKey: s.dimension_key, label: read<{ label?: string }>(s.criterion_snapshot, {}).label ?? s.criterion_key }));
-      const dealBreakers = runScores
+      const dealBreakers = currentRatings
         .filter((s) => s.raw_score === 0)
         .map((s) => ({ criterionKey: s.criterion_key, dimensionKey: s.dimension_key, label: read<{ label?: string }>(s.criterion_snapshot, {}).label ?? s.criterion_key }));
-      const isOutlierSpike = spikes.length >= 2 && dealBreakers.length === 0 && openConflicts === 0;
+      const isOutlierSpike = !mandateStale && !hold && !thin && !risks && deal.fundFit !== "fail" && spikes.length >= 2 && dealBreakers.length === 0;
       const attention = [!run ? "尚未完成筛选" : null, unknownCount ? `${unknownCount} 项评分 Unknown` : null, incompleteModules ? `${incompleteModules} 个模块未完成` : null, openConflicts ? `${openConflicts} 项当前证据冲突` : null, deal.evidenceCoverage != null && deal.evidenceCoverage < 65 ? "证据覆盖不足 65%" : null, mandateStale ? "基金匹配待更新" : deal.fundFit === "fail" ? "Fund Fit 不匹配" : null, latest && latest.status !== "completed" ? `最近运行：${latest.status}` : null].filter((item): item is string => item !== null);
       if (risks) attention.push(`${risks} 项已记录关键风险`);
-      if (staleCitations) attention.push(`${staleCitations} 条评分引用失效或权限已变更`);
-      return { ...deal, ...(mandateStale ? { fundFit: "unknown" as const, suggestedResult: "watch_requires_review" as const }
-        : offline ? { suggestedResult: "watch" as const } : {}), mandateStale, latestRunId: run?.id ?? null, model: run?.model ?? null, unknownCount, incompleteModules, openConflicts, spikes, dealBreakers, isOutlierSpike, attention, redFlags, suggestionReason };
+      return { ...deal, ...(mandateStale ? { fundFit: "unknown" as const } : {}), ...(withhold ? {screeningScore:null} : {}), suggestedResult, scoredCoverage, mandateStale, latestRunId: run?.id ?? null, model: run?.model ?? null, unknownCount, incompleteModules, openConflicts, spikes, dealBreakers, isOutlierSpike, attention, redFlags, suggestionReason };
     });
   }
 

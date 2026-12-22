@@ -181,7 +181,18 @@ function approvedValuationNotes(draft: ValuationDraftDto, zh: boolean): string[]
 
 export function memoSections(dd: DdWorkflowDto | null | undefined, draft: ValuationDraftDto | null | undefined,
   decision: DealDecisionPayloadDto | null | undefined, zh: boolean): MemoSection[] {
+  const review = (dd?.decisionChecks ?? []).flatMap(c => {
+    const request = dd?.requests.find(r=>r.itemKey===c.itemKey);
+    if (request?.status === "not_applicable" || request?.status === "verified") return [];
+    const page = c.locationType === "page", para = c.locationType === "paragraph";
+    const loc = zh ? (page ? "第 " + c.locationValue + " 页" : para ? "第 " + c.locationValue + " 段" : c.locationValue)
+      : (page ? "p." : para ? "¶" : "") + c.locationValue;
+    const label = c.materialTitle.replace(/[\r\n\[\]<>]/g," ");
+    return [[zh ? c.titleZh : c.titleEn, zh ? c.whyZh : c.whyEn,
+      zh ? c.askZh : c.askEn, label + " · " + loc].join(" ")];
+  });
   return [
+    { heading: zh ? "影响判断的披露与追问 · 待核实" : "Disclosures to verify before a decision", lines:review },
     { heading: zh ? "报价敏感性 · 待核对" : "Ask sensitivity · for review", lines: draft ? ratioNotes(draft, zh) : [] },
     { heading: zh ? "带入上会的估值情景" : "Confirmed valuation scenario", lines: draft ? approvedValuationNotes(draft, zh) : [] },
     { heading: zh ? "资金用途、里程碑和退出选项" : "Use of funds, milestones and exits", lines: dd ? savedPlan(dd, zh) : [] },

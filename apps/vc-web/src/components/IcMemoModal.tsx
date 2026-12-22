@@ -160,9 +160,14 @@ function renderMarkdownMemo(locale: Locale, view: ReturnType<typeof memoEvidence
     `| ${zh ? "风险闸门" : "IC status"} | **${gateText}**${ddWorkflow ? ` · ${zh ? "上会完整性" : "IC readiness"} ${ddWorkflow.icReadiness.completeCount}/9` : ""} |`,
     !run || hold ? `| ${zh ? "有效原文片段" : "Active excerpts"} | ${data.evidence.filter(e => !e.disabledAt && !e.publicLead).length} |` : isOfflineHeuristic
       ? `| ${zh ? "引用覆盖率" : "Citation coverage"} | ${Math.round(deal.evidenceCoverage ?? 0)}% |`
-      : deal.screeningScore != null && Math.abs(rank - deal.screeningScore) < 0.05
+      : deal.screeningScore == null
+      ? `| ${zh ? "暂缓评级 · 引用覆盖率" : "Rating on hold · Citation coverage"} | ${Math.round(deal.evidenceCoverage ?? 0)}% |`
+      : Math.abs(rank - deal.screeningScore) < 0.05
       ? `| ${zh ? "初筛分 / 覆盖率" : "Score / Coverage"} | **${rank.toFixed(1)}** / ${Math.round(deal.evidenceCoverage ?? 0)}% |`
       : `| ${zh ? "排序分 / 原始分 / 覆盖率" : "Rank / Raw / Coverage"} | **${rank.toFixed(1)}** / ${deal.screeningScore?.toFixed(1) ?? "—"} / ${Math.round(deal.evidenceCoverage ?? 0)}% |`,
+    ...(!isOfflineHeuristic && deal.scoredCoverage != null ? [
+      `| ${zh ? "可评分权重" : "Scored weight"} | ${Math.round(deal.scoredCoverage)}% |`
+    ] : []),
     `| ${zh ? "基金匹配 / 规则版本" : "Mandate fit / criteria"} | ${fitLabel(dealFitValue, zh, isOfflineHeuristic)} / ${run ? `${run.rubricStage} v${run.rubricVersion}` : (zh ? "仅抽取与核对" : "Source review only")} |`,
     `| ${zh ? "生成时间" : "Generated"} | ${reviewTime(new Date().toISOString(), zh)} |`,
     "",

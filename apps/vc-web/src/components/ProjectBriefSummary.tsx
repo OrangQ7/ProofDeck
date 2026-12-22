@@ -56,6 +56,7 @@ export function ProjectBriefSummary({
   locale,
   verdict,
   onOpenDd,
+  onRequestCheck,
   onOpenValuation,
   onOpenMetric,
   onInspect,
@@ -69,6 +70,7 @@ export function ProjectBriefSummary({
   onOpenDd: (requestKey?: string) => void;
   onOpenValuation?: () => void;
   onInspect?: (evidenceId: string) => void;
+  onRequestCheck?: (check:NonNullable<DdWorkflowDto["decisionChecks"]>[number]) => Promise<string>;
   onOpenMetric?: (metricKey: string) => void;
 }) {
   const zh = locale === "zh";
@@ -79,7 +81,11 @@ export function ProjectBriefSummary({
   const excluded = !outOfEarlyScope && data.deal.fundFit === "fail";
   const displayVerdict = excluded ? (zh ? "不符合基金硬性条件" : "Mandate exclusion")
     : checkOnly ? (zh ? "材料核对" : "Evidence review") : verdict;
-  const { items, more } = rankBriefPriorities(workflow, zh, 3, outOfEarlyScope);
+  const [expanded, setExpanded] = useState(false);
+  const [adding, setAdding] = useState<string>();
+  const [feedback, setFeedback] = useState("");
+  useEffect(() => { setExpanded(false); setFeedback(""); }, [data.deal.id]);
+  const { items, more } = rankBriefPriorities(workflow, zh, expanded ? Infinity : 3, outOfEarlyScope);
   const gate = workflow?.riskGate;
   const blocked = gate?.gate === "blocked";
   const pendingHistorical = (workflow?.risks ?? []).filter((r) => !r.excludedFromGate && r.residualRating === "critical" && r.falsePositiveEligible);
@@ -89,7 +95,7 @@ export function ProjectBriefSummary({
     ? (pendingHistorical.length > 0 && pendingHistorical.length === (gate?.openCritical ?? 0) ? "warn" : "danger")
     : gate?.gate === "conditional"
       ? "warn"
-      : gate?.gate === "clear"
+      : topItem?.check ? "warn" : gate?.gate === "clear"
         ? "ok"
         : "neutral";
 
@@ -104,7 +110,7 @@ export function ProjectBriefSummary({
         : gate.gate === "conditional"
           ? (zh ? `${gate.openSignificant} 项重大风险待核实` : `${gate.openSignificant} significant risk(s) pending review`)
           : items.length
-            ? (zh ? `${displayVerdict}，优先核实「${topItem?.title}」` : `Next step · ${topItem?.title}`)
+            ? topItem?.check ? topItem.title : (zh ? `${displayVerdict}，优先核实「${topItem?.title}」` : `Next step · ${topItem?.title}`)
             : (zh ? "当前风险登记中没有阻断项" : "No blockers in the current risk register");
 
   const heroSub = excluded
@@ -113,11 +119,11 @@ export function ProjectBriefSummary({
       ? (zh ? "逐项核实严重风险并更新风险登记。全部阻断项解除后，再复核上会条件。" : "Review each critical risk and update the register. Recheck IC readiness after all blockers are cleared.")
       : !gate
         ? (zh ? "请在尽调页核对风险登记和补件进度。" : "Review the risk register and document requests in diligence.")
-        : items.length
+        : topItem?.check ? topItem.why : items.length
           ? (zh ? "先核实最可能影响判断的问题，再决定是否推进上会。" : "Resolve the open questions before presenting to the investment committee.")
           : (zh ? "请核对证据来源、未决风险及上会材料的完整性。" : "Review evidence, outstanding risks and the completeness of the IC materials.");
 
-  const ctaLabel = blocked
+  const ctaLabel = topItem?.check ? (zh ? "查看原文" : "Check source") : blocked
     ? (pendingHistorical.length > 0 && pendingHistorical.length === (gate?.openCritical ?? 0)
       ? (zh ? "去复核该疑点" : "Review data flag")
       : (zh ? "处理阻断风险" : "Resolve blockers"))
@@ -408,12 +414,16 @@ export function ProjectBriefSummary({
               <strong style={{ fontSize: 13.5, fontWeight: 700, color: "var(--ink-primary)" }}>
                 {showScore ? (zh ? `评级 ${tier}` : `Tier ${tier}`)
                   : offline ? (zh ? "规则提取" : "Rule-based extraction")
-                  : checkOnly ? (zh ? "仅抽取与核对" : "Extract and check only") : (zh ? "待初筛" : "Pending")}
+                  : checkOnly ? (zh ? "仅抽取与核对" : "Extract and check only")
+                  : data.deal.scoredCoverage != null ? (zh ? "暂缓评级，待复核" : "Rating on hold")
+                  : (zh ? "待初筛" : "Pending")}
               </strong>
               <span className="bento-subtile-sub tabular">
                 {zh
                   ? `引用覆盖 ${data.deal.evidenceCoverage != null ? `${Math.round(data.deal.evidenceCoverage)}%` : "—"}`
                   : `${data.deal.evidenceCoverage != null ? `${Math.round(data.deal.evidenceCoverage)}%` : "—"} cited`}
+                {!checkOnly && data.deal.scoredCoverage != null &&
+                  (zh ? ` · 可评分权重 ${Math.round(data.deal.scoredCoverage)}%` : ` · ${Math.round(data.deal.scoredCoverage)}% scored`)}
               </span>
             </div>
           </div>}
@@ -422,7 +432,8 @@ export function ProjectBriefSummary({
             type="button"
             className="btn-primary"
             style={{ padding: "10px 18px" }}
-            onClick={() => nextMetric?.evidenceId ? onInspect?.(nextMetric.evidenceId) : onOpenDd(blocked ? undefined : items[0]?.requestKey)}
+            onClick={() => topItem?.check ? onInspect?.(topItem.check.evidenceId)
+              : nextMetric?.evidenceId ? onInspect?.(nextMetric.evidenceId) : onOpenDd(blocked ? undefined : items[0]?.requestKey)}
           >
             {nextMetric ? (zh ? "核对原文" : "Check source") : ctaLabel}
             <ArrowRight size={14} />
@@ -437,13 +448,14 @@ export function ProjectBriefSummary({
             <h2 className="bento-title">{zh ? "待解决的关键问题" : "Open questions"}</h2>
             <span className="bento-meta">{zh ? "按对投委结论的影响优先级排序" : "Ranked by potential impact on the investment call"}</span>
           </div>
-          {more > 0 ? (
-            <button type="button" className="brief-row-action" onClick={() => onOpenDd()}>
-              {zh ? `查看全部 ${items.length + more} 项` : `View all ${items.length + more}`}
+          {more > 0 || expanded ? (
+            <button type="button" className="brief-row-action" aria-expanded={expanded} onClick={() => setExpanded(v=>!v)}>
+              {expanded ? (zh ? "收起" : "Show less") : zh ? `查看全部 ${items.length + more} 项` : `View all ${items.length + more}`}
             </button>
           ) : null}
         </div>
 
+        {feedback && <p className="muted-copy" role="status">{feedback}</p>}
         {!workflow ? (
           <p className="muted-copy">{zh ? "正在汇总尽调信号…" : "Loading diligence signals…"}</p>
         ) : items.length ? (
@@ -456,15 +468,37 @@ export function ProjectBriefSummary({
                     {item.blocking ? <span className="brief-priority-tag">P0</span> : null}
                     <span>{item.title}</span>
                   </div>
-                  <div className="muted-copy" style={{ fontSize: 12.5, lineHeight: 1.5, paddingLeft: 14 }}>{item.why}</div>
+                  {item.check ? (
+                    <button type="button" className="check-source" onClick={()=>onInspect?.(item.check!.evidenceId)}>
+                      <span>{item.check.materialTitle} · {item.check.locationType==="page" ? "p." : item.check.locationType==="paragraph" ? "¶" : ""}{item.check.locationValue} ↗</span>
+                      <q>{item.check.quote}</q>
+                    </button>
+                  ) : null}
+                  {(!item.check || item!==topItem || excluded) && <div className="muted-copy" style={{ fontSize: 12.5, lineHeight: 1.5, paddingLeft: 14 }}>{item.why}</div>}
                   <div style={{ fontSize: 11.5, color: "var(--ink-muted)", paddingLeft: 14 }}>
-                    {zh ? "下一步缺口：" : "Next step · "}{item.missing}
+                    {item.check && !item.requestKey ? (zh ? "建议追问 · " : "Ask · ") : (zh ? "下一步 · " : "Next step · ")}{item.missing}
                   </div>
+                  {item.check && (onRequestCheck || item.requestKey) && (
+                    <button type="button" className="brief-row-action check-request" disabled={!!adding}
+                      onClick={async () => {
+                        if (item.requestKey) return onOpenDd(item.requestKey);
+                        if (!item.check || adding || !onRequestCheck) return;
+                        setAdding(item.id); setFeedback("");
+                        try {
+                          await onRequestCheck(item.check);
+                          setFeedback(zh ? "已加入补件清单，尚未向公司发送。" : "Added to document requests. Nothing was sent.");
+                        } catch {
+                          setFeedback(zh ? "无法确认补件状态，请刷新后核对原文与清单。" : "Refresh to verify the source and request list.");
+                        } finally { setAdding(undefined); }
+                      }}>
+                      {item.requestKey ? (zh ? "查看补件进度" : "View request") : adding===item.id ? "…" : (zh ? "加入补件清单" : "Add to requests")}
+                    </button>
+                  )}
                 </div>
                 <button
                   type="button"
                   className="bento-circle-btn"
-                  onClick={() => onOpenDd(item.requestKey)}
+                  onClick={() => item.check ? onInspect?.(item.check.evidenceId) : onOpenDd(item.requestKey)}
                   title={item.where}
                   aria-label={item.where}
                 >

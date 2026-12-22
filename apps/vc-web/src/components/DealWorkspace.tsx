@@ -727,9 +727,13 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
               </>
             )}
             <div>
-              <span>{locale === "zh" ? "覆盖率" : "Coverage"}</span>
+              <span>{locale === "zh" ? "引用覆盖率" : "Citation coverage"}</span>
               <strong className="tabular">{deal.evidenceCoverage === null ? "—" : `${Math.round(deal.evidenceCoverage)}%`}</strong>
             </div>
+            {!evidenceOnly && deal.scoredCoverage != null && <div>
+              <span>{zh ? "可评分权重" : "Scored weight"}</span>
+              <strong className="tabular">{Math.round(deal.scoredCoverage)}%</strong>
+            </div>}
             <div>
               <span>{locale === "zh" ? "基金匹配" : "Fit"}</span>
               <strong className={deal.fundFit === "fail" ? "is-neg" : ""}>
@@ -844,6 +848,12 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
           locale={locale}
           verdict={verdictLabel}
           onOpenDd={(requestKey) => { setFocusDrlQuery(requestKey ?? null); setTab("dd"); }}
+          onRequestCheck={!inDemo && !webTrial ? async check => {
+            const item = await vcApi.ddAddRequest(dealId, { line:check.line, reviewKey:check.itemKey,
+              title:zh ? check.askZh : check.askEn });
+            await load();
+            return item.itemKey;
+          } : undefined}
           onOpenValuation={() => setTab("valuation")}
           onInspect={setDrawerEvidenceId}
           onOpenMetric={(metricKey) => {

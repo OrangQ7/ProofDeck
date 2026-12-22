@@ -37,13 +37,13 @@ function fingerprint(names){
   };
   const code = sha(JSON.stringify(files));
   return {
-    format:1, release:'RC9', id:'RC9-'+code.slice(0,12), sourceSHA256:code,
+    format:1, release:'RC10', id:'RC10-'+code.slice(0,12), sourceSHA256:code,
     baseline:{repository:'OrangQ7/ProofDeck',commit:'fcc71d42e6b884e1f1836f6098bdaa7856ebe22d',
       tree:'dd1a4e746a4a1e8710c10cbe9dcca7be1be9ab5c',phase9:'06cdf372db04d9ab9987f7b92983dbe1302d9fb9',
       rc1:'b0b2d33be34108eca567a94d6ae2d29c72e40590',rc2:'c6ab36b1bbe2778558cfbff023f6354ae46c904c',
       rc3:'89b8a545acb874498a20d2e82d27e3993241e617',rc4:'2e12ae9059da5836283123a1181322af441cbc26',
       rc5Tree:'07dc0e0d9c172b6308be268fa6e7821e9dd2b124',rc6:'a52db6b51bed92a5081e368faac7d6c918db075ebb84f2aed684837d1b368e28',
-      rc8:'e16c48ba3909d439bbafc9adef359de445aab353'},
+      rc8:'e16c48ba3909d439bbafc9adef359de445aab353',rc9:'ea80b0a4e8df08c4644b16230436da83acdfc95e'},
     packageLock:files['package-lock.json'], testedRuntime:{node:'v24.14.1',npm:'11.11.0',platform:'win32',arch:'x64'},
     schema:json('apps/gateway/drizzle/meta/_journal.json').entries.at(-1).tag,
     model:extract('openai-model',/const VC_OPENAI_MODEL = "([^"]+)"/),
