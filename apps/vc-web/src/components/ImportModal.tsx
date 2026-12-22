@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { geoLabel, stageLabel } from "../text";
 import { getActor } from "../actor";
-import { tickets, vcApi, type DashboardDeal, type ProfilePreview } from "../api";
+import { ApiRequestError, tickets, vcApi, type DashboardDeal, type ProfilePreview } from "../api";
 import { t, type Locale } from "../i18n";
 import { companyKey, importMaterials, type ImportResult } from "../material-import";
 import { STAGE_LATER, STAGE_UNCONFIRMED, TEMPLATE_STAGES, outsideEarlyTemplate } from "../stage-scope";
@@ -12,13 +12,14 @@ import { STAGE_LATER, STAGE_UNCONFIRMED, TEMPLATE_STAGES, outsideEarlyTemplate }
 interface ImportModalProps {
   locale: Locale;
   files: File[];
+  revision?: string;
   deals: DashboardDeal[];
   preview: ProfilePreview | null;
   onClose: () => void;
   onCreated: (dealId: string, result?: ImportResult) => Promise<void>;
 }
 
-export function ImportModal({ locale, files, deals, preview, onClose, onCreated }: ImportModalProps) {
+export function ImportModal({ locale, files, deals, preview, revision = preview?.reviewRevision, onClose, onCreated }: ImportModalProps) {
   const file = files[0];
   const zh = locale === "zh";
   const [name, setName] = useState(preview?.name ?? (file ? file.name.replace(/\.[^.]+$/, "").split(/[_\-—–|（(]/)[0].trim() : ""));
@@ -82,13 +83,15 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
     setBusy(true);
     setError(null);
     try {
-      if(files.some(f=>tickets.has(f))){
-        const rt=await vcApi.runtimeConfig()
-        if(rt.revision!==preview?.reviewRevision || !rt.hasApiKey){
+      if (file && (revision || files.some(f => tickets.has(f)))) {
+        const rt = await vcApi.runtimeConfig();
+        const reviewed = !!preview?.reviewRevision && files.every(f => tickets.has(f));
+        if (!revision || revision !== rt.revision || (reviewed ? !rt.hasApiKey : rt.provider !== "local")) {
           setError(zh?"配置已更改，请取消并重新读取。":"Settings changed. Cancel and read again.");return
         }
       }
       const dealId = existing?.id ?? (await vcApi.createCompany({
+        revision,
         ...(companyId ? { existingCompanyId: companyId } : {}),
         name: name.trim(),
         stage,
@@ -99,10 +102,11 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
         actor: getActor(zh),
       })).dealId;
       const screen = !existing && autoScreen && !outsideEarlyTemplate({ stage, sector: matches[0]?.sector ?? sector, roundName });
-      const result = file ? await importMaterials(vcApi, dealId, files, screen, setPosition) : undefined;
+      const result = file ? await importMaterials(vcApi, dealId, files, screen, setPosition, undefined, revision) : undefined;
       await onCreated(dealId, result);
       onClose();
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.code === "stale_config") { setError(error.message); return; }
       setError(zh ? "无法确认归档结果，请刷新项目库核对后再试。" : "Could not confirm the result. Refresh the deal list before retrying.");
     } finally {
       setBusy(false);
@@ -209,7 +213,9 @@ export function ImportModal({ locale, files, deals, preview, onClose, onCreated 
                   checked={autoScreen}
                   onChange={(e) => setAutoScreen(e.target.checked)}
                 />
-                {t(locale, "autoRunLabel")}{preview?.reviewRevision&&(zh?"（将另行发送证据并计费）":" (extra requests and charges)")}
+                {preview?.reviewRevision
+                  ? t(locale, "autoRunLabel") + (zh ? "（将另行发送证据并计费）" : " (extra requests and charges)")
+                  : (zh ? "上传后运行离线核对，不调用模型" : "Run offline checks after upload without calling AI")}
               </label>
             ) : null}
 

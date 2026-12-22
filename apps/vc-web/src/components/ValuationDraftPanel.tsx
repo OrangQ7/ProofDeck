@@ -24,6 +24,8 @@ const row = { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } 
 
 // Draft notices are currently returned as Chinese text by the service.
 const DRAFT_NOTICES_EN: Record<string, string> = {
+  "ARR 与同月 MRR 年化值口径待核实，请核对原文": "Check the reported ARR against annualized MRR for the same month",
+  "ARR 金额、期间或币种待核实": "Verify the ARR amount, period and currency",
   "ARR 有冲突：先到「尽调」对账，再回来复算": "Reconcile the conflicting ARR figures under Conflicts & requests first",
   "缺 ARR": "Enter ARR",
   "ARR 没写币种，请人工确认": "Confirm the currency for ARR",

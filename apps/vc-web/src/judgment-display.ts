@@ -53,6 +53,8 @@ export function humanizeRiskText(raw: string, zh: boolean): string {
       if (detail[2] === "核对合同与订阅明细，区分经常性订阅和一次性实施服务。一次性费用不计入 ARR。")
         return values + ". Reconcile contracts with active subscriptions and exclude one-off implementation fees from ARR.";
     }
+    if (text === "风险依据已变更，待复核") return "Risk sources changed, review required";
+    if (text === "原文或材料权限已变更，请核对当前依据。") return "Source text or permissions changed. Check current records.";
     if (text === "本轮资金不足以覆盖到下一个里程碑") return "Insufficient funding to reach the next milestone";
     if (text === "融资后跑道偏紧") return "Limited cash runway after the round";
     const runwayThreshold = /^融资后跑道低于 (12|18) 个月参考线$/.exec(text);
@@ -144,6 +146,13 @@ export function noteSummary(note: JudgmentNoteDto | null, zh: boolean): string {
   return `${state} · ${note.finding} · ${icImpactLabel(note.icImpact, zh)} · ${priceImpactLabel(note.priceImpact, zh)}${next} — ${author} ${time}`;
 }
 
+/** A closed source is a historical risk until the designated reviewer acts. */
+export function reviewRiskTitle(risk: DdWorkflowDto["risks"][number], zh: boolean): string {
+  const title = humanizeRiskText(risk.title, zh);
+  if (!risk.falsePositiveEligible || risk.excludedFromGate) return title;
+  return zh ? `历史疑点待复核 · ${title}` : `Closed source conflict pending review · ${title}`;
+}
+
 /** Gate line plus the named blockers, shared by the IC preview, Markdown and print. */
 export function gateSummary(workflow: DdWorkflowDto | null, zh: boolean): { line: string; blockers: string[] } {
   if (!workflow) return { line: zh ? "风险闸门：未加载" : "Risk gate: not loaded", blockers: [] };
@@ -152,7 +161,7 @@ export function gateSummary(workflow: DdWorkflowDto | null, zh: boolean): { line
     ? (zh ? `风险闸门：阻断（${g.openCritical} 项未缓释严重风险）` : `Risk gate: blocked (${g.openCritical} critical)`)
     : g.gate === "conditional" ? (zh ? "风险闸门：有条件" : "Risk gate: conditional") : (zh ? "风险闸门：通过" : "No blockers on record");
   const blockers = [
-    ...workflow.risks.filter((r) => !r.excludedFromGate && r.residualRating === "critical").map((r) => humanizeRiskText(r.title, zh)),
+    ...workflow.risks.filter((r) => !r.excludedFromGate && r.residualRating === "critical").map((r) => reviewRiskTitle(r, zh)),
     ...(workflow.unregisteredConflicts ?? []).map((c) => `${zh ? "未登记冲突：" : "Unregistered conflict: "}${metricLabel(c.metricKey, zh)}${zh ? `（${c.periodLabel}）` : ` (${c.periodLabel})`}${c.values?.length ? ` ${comparedFigures(c.values, zh)}` : ""}`),
   ];
   return { line, blockers };

@@ -54,7 +54,11 @@ function termPattern(term: string): RegExp {
   }
   return pattern;
 }
-function hits(text: string, terms: readonly string[]): number { return terms.reduce((count, term) => count + (termPattern(term).test(text) ? 1 : 0), 0); }
+function hits(text: string, terms: RegExp[]): number {
+  let count = 0;
+  for (const term of terms) if (term.test(text)) count++;
+  return count;
+}
 export function criterionSuffix(criterionKey: string): string { return criterionKey.slice(criterionKey.indexOf(".") + 1); }
 
 function criterionTerms(criterion: VcRubricCriterion): string[] {
@@ -62,17 +66,52 @@ function criterionTerms(criterion: VcRubricCriterion): string[] {
   return [...(CRITERION_TERMS[criterionSuffix(criterion.criterionKey)] ?? []), ...fromEvidenceSpec];
 }
 
-export function routeEvidenceToDimension<T extends RoutableEvidence>(evidence: readonly T[], dimensionKey: string, criteria: readonly VcRubricCriterion[], limit = DEFAULT_EVIDENCE_PER_DIMENSION): Array<RoutedEvidence<T>> {
-  const dimensionTerms = DIMENSION_TERMS[dimensionKey] ?? [];
-  const perCriterion = criteria.map((criterion) => ({ key: criterion.criterionKey, terms: criterionTerms(criterion) }));
-  const routed = evidence.map((item, index) => {
+export function routeEvidenceToDimension<T extends RoutableEvidence>(evidence: Iterable<T>, dimensionKey: string, criteria: readonly VcRubricCriterion[], limit = DEFAULT_EVIDENCE_PER_DIMENSION): Array<RoutedEvidence<T>> {
+  return routeEvidenceToDimensions(evidence, new Map([[dimensionKey,criteria]]), limit).get(dimensionKey)!;
+}
+
+// Each dimension maintains its own bounded, stable shortlist. A document
+// iterator is consumed exactly once, even for an eight-dimensional rubric.
+export function routeEvidenceToDimensions<T extends RoutableEvidence>(
+  evidence: Iterable<T>, dimensions: ReadonlyMap<string, readonly VcRubricCriterion[]>,
+  limit = DEFAULT_EVIDENCE_PER_DIMENSION,
+): Map<string, RoutedEvidence<T>[]> {
+  const routers = Array.from(dimensions, ([key, criteria]) => makeRouter<T>(key, criteria, limit));
+  let index = 0;
+  for (const item of evidence) {
     const text = `${item.quotedText}\n${item.materialTitle}`;
-    const claimBoost = item.claimDimensionKeys.includes(dimensionKey) ? CLAIM_DIMENSION_BOOST : 0;
-    const criterionHits = perCriterion.map((criterion) => ({ key: criterion.key, count: hits(item.quotedText, criterion.terms) }));
-    const relevance = hits(text, dimensionTerms) + criterionHits.reduce((sum, criterion) => sum + criterion.count, 0) + claimBoost;
-    const specific = criterionHits.filter((criterion) => criterion.count > 0).map((criterion) => criterion.key);
-    // Dimension-level relevance without a specific criterion hit makes the item eligible for every criterion of that dimension.
-    return { item, index, relevance, relevantCriterionKeys: specific.length ? specific : perCriterion.map((criterion) => criterion.key) };
-  }).filter((entry) => entry.relevance > 0);
-  return routed.sort((left, right) => right.relevance - left.relevance || left.index - right.index).slice(0, limit).map(({ item, relevance, relevantCriterionKeys }) => ({ item, relevance, relevantCriterionKeys }));
+    for (const router of routers) router.add(item, text, index);
+    index++;
+  }
+  return new Map(routers.map(router => [router.key, router.finish()]));
+}
+
+function makeRouter<T extends RoutableEvidence>(dimensionKey:string, criteria:readonly VcRubricCriterion[], limit:number) {
+  const dimensionTerms = (DIMENSION_TERMS[dimensionKey] ?? []).map(termPattern);
+  const perCriterion = criteria.map(criterion => ({key:criterion.criterionKey, terms:criterionTerms(criterion).map(termPattern)}));
+  const allKeys = perCriterion.map(c=>c.key);
+  // Keep at most one small page of candidates and the leading matches. The
+  // original input index resolves ties consistently across page boundaries.
+  const routed: Array<RoutedEvidence<T> & {index:number}> = [];
+  const trim = () => {
+    routed.sort((left,right) => right.relevance-left.relevance || left.index-right.index);
+    if (routed.length > limit) routed.length = limit;
+  };
+  function add(item:T, text:string, index:number) {
+    let relevance = hits(text, dimensionTerms) + (item.claimDimensionKeys.includes(dimensionKey) ? CLAIM_DIMENSION_BOOST : 0);
+    const specific:string[] = [];
+    for (const {key,terms} of perCriterion) {
+      const count = hits(item.quotedText, terms);
+      if (count) specific.push(key);
+      relevance += count;
+    }
+    if (relevance > 0) {
+      routed.push({item,index,relevance,relevantCriterionKeys:specific.length ? specific : allKeys});
+      if (routed.length >= limit + 256) trim();
+    }
+  }
+  return {key:dimensionKey, add, finish() {
+    trim();
+    return routed.map(({item,relevance,relevantCriterionKeys})=>({item,relevance,relevantCriterionKeys:[...relevantCriterionKeys]}));
+  }};
 }

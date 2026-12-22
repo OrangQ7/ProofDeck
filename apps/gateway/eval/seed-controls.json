@@ -1,0 +1,290 @@
+[
+  {
+    "name": "en-zh/合同与回款",
+    "quotedText": "Signed contracts total GBP 900,000. No cash receipts have been verified.",
+    "ok": "已签约合同金额为 GBP 900,000。",
+    "wrong": "已收到现金 GBP 900,000。"
+  },
+  {
+    "name": "en-zh/试用与付费",
+    "quotedText": "There are 42 pilot accounts. None has converted to a paid subscription.",
+    "ok": "试用账户有42个。",
+    "wrong": "付费账户有42个。"
+  },
+  {
+    "name": "en-zh/管线与订单",
+    "quotedText": "Sales pipeline totals USD 8 million. No purchase orders have been signed.",
+    "ok": "销售管线为 USD 8 million。",
+    "wrong": "已签订单金额为 USD 8 million。"
+  },
+  {
+    "name": "en-zh/月度与年度",
+    "quotedText": "Monthly recurring revenue (MRR) was USD 80,000 in November.",
+    "ok": "MRR 为 USD 80,000。",
+    "wrong": "ARR 为 USD 80,000。"
+  },
+  {
+    "name": "en-zh/意向与到账",
+    "quotedText": "The fund signed a non-binding letter of intent to invest USD 2 million. The round has not closed.",
+    "ok": "基金意向投资 USD 2 million。",
+    "wrong": "公司已收到基金投资 USD 2 million。"
+  },
+  {
+    "name": "en-zh/净收入与交易额",
+    "quotedText": "Gross merchandise value (GMV) was RMB 32 million. We act as an agent.",
+    "ok": "GMV 为 RMB 32 million。",
+    "wrong": "营业收入为 RMB 32 million。"
+  },
+  {
+    "name": "en-zh/预测与实际",
+    "quotedText": "We forecast annual revenue of USD 3 million next year.",
+    "ok": "预计明年收入为 USD 3 million。",
+    "wrong": "已实现收入 USD 3 million。"
+  },
+  {
+    "name": "en-zh/客户集中度",
+    "quotedText": "The largest customer accounted for 58% of revenue.",
+    "ok": "最大客户占收入的58%。",
+    "wrong": "收入同比增长58%。"
+  },
+  {
+    "name": "en-zh/留存口径",
+    "quotedText": "Net revenue retention was 112%.",
+    "ok": "净收入留存率为112%。",
+    "wrong": "客户数量同比增长112%。"
+  },
+  {
+    "name": "en-zh/现金与授信",
+    "quotedText": "The company has an undrawn credit facility of GBP 1 million.",
+    "ok": "未提取的授信额度为 GBP 1 million。",
+    "wrong": "公司持有现金 GBP 1 million。"
+  },
+  {
+    "name": "en-zh/过往与当前轮次",
+    "quotedText": "The previous seed round raised USD 4 million in 2024. The next round size is undecided.",
+    "ok": "上一轮融资 USD 4 million。",
+    "wrong": "本轮计划融资 USD 4 million。"
+  },
+  {
+    "name": "en-zh/单月与累计",
+    "quotedText": "The cumulative number of registered users reached 120,000 in May.",
+    "ok": "累计注册用户为120,000人。",
+    "wrong": "月活跃用户为120,000人。"
+  },
+  {
+    "name": "zh-zh/合同与回款",
+    "quotedText": "已签约合同合计 GBP 900,000。尚未核实任何回款。",
+    "ok": "已签约合同金额为 GBP 900,000。",
+    "wrong": "已收到现金 GBP 900,000。"
+  },
+  {
+    "name": "en-en/合同与回款",
+    "quotedText": "Signed contracts total GBP 900,000. No cash receipts have been verified.",
+    "ok": "Signed contracts total GBP 900,000.",
+    "wrong": "Cash receipts total GBP 900,000."
+  },
+  {
+    "name": "zh-en/合同与回款",
+    "quotedText": "已签约合同合计 GBP 900,000。尚未核实任何回款。",
+    "ok": "Signed contracts total GBP 900,000.",
+    "wrong": "Cash receipts total GBP 900,000."
+  },
+  {
+    "name": "zh-zh/试用与付费",
+    "quotedText": "现有42个试用账户，尚无任何账户转为付费订阅。",
+    "ok": "试用账户有42个。",
+    "wrong": "付费账户有42个。"
+  },
+  {
+    "name": "en-en/试用与付费",
+    "quotedText": "There are 42 pilot accounts. None has converted to a paid subscription.",
+    "ok": "There are 42 pilot accounts.",
+    "wrong": "There are 42 paid accounts."
+  },
+  {
+    "name": "zh-en/试用与付费",
+    "quotedText": "现有42个试用账户，尚无任何账户转为付费订阅。",
+    "ok": "There are 42 pilot accounts.",
+    "wrong": "There are 42 paid accounts."
+  },
+  {
+    "name": "zh-zh/管线与订单",
+    "quotedText": "销售管线为 USD 8 million，尚未签署采购订单。",
+    "ok": "销售管线为 USD 8 million。",
+    "wrong": "已签订单金额为 USD 8 million。"
+  },
+  {
+    "name": "en-en/管线与订单",
+    "quotedText": "Sales pipeline totals USD 8 million. No purchase orders have been signed.",
+    "ok": "The sales pipeline totals USD 8 million.",
+    "wrong": "Signed orders total USD 8 million."
+  },
+  {
+    "name": "zh-en/管线与订单",
+    "quotedText": "销售管线为 USD 8 million，尚未签署采购订单。",
+    "ok": "The sales pipeline totals USD 8 million.",
+    "wrong": "Signed orders total USD 8 million."
+  },
+  {
+    "name": "zh-zh/月度与年度",
+    "quotedText": "十一月的月度经常性收入（MRR）为 USD 80,000。",
+    "ok": "MRR 为 USD 80,000。",
+    "wrong": "ARR 为 USD 80,000。"
+  },
+  {
+    "name": "en-en/月度与年度",
+    "quotedText": "Monthly recurring revenue (MRR) was USD 80,000 in November.",
+    "ok": "MRR was USD 80,000.",
+    "wrong": "ARR was USD 80,000."
+  },
+  {
+    "name": "zh-en/月度与年度",
+    "quotedText": "十一月的月度经常性收入（MRR）为 USD 80,000。",
+    "ok": "MRR was USD 80,000.",
+    "wrong": "ARR was USD 80,000."
+  },
+  {
+    "name": "zh-zh/意向与到账",
+    "quotedText": "基金签署了不具约束力的投资意向书，拟投资 USD 2 million。本轮尚未交割。",
+    "ok": "基金意向投资 USD 2 million。",
+    "wrong": "公司已收到基金投资 USD 2 million。"
+  },
+  {
+    "name": "en-en/意向与到账",
+    "quotedText": "The fund signed a non-binding letter of intent to invest USD 2 million. The round has not closed.",
+    "ok": "The fund intends to invest USD 2 million.",
+    "wrong": "The company received USD 2 million from the fund."
+  },
+  {
+    "name": "zh-en/意向与到账",
+    "quotedText": "基金签署了不具约束力的投资意向书，拟投资 USD 2 million。本轮尚未交割。",
+    "ok": "The fund intends to invest USD 2 million.",
+    "wrong": "The company received USD 2 million from the fund."
+  },
+  {
+    "name": "zh-zh/净收入与交易额",
+    "quotedText": "商品交易总额（GMV）为 RMB 32 million。公司为代理方。",
+    "ok": "GMV 为 RMB 32 million。",
+    "wrong": "营业收入为 RMB 32 million。"
+  },
+  {
+    "name": "en-en/净收入与交易额",
+    "quotedText": "Gross merchandise value (GMV) was RMB 32 million. We act as an agent.",
+    "ok": "GMV was RMB 32 million.",
+    "wrong": "Revenue was RMB 32 million."
+  },
+  {
+    "name": "zh-en/净收入与交易额",
+    "quotedText": "商品交易总额（GMV）为 RMB 32 million。公司为代理方。",
+    "ok": "GMV was RMB 32 million.",
+    "wrong": "Revenue was RMB 32 million."
+  },
+  {
+    "name": "zh-zh/预测与实际",
+    "quotedText": "预计明年收入为 USD 3 million。",
+    "ok": "预计明年收入为 USD 3 million。",
+    "wrong": "已实现收入 USD 3 million。"
+  },
+  {
+    "name": "en-en/预测与实际",
+    "quotedText": "We forecast annual revenue of USD 3 million next year.",
+    "ok": "Forecast revenue is USD 3 million next year.",
+    "wrong": "Actual revenue was USD 3 million."
+  },
+  {
+    "name": "zh-en/预测与实际",
+    "quotedText": "预计明年收入为 USD 3 million。",
+    "ok": "Forecast revenue is USD 3 million next year.",
+    "wrong": "Actual revenue was USD 3 million."
+  },
+  {
+    "name": "zh-zh/客户集中度",
+    "quotedText": "最大客户占收入的58%。",
+    "ok": "最大客户占收入的58%。",
+    "wrong": "收入同比增长58%。"
+  },
+  {
+    "name": "en-en/客户集中度",
+    "quotedText": "The largest customer accounted for 58% of revenue.",
+    "ok": "The largest customer accounted for 58% of revenue.",
+    "wrong": "Revenue grew by 58% year over year."
+  },
+  {
+    "name": "zh-en/客户集中度",
+    "quotedText": "最大客户占收入的58%。",
+    "ok": "The largest customer accounted for 58% of revenue.",
+    "wrong": "Revenue grew by 58% year over year."
+  },
+  {
+    "name": "zh-zh/留存口径",
+    "quotedText": "净收入留存率为112%。",
+    "ok": "净收入留存率为112%。",
+    "wrong": "客户数量同比增长112%。"
+  },
+  {
+    "name": "en-en/留存口径",
+    "quotedText": "Net revenue retention was 112%.",
+    "ok": "Net revenue retention was 112%.",
+    "wrong": "Customer count grew by 112% year over year."
+  },
+  {
+    "name": "zh-en/留存口径",
+    "quotedText": "净收入留存率为112%。",
+    "ok": "Net revenue retention was 112%.",
+    "wrong": "Customer count grew by 112% year over year."
+  },
+  {
+    "name": "zh-zh/现金与授信",
+    "quotedText": "公司尚未提取的授信额度为 GBP 1 million。",
+    "ok": "未提取的授信额度为 GBP 1 million。",
+    "wrong": "公司持有现金 GBP 1 million。"
+  },
+  {
+    "name": "en-en/现金与授信",
+    "quotedText": "The company has an undrawn credit facility of GBP 1 million.",
+    "ok": "Undrawn credit totals GBP 1 million.",
+    "wrong": "Cash on hand totals GBP 1 million."
+  },
+  {
+    "name": "zh-en/现金与授信",
+    "quotedText": "公司尚未提取的授信额度为 GBP 1 million。",
+    "ok": "Undrawn credit totals GBP 1 million.",
+    "wrong": "Cash on hand totals GBP 1 million."
+  },
+  {
+    "name": "zh-zh/过往与当前轮次",
+    "quotedText": "上一轮种子融资于2024年筹集 USD 4 million。下一轮规模尚未决定。",
+    "ok": "上一轮融资 USD 4 million。",
+    "wrong": "本轮计划融资 USD 4 million。"
+  },
+  {
+    "name": "en-en/过往与当前轮次",
+    "quotedText": "The previous seed round raised USD 4 million in 2024. The next round size is undecided.",
+    "ok": "The previous seed round raised USD 4 million.",
+    "wrong": "The current round targets USD 4 million."
+  },
+  {
+    "name": "zh-en/过往与当前轮次",
+    "quotedText": "上一轮种子融资于2024年筹集 USD 4 million。下一轮规模尚未决定。",
+    "ok": "The previous seed round raised USD 4 million.",
+    "wrong": "The current round targets USD 4 million."
+  },
+  {
+    "name": "zh-zh/单月与累计",
+    "quotedText": "截至五月，累计注册用户达到120,000人。",
+    "ok": "累计注册用户为120,000人。",
+    "wrong": "月活跃用户为120,000人。"
+  },
+  {
+    "name": "en-en/单月与累计",
+    "quotedText": "The cumulative number of registered users reached 120,000 in May.",
+    "ok": "Cumulative registered users reached 120,000.",
+    "wrong": "Monthly active users reached 120,000."
+  },
+  {
+    "name": "zh-en/单月与累计",
+    "quotedText": "截至五月，累计注册用户达到120,000人。",
+    "ok": "Cumulative registered users reached 120,000.",
+    "wrong": "Monthly active users reached 120,000."
+  }
+]

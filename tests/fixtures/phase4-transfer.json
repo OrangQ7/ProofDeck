@@ -1,0 +1,417 @@
+[
+  {
+    "name": "Ashwick Ceramics",
+    "mode": "challenge",
+    "texts": [
+      "The kiln supplier bills for gas by volume and offers no price cap.",
+      "Tile distributors can reopen wholesale prices only at contract renewal."
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "A gas price rise could squeeze tile margins because fuel costs reset before distributor prices do.",
+        "verify": "Compare kiln gas invoices with the effective dates on distributor price schedules.",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "The squeeze could be brief if the distributors taking most of the tile volume are close to renewal.",
+        "verify": "Weight each contract renewal date by shipped cases and inspect the new price sheets for gas surcharges.",
+        "cited": [
+          1
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "The response ties the duration of the cost exposure to the sales mix and renewal dates."
+  },
+  {
+    "name": "林桥冷运",
+    "mode": "thesis",
+    "texts": [
+      "公司在生鲜货物签收后确认冷链运费收入。",
+      "商超客户在月末核对签收单后进入付款审批流程。"
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "签收时确认的运费收入已经全额回款，这笔现金可以直接支付返程油费，减少短期借款。",
+        "verify": "将签收单逐笔匹配银行入账流水和加油卡充值记录。",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "若返程油费需要提前预付，运费到账日必须早于加油卡充值日才能免去垫资。",
+        "verify": "核对车队加油卡充值日期与商超付款凭证上的到账日期。",
+        "cited": [
+          1
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "若付款审批跨过返程发车日，车队仍需借款垫付油费，利息支出就难以下降。",
+        "verify": "抽取跨月运单，对照付款审批日志与车队短贷提款记录。",
+        "cited": [
+          1
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "签收只触发收入确认，商超仍需对账和审批，不能据此认定现金已到账。"
+  },
+  {
+    "name": "Cloverbank Hire",
+    "mode": "thesis",
+    "texts": [
+      "Orchard customers rent pruning rigs by the day during the winter cut.",
+      "The depot pays a seasonal lease for each rig even when it sits idle.",
+      "A mobile mechanic can now service rigs at the orchard."
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "Orchard repairs could turn depot downtime into billable rental days and spread the seasonal lease over more work.",
+        "verify": "Match repair tickets to rental invoices and rig lease schedules for the winter cut.",
+        "cited": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "Recovered days add margin only if growers still need the rigs while the pruning window is open.",
+        "verify": "Compare return-to-service dates with pending grower bookings and actual dispatch slips.",
+        "cited": [
+          0,
+          2
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "If mechanic travel costs absorb the extra rental fees, faster repairs will leave the depot with no margin gain.",
+        "verify": "Deduct mileage claims and technician payroll from incremental rental invoices on serviced rigs.",
+        "cited": [
+          0,
+          2
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "Rental days and field service costs provide a direct way to test the proposed margin gain."
+  },
+  {
+    "name": "晓川影像",
+    "mode": "challenge",
+    "texts": [
+      "医院正在放射科试用阅片软件，试用期间免收授权费。",
+      "采购部门将在试用结束后评估报价，再决定是否签约。"
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "放射科试用占用实施人员工时，医院若迟迟不签约，前期服务成本就难以收回。",
+        "verify": "按医院匹配实施工时表、试用起止日期和授权费发票。",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "试用医院均已构成正式采购订单，合同约定的授权费足以覆盖实施人员的工资。",
+        "verify": "调取医院盖章的采购合同，将授权费条款与实施人员工资表核对。",
+        "cited": [
+          0,
+          1
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "采购部门尚未决定是否签约，免费试用无法证明存在有约束力的订单及相应费用。"
+  },
+  {
+    "name": "云梭洗涤",
+    "mode": "thesis",
+    "texts": [
+      "酒店布草按洗涤重量计费，收送服务包含在报价内。",
+      "新签酒店集中在现有收送线路沿途。",
+      "司机按班次计薪，超时另付加班费。"
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "沿途酒店若能共用现有班次，新增布草重量可摊薄每公斤收送人工成本。",
+        "verify": "将线路称重单、司机排班表和工资明细按班次匹配。",
+        "cited": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "现有车辆需要有剩余装载空间，否则额外班次会吃掉线路集中的成本优势。",
+        "verify": "对照车辆核定载重、各站装卸记录和临时派车单。",
+        "cited": [
+          1,
+          2
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "若酒店交接耗时推高加班费，使每公斤人工成本反而上升，沿途增单就没有带来预期节省。",
+        "verify": "比较新酒店接入前后的司机打卡记录、加班工资与线路称重单。",
+        "cited": [
+          0,
+          1,
+          2
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "判断取决于班次容量和交接耗时，可用实际运量与工资记录检验。"
+  },
+  {
+    "name": "Gable Press",
+    "mode": "challenge",
+    "texts": [
+      "Readers can register for the local news bulletin without entering payment details.",
+      "The publisher sells a separate paid membership for access to its planning archive."
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "The free bulletin could raise email costs without generating enough archive memberships to fund delivery.",
+        "verify": "Match newsletter delivery invoices to archive subscription receipts by signup cohort.",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "Every registered reader pays for archive access, so the full registration list generates membership fees to offset email costs.",
+        "verify": "Join reader signup records to settled membership charges and compare the proceeds with email bills.",
+        "cited": [
+          0,
+          1
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "Free registration supplies no evidence that every reader bought a separate archive membership."
+  },
+  {
+    "name": "Harbour Thread",
+    "mode": "thesis",
+    "texts": [
+      "The uniform studio stores garment patterns for returning hospitality clients.",
+      "Customers can download their patterns in a standard file format."
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "The stored patterns lock clients into the studio for repeat orders, giving it a durable competitive moat and room to raise sewing fees.",
+        "verify": "Review repeat orders after sewing fee increases and ask departing buyers for rival quotes.",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "For a fee premium to stick, transferring the patterns to another studio would need to cost more than buyers save on sewing.",
+        "verify": "Compare rival setup quotes for imported patterns with the price gap on repeat uniform orders.",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "If rival studios can cut from downloaded files without setup charges, buyers can switch to cheaper sewing bids.",
+        "verify": "Inspect competing production invoices for pattern setup charges and match them to exported files.",
+        "cited": [
+          1
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "Storing portable patterns does not establish costly switching or lasting pricing power."
+  },
+  {
+    "name": "南枝茶饮",
+    "mode": "challenge",
+    "texts": [
+      "鲜果供应商按周更新报价，门店菜单价格按季调整。",
+      "加盟店可在总部批准的配方范围内换用应季水果。"
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "鲜果涨价时，门店在菜单调价前可能无法向顾客转嫁成本，单杯毛利会承压。",
+        "verify": "把每周采购发票与门店菜单生效日期及单杯配方用量对齐。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "若畅销饮品能换用低价应季水果且出汁率接近，门店可在菜单调价前压低单杯原料成本。",
+        "verify": "核对总部批准的替换配方，按实测出汁率和采购单价重算畅销饮品的单杯成本。",
+        "cited": [
+          0,
+          1
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "回应说明了换料如何缓解毛利压力，也明确了需要验证的出汁率和适用范围。"
+  },
+  {
+    "name": "岚港货运",
+    "mode": "challenge",
+    "texts": [
+      "货代向船公司预付舱位费，出口商在货物到港后结算。",
+      "近期港口拥堵延长了部分航线的在途时间。"
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "港口拥堵推迟出口商结算，预付舱位费被占用更久，可能推高货代的借款利息。",
+        "verify": "按航线对照舱位付款日、实际到港日、客户回款日和贷款计息单。",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "管理团队经验丰富，应该能妥善应对回款变慢带来的融资压力。",
+        "verify": "调取拥堵航线的客户回款流水和同期银行借款利息清单。",
+        "cited": [
+          0,
+          1
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "回应没有说明团队能通过什么具体措施缩短垫资时间或减轻利息负担。"
+  },
+  {
+    "name": "Birchline Storage",
+    "mode": "thesis",
+    "texts": [
+      "The warehouse charges merchants by occupied pallet space each month.",
+      "The landlord collects fixed rent throughout the lease term.",
+      "Returns from apparel merchants need manual inspection before shelving."
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "Filling vacant racks with apparel returns could add storage fees while warehouse rent stays fixed.",
+        "verify": "Compare monthly pallet invoices against rack occupancy logs and the signed rent schedule.",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "The storage fees need to cover inspection labour before extra occupancy can lift operating profit.",
+        "verify": "Look into this further with the team.",
+        "cited": [
+          0,
+          2
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "If apparel pallets leave quickly but require long inspections, the labour bill could exceed the storage fees.",
+        "verify": "Match pallet arrival and departure scans to inspection timesheets and invoiced storage charges.",
+        "cited": [
+          0,
+          2
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "The condition offers no record or test for comparing inspection labour with fees."
+  },
+  {
+    "name": "Westfield Dental",
+    "mode": "challenge",
+    "texts": [
+      "The dental group pays its hygienists for scheduled shifts even when patients cancel.",
+      "Reception staff can now offer cancelled slots to patients on a standby list."
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "Late cancellations could erode clinic margins because hygienist wages continue even when visits go unbilled.",
+        "verify": "Match cancellation timestamps with shift payroll and billed visits by clinic.",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "Standby patients could restore fees within paid shifts if they attend and leave their original slots available for other bookings.",
+        "verify": "Trace standby offers to completed visits and check whether the vacated appointments were also filled and billed.",
+        "cited": [
+          0,
+          1
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "Completed visits and replacement bookings distinguish additional fees from visits moved forward."
+  },
+  {
+    "name": "澄溪纸品",
+    "mode": "thesis",
+    "texts": [
+      "纸箱厂按合格成品重量向客户计价。",
+      "边角料可在厂内回浆后替代外购纸浆。",
+      "回浆设备按实际耗电量计收电费。"
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "若边角料回浆能减少外购纸浆用量，每吨合格纸箱的原料成本有望下降。",
+        "verify": "按生产批次比对回浆投料单、外购纸浆领料单与成品过磅记录。",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "回浆节约的纸浆采购支出必须高于新增电费，才能改善每吨成品的毛利。",
+        "verify": "用采购发票和回浆设备电表读数核算每吨成品节省的净成本。",
+        "cited": [
+          1,
+          2
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "若回浆导致纸箱强度不达标，废品增加可能抵消纸浆节省，使合格成品单位成本反升。",
+        "verify": "按回浆掺用比例分组，对照抗压检测报告、报废单及合格品成本表。",
+        "cited": [
+          0,
+          1
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "判断区分了原料节省与实际毛利改善，并考虑了能耗和合格率。"
+  }
+]

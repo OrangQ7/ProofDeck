@@ -5,7 +5,7 @@ import { webTrial,inDemo } from "./case-mode";
 import { TrialNotice } from "./components/WebStart";
 import { initialLocale } from "./case-mode";
 import { DemoLink, DemoChoice, useDemoChoice } from "./components/DemoCase";
-import { BarChart3, BookMarked, Briefcase, GitCompare, Globe, Inbox, Keyboard, Layers, Plus, Search, Settings, Upload, User } from "lucide-react";
+import { BarChart3, BookMarked, Briefcase, GitCompare, Globe, Inbox, Keyboard, Layers, Menu, Plus, Search, Settings, Upload, User, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useActor } from "./actor";
@@ -15,8 +15,9 @@ import { PipelineMeeting } from "./components/PipelineMeeting";
 import { ChannelIntakeModal } from "./components/ChannelIntakeModal";
 import { CommandPalette } from "./components/CommandPalette";
 import { DealCompareView } from "./components/DealCompareView";
+import { BatchScreening } from "./components/BatchScreening";
 import { DealTriageTable, type SortField } from "./components/DealTriageTable";
-import { DealWorkspace } from "./components/DealWorkspace";
+import { DealWorkspace } from "./components/ProjectView";
 import { FundSettingsPanel } from "./components/FundSettingsPanel";
 import { FundPortfolioSimPanel } from "./components/FundPortfolioSimPanel";
 import { confirmPdfVisionIfNeeded } from "./privacy";
@@ -61,6 +62,7 @@ export function App() {
   const [deals, setDeals] = useState<DashboardDeal[]>([]);
   const [selectedDealId, setSelectedDealId] = useState<string | null>(initial.dealId);
   const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [screeningBatch, setScreeningBatch] = useState<DashboardDeal[] | null>(null);
   const [comparing, setComparing] = useState(false);
   const [filter, setFilter] = useState<VerdictFilter>("all");
   const [query, setQuery] = useState("");
@@ -77,10 +79,12 @@ export function App() {
     if (receipt && receipt.dealId !== selectedDealId) setReceipt(null);
   }, [receipt, selectedDealId]);
   const [batch,setBatch]=useState<{files:File[];rt:RuntimeConfigDto}|null>(null)
-  const [importModal, setImportModal] = useState<{ files: File[]; preview: ProfilePreview | null } | null>(null);
+  const [importModal, setImportModal] = useState<{ files: File[]; preview: ProfilePreview | null; revision?: string } | null>(null);
   const [meeting, showMeeting] = useState(false);
   const [intakeOpen, setIntakeOpen] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
+  useEffect(() => { setNavOpen(false); }, [section, selectedDealId]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [initialDealTab, setInitialDealTab] = useState<"brief" | "evidence" | "dd" | "ic" | "valuation" | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -93,7 +97,7 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (document.querySelector(".import-panel")) return;
+      if (document.querySelector(".import-panel, .batch-screening")) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setShortcutsOpen(false);
@@ -136,7 +140,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (document.querySelector(".import-panel")) return;
+      if (document.querySelector(".import-panel, .batch-screening")) return;
       if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
@@ -174,17 +178,21 @@ export function App() {
     const file = files[0];
     setReadingDeck(true);
     try {
+      let revision: string | undefined;
       if(!webTrial&&!inDemo){
         const rt=await vcApi.runtimeConfig()
+        if (!rt.revision) throw Error("missing_revision");
+        revision = rt.revision;
         if(rt.hasApiKey&&rt.provider!=="local"){
           if(files.length>40){setImportIssue(zh?"请每批选择不超过 40 份材料。":"Select up to 40 files per batch.");return}
           setBatch({rt,files});return
         }
       }
       if (!(await confirmPdfVisionIfNeeded(files, locale))) return;
-      const preview = await vcApi.previewProfile(file);
-      setImportModal({ files, preview: sanitizePreview(preview, file.name) });
+      const preview = await vcApi.previewProfile(file, revision);
+      setImportModal({ files, preview: sanitizePreview(preview, file.name), revision });
     } catch (err) {
+      if (err instanceof ApiRequestError && err.code === "stale_config") { setImportIssue(err.message); return; }
       if (err instanceof ApiRequestError && err.kind === "demo") {
         const demo = new URLSearchParams({ lang: locale });
         if (err.demoCase) demo.set("case", err.demoCase);
@@ -241,7 +249,7 @@ export function App() {
       <a href="#main-content" className="skip-link">
         {locale === "zh" ? "跳至主内容" : "Skip to content"}
       </a>
-      <aside className="rail">
+      <aside className="rail" data-deal-nav={selectedDeal && !webTrial && !inDemo ? (navOpen ? "open" : "closed") : undefined}>
         <div className="rail-brand" translate="no">
           <span className="rail-mark" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 20V5h10a5 5 0 010 10H9M9 9v11"/><path d="M13 10l2 2 5-6" stroke="#76eed0"/></svg></span>
           <span>{t(locale, "brand")}</span>
@@ -260,7 +268,14 @@ export function App() {
           <kbd className="kbd-pill">Ctrl K</kbd>
         </button>
 
-        <SlidingVerticalNav activeKey={section} className="rail-nav" ariaLabel="Primary">
+        {selectedDeal && !webTrial && !inDemo && (
+          <button type="button" className="rail-menu-toggle" aria-expanded={navOpen}
+            onClick={() => setNavOpen(value => !value)}>
+            {navOpen ? <X size={17} /> : <Menu size={17} />}
+            {locale === "zh" ? "菜单" : "Menu"}
+          </button>
+        )}
+        <SlidingVerticalNav activeKey={section} className="rail-nav" ariaLabel={locale === "zh" ? "主导航" : "Primary"}>
           <button
             type="button"
             data-active={section === "deals" ? "true" : undefined}
@@ -651,10 +666,16 @@ export function App() {
                     ? `已选 ${compareIds.length} 家公司（最多 4 家）`
                     : `${compareIds.length} deal(s) selected (max 4)`}
                 </span>
-                <div style={{ display: "flex", gap: 8 }}>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button type="button" className="btn-secondary" onClick={() => setCompareIds([])}>
                     {locale === "zh" ? "清空" : "Clear"}
                   </button>
+                  {!inDemo && compareIds.length >= 2 && (
+                    <button type="button" className="btn-secondary" disabled={!!error || readingDeck}
+                      onClick={() => setScreeningBatch(compareIds.flatMap(id => deals.filter(d => d.id === id)))}>
+                      {locale === "zh" ? "批量初筛" : "Batch screening"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-primary"
@@ -687,6 +708,8 @@ export function App() {
         )}
       </main>
 
+      {screeningBatch && <BatchScreening deals={screeningBatch} zh={locale==="zh"}
+        onClose={() => setScreeningBatch(null)} onFinished={loadDeals} />}
       {meeting && <PipelineMeeting deals={visibleDeals} zh={locale==="zh"} onClose={()=>showMeeting(false)} />}
       {intakeOpen ? (
         <ChannelIntakeModal onReview={files=>{setIntakeOpen(false);void handleDeckFiles(files)}}
@@ -714,6 +737,7 @@ export function App() {
           files={importModal.files}
           deals={deals}
           preview={importModal.preview}
+          revision={importModal.revision}
           onClose={() => setImportModal(null)}
           onCreated={async (dealId, result) => {
             await loadDeals();

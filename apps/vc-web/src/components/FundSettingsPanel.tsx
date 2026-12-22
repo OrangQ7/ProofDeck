@@ -2,12 +2,13 @@ import { webTrial } from "../case-mode";
 import { CheckCircle2, Cpu, KeyRound, Layers, Save, Sliders } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { vcApi, type FundSettingsDto, type RubricVersionDto, type RuntimeConfigDto } from "../api";
+import { OPENAI_MODEL, vcApi, type FundSettingsDto, type RubricVersionDto, type RuntimeConfigDto } from "../api";
 import type { Locale } from "../i18n";
 import { dimensionLabel } from "./DimensionRadar";
 import { criterionLabel, evidenceNeedLabel } from "../text";
 
 type SettingsTab = "runtime" | "mandate" | "rubric";
+const modelId = (config: RuntimeConfigDto) => config.provider === "openai" ? OPENAI_MODEL : config.model;
 
 const csvList = (value: string) => value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
 
@@ -57,11 +58,19 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
         revision:runtime.revision, provider: runtime.provider,
         ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
         baseUrl: runtime.baseUrl,
-        model: runtime.model,
+        model: modelId(runtime),
         pdfVisionMode: runtime.pdfVisionMode,
       });
-      setRuntime(saved); window.dispatchEvent(new Event("pd-runtime"));
       setApiKeyInput("");
+      window.dispatchEvent(new Event("pd-runtime"));
+      if (runtime.provider === "openai" && (saved.provider !== "openai" || !saved.hasApiKey || saved.model !== OPENAI_MODEL)) {
+        setRuntime({ ...runtime, hasApiKey: false, revision: saved.revision });
+        setMsg(locale === "zh"
+          ? `服务端未确认启用 ${OPENAI_MODEL}，请检查模型与密钥。`
+          : `The server did not confirm ${OPENAI_MODEL}. Check the model and key.`);
+        return;
+      }
+      setRuntime(saved);
       setMsg(locale === "zh" ? `已应用（尚未验证连接） ${saved.model}（PDF 多模态：${saved.pdfVisionMode}）。` : `Applied, connection untested · ${saved.model}.`);
     } catch (err) {
       setMsg(err instanceof Error ? err.message : String(err));
@@ -217,7 +226,7 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
                     ...runtime,
                     provider,
                     hasApiKey:false,pdfVisionMode:"off",baseUrl: provider === "openai" ? "https://api.openai.com/v1" : provider === "anthropic" ? "https://api.anthropic.com" : "",
-                    model: provider === "openai" ? "gpt-6.1-terra" : provider === "anthropic" ? "claude-sonnet-4-6" : "local-evidence-constrained-v1",
+                    model: provider === "openai" ? OPENAI_MODEL : provider === "anthropic" ? "claude-sonnet-4-6" : "local-evidence-constrained-v1",
                   });
                 }}
               >
@@ -228,17 +237,25 @@ export function FundSettingsPanel({ locale }: { locale: Locale }) {
             </div>
 
             <div className="form-field">
-              <label>{locale === "zh" ? "模型 ID" : "Model ID"}</label>
+              <label htmlFor="runtime-model">{locale === "zh" ? "模型 ID" : "Model ID"}
+                {runtime.provider === "openai" && (locale === "zh" ? "（固定）" : " (fixed)")}
+              </label>
               <input
-                value={runtime.model}
+                id="runtime-model"
+                value={modelId(runtime)}
                 spellCheck={false}
                 autoComplete="off"
                 translate="no"
-                onChange={(e) => setRuntime({ ...runtime, model: e.target.value })}
-                placeholder="gpt-6.1-terra / gpt-6.2-sol / claude-sonnet-4-6"
+                readOnly={runtime.provider === "openai"}
+                onChange={runtime.provider === "anthropic" ? (e) => setRuntime({ ...runtime, model: e.target.value }) : undefined}
+                placeholder={runtime.provider === "anthropic" ? "claude-sonnet-4-6" : undefined}
                 disabled={runtime.provider === "local"}
               />
+              {runtime.provider === "openai" && runtime.model !== OPENAI_MODEL && (
+                <small role="status">{locale === "zh" ? "检测到旧配置，保存后应用此模型。" : "An older setting is active. Save to apply this model."}</small>
+              )}
             </div>
+
 
             {runtime.provider !== "local" ? (
               <>

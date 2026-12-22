@@ -5,17 +5,24 @@ import { ArrowRight, EyeOff, FileUp, Globe, RotateCcw } from "lucide-react";
 import { ukDemo } from "../case-mode";
 import { vcApi } from "../api";
 import type { Locale } from "../i18n";
-import { DealWorkspace } from "./DealWorkspace";
+import { DealWorkspace } from "./ProjectView";
 
-declare const __PD_OFFLINE__:string
-declare const __PD_CN__:string
-const cnOffline=typeof __PD_CN__==="string"?__PD_CN__:""
-const ukOffline=typeof __PD_OFFLINE__==="string"?__PD_OFFLINE__:""
 export function OfflineCase({cn,close}:{cn:boolean;close:()=>void}){
   const ref=useRef<HTMLDialogElement>(null)
   useEffect(()=>{ref.current?.showModal()},[])
-  const html=cn?cnOffline:ukOffline
+  const [loaded,setLoaded]=useState<{cn:boolean;html:string}|null>(null)
+  const [retry,tryAgain]=useState(0)
+  useEffect(()=>{
+    let current=true
+    setLoaded(null)
+    const asset=cn ? import("../offline-cn") : import("../offline-uk")
+    asset.then(module=>{if(current)setLoaded({cn,html:module.default})})
+      .catch(()=>{if(current)setLoaded({cn,html:""})})
+    return ()=>{current=false}
+  },[cn,retry])
+  const html=loaded?.cn===cn?loaded.html:null
   const save=()=>{
+    if (!html) return
     const url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"}))
     const a=document.createElement("a")
     a.href=url;a.download=cn?"ProofDeck-CN-Offline.html":"ProofDeck-Demo.html";a.click()
@@ -23,9 +30,12 @@ export function OfflineCase({cn,close}:{cn:boolean;close:()=>void}){
   }
   return <dialog className="pd-backup" ref={ref} aria-label={cn?"中文离线案例":"Offline UK case"} onClose={close}>
     <div><span>{cn?"独立离线案例 · 保存到本机后可随时双击打开":"Offline case · Download to reopen anytime"}</span>
-      <button type="button" onClick={save}>{cn?"保存离线演示":"Save offline demo"}</button>
+      <button type="button" disabled={!html} onClick={save}>{cn?"保存离线演示":"Save offline demo"}</button>
       <button type="button" onClick={()=>ref.current?.close()}>{cn?"关闭演示":"Close demo"}</button></div>
-    <iframe title={cn?"ProofDeck · 澄川云服":"ProofDeck · UK"} sandbox="allow-scripts allow-downloads allow-popups allow-modals" srcDoc={html}/>
+    {html===null ? <p role="status">{cn?"正在读取案例…":"Loading demo…"}</p> : !html ?
+      <p role="alert">{cn?"请从安装目录直接打开 ProofDeck-CN-Offline.html。":"Open ProofDeck-Demo.html in the application folder."}
+        <button type="button" onClick={()=>tryAgain(n=>n+1)}>{cn?"重试":"Retry"}</button></p> :
+      <iframe title={cn?"ProofDeck · 澄川云服":"ProofDeck · UK"} sandbox="allow-scripts allow-downloads allow-popups allow-modals" srcDoc={html}/> }
   </dialog>
 }
 export function DemoLink({zh,small=false}:{zh:boolean;small?:boolean}){

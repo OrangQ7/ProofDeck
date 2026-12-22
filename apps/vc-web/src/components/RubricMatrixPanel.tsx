@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, FileText, Info, Sparkles } from "lucide-react";
+import { AlertCircle, CheckCircle2, FileText } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import type { EvidenceItem, WorkspaceCriterion, WorkspaceRun } from "../api";
@@ -24,8 +24,6 @@ interface RubricMatrixPanelProps {
   run: WorkspaceRun;
   evidenceMap: Map<string, EvidenceItem>;
   onOpenEvidence: (id: string) => void;
-  onRunScreening?: () => void;
-  busy?: boolean;
 }
 
 function dedupeCitations(
@@ -53,8 +51,6 @@ export function RubricMatrixPanel({
   run,
   evidenceMap,
   onOpenEvidence,
-  onRunScreening,
-  busy = false,
 }: RubricMatrixPanelProps) {
   const zh = locale === "zh";
   const [filter, setFilter] = useState<MatrixFilter>("all");
@@ -67,10 +63,7 @@ export function RubricMatrixPanel({
     const low = scored.filter((c) => (c.rawScore ?? 0) <= 1);
     const unknown = run.criteria.filter((c) => c.rawScore === null);
     const verified = scored.filter((c) => c.verified);
-    const isOffline =
-      Boolean(run.model?.startsWith("local-")) ||
-      run.criteria.some((c) => /^Offline heuristic/i.test(c.rationale ?? ""));
-    return { total, scored: scored.length, strong: strong.length, mid: mid.length, low: low.length, unknown: unknown.length, verified: verified.length, isOffline };
+    return { total, scored: scored.length, strong: strong.length, mid: mid.length, low: low.length, unknown: unknown.length, verified: verified.length };
   }, [run]);
 
   const dimGroups = useMemo(() => {
@@ -173,29 +166,6 @@ export function RubricMatrixPanel({
             </span>
           </div>
         </div>
-
-        {/* Single contextual banner for offline rule runs */}
-        {stats.isOffline ? (
-          <div className="rubric-offline-notice">
-            <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-              <Info size={16} style={{ color: "var(--navy-700, #14306B)", marginTop: 2, flexShrink: 0 }} />
-              <div>
-                <strong>{zh ? "当前为离线规则初筛" : "Offline Rule-Based Screening"}</strong>
-                <p>
-                  {zh
-                    ? "系统已自动从商业计划书中匹配各维度原文出处，有证据的条目暂按中性 2/4 计分。在「基金设置」接入大模型后，点击重跑即可获得深度投研评语与区分度评分。"
-                    : "Evidence citations were routed automatically and scored neutral 2/4. Configure an LLM in Fund Settings and re-run for full analytical scoring."}
-                </p>
-              </div>
-            </div>
-            {onRunScreening ? (
-              <button type="button" className="btn-secondary" disabled={busy} onClick={onRunScreening} style={{ flexShrink: 0 }}>
-                <Sparkles size={13} />
-                {zh ? "重新初筛" : "Re-run"}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
       </section>
 
       {/* 2-Column Bento Dimension Grid */}
@@ -248,7 +218,7 @@ export function RubricMatrixPanel({
                             {item.weightBps != null ? (
                               <span className="rubric-crit-weight tabular">{(item.weightBps / 100).toFixed(1)}%</span>
                             ) : null}
-                            {item.confidence != null && !stats.isOffline ? (
+                            {item.confidence != null ? (
                               <span className="rubric-crit-conf tabular">
                                 {zh ? `置信度 ${Math.round(item.confidence * 100)}%` : `${Math.round(item.confidence * 100)}% conf`}
                               </span>

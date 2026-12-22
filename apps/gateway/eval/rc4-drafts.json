@@ -1,0 +1,1382 @@
+[
+  {
+    "key": "CrowdStrike-ask",
+    "mode": "ask",
+    "name": "CrowdStrike",
+    "originalPrompt": "c0ada3a19170b4966bc36fbbdb25ac04fe1f812804e547341b6df28d421bfd58",
+    "refs": {
+      "E30": "1b948e0b6335c89df371348fc53ce1cce9f09e85041829ecd077eabd32245088",
+      "E670": "18f96dcfea21b81f6f8495869ae3c834ec60dd596b87300b3deb9d41fa1a4f5e",
+      "E10": "5074296259f64839e8a9bcfb347423f2d0ce4525a41aaf5a531d0670035ea2d0",
+      "E31": "3529ba7a0e9ef6e78913e3013a959fcc4b84ad769f69e1764d9dbcb9176a8504",
+      "E5": "518a2692a76afce943fd0fcfd011f6256c6b3437d64b513bd8beb98515314a2c",
+      "E691": "4310609e70cba3d3a65452e7b3bb6a1f78d9f6006d91dcd7274c29e17aaa0a45"
+    },
+    "findings": [
+      {
+        "kind": "answer",
+        "analysis": "发行人披露，截至 October 31, 2026，期末 ARR 为 $6.26 billion，同比增长 27%。该数反映计量日的订阅合同年化价值，不能用来确认客户数量。",
+        "verify": "核对同期 ARR 变动表，确认期初余额与本季净增如何衔接到期末余额。",
+        "sources": [
+          {
+            "ref": "E30",
+            "whole": true
+          },
+          {
+            "ref": "E670",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "answer",
+        "analysis": "发行人披露本季度 net new ARR 为 $419.2 million，同比增长 58%。摘要的 $419 million 是四舍五入后的表述。这是季度净增金额。",
+        "verify": "核对上年同季度的 net new ARR 原值及两期口径，验证同比。",
+        "sources": [
+          {
+            "ref": "E10",
+            "whole": true
+          },
+          {
+            "ref": "E30",
+            "whole": true
+          },
+          {
+            "ref": "E31",
+            "whole": true
+          },
+          {
+            "ref": "E5",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "gap",
+        "analysis": "摘录只给出模块采用率的客户分母定义，无法确认期末订阅客户总数或本季度净新增客户数。",
+        "verify": "查阅同季度的客户运营指标表或投资者补充材料，核对期末客户总数、净新增客户数和 Falcon Go 的纳入范围。",
+        "sources": [
+          {
+            "ref": "E691",
+            "quote": "divided by the total number of subscription customers (excluding Falcon Go customers)."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "CrowdStrike-challenge",
+    "mode": "challenge",
+    "name": "CrowdStrike",
+    "originalPrompt": "9486512d82003af6fbb3e463639b19ef2e9a07e7ff202ff9de6c50aab4d34468",
+    "refs": {
+      "E34": "240110695ccf6f877c4da972f8e6c8737f572d7edd83063050fefae5e6607902",
+      "E35": "7fe05e52a2ee1fc807ee61496f437a3126434c469b08ea36d3c40e825ea8c32d",
+      "E511": "f40a47309e2f924146ec89390b4a7969c6010a436164b057a7f2217318c007fe",
+      "E518": "9aa695301b405e9d25352a90d3ad1359b32cc6a5e4dd16cc77520bc5461d44bb",
+      "E43": "22866754d1026d7be53add38fed7f22bae0befa3b8031ae562545265a873cff3",
+      "E44": "5ceeec59aa42590959548f1857f19840b10f3a14774f7461b3388eac61fef174",
+      "E19": "96299f20c584c7e1f21a3ec09f0a90e4cb3576b2a20dd03f90f94343abb585d9"
+    },
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "订阅增长能否转化为股东可持续收益仍待验证。发行人披露本季度 GAAP 经营亏损同比收窄，同时录得 Non-GAAP 经营利润。对账显示上年同期有本期未列的战略计划相关费用。若改善主要来自费用消退，且仍需持续承担被调整掉的薪酬相关成本，按调整后利润外推经营杠杆会高估价值。",
+        "verify": "核对同季度完整调整表，区分战略计划费用、经常性股权薪酬及相关雇主税，并查看稀释股数趋势。",
+        "sources": [
+          {
+            "ref": "E34",
+            "whole": true
+          },
+          {
+            "ref": "E35",
+            "whole": true
+          },
+          {
+            "ref": "E511",
+            "whole": true
+          },
+          {
+            "ref": "E518",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "发行人披露当季经营现金流和自由现金流均较上年同季度增长，为订阅合同转化为现金提供初步证据。若后续可比期间的自由现金流增长由实际续约回款支撑，且扣除持续投入并考虑股权稀释后每股现金流仍上升，这会削弱反对理由。管理层对收购后每股自由现金流提升的说法是预期。",
+        "verify": "核对续约回款、递延收入和资本投入对账，以及交割后自由现金流和稀释股数。",
+        "sources": [
+          {
+            "ref": "E43",
+            "whole": true
+          },
+          {
+            "ref": "E44",
+            "whole": true
+          },
+          {
+            "ref": "E19",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "CrowdStrike-thesis",
+    "mode": "thesis",
+    "name": "CrowdStrike",
+    "originalPrompt": "e1e2495ffb907917c856d959a7ae420ac0cd5965b4f83fe0690c0142a5e15fd5",
+    "refs": {
+      "E670": "18f96dcfea21b81f6f8495869ae3c834ec60dd596b87300b3deb9d41fa1a4f5e",
+      "E47": "cbd659526fe4e268f5e29cb1294337cfd6413f4015782309d5b22f9844536ba9",
+      "E48": "db55c97d82167f683c3667ecea3c1c014a05efdd2fe1a892e6aa7ef4cfa04112",
+      "E44": "5ceeec59aa42590959548f1857f19840b10f3a14774f7461b3388eac61fef174",
+      "E676": "524991546f20bc133d05370da2b95161cb9ee076369afdc2a3926590b7a88725",
+      "E677": "80894bc06fdd0f0bc44677b176390e86dd117b574f3850ad7db46247f00d680b",
+      "E678": "21734941daee2f52945bb7ab8a3c9e1aa88c443cf6f2d8bf45eba569ab0f49db",
+      "E671": "1c5df9345929b7c524f4df974e4ab62aae0130929c917b6e252a026c73cc50bb",
+      "E672": "1bd76c69c278119f8f66f6fe8c834ef3ea6f990985135bc3cab5fddb92ec56cc",
+      "E673": "5e3c8bf3c8c0fa2df2b51ee3c2d6be91546086b07c78cb9c2463c65861efabd7",
+      "E43": "22866754d1026d7be53add38fed7f22bae0befa3b8031ae562545265a873cff3"
+    },
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "CrowdStrike 的价值单位是客户订阅合同的年化金额。投资假设是客户续订及增购模块能扩大可续费合同额，随后通过开票实收形成经营现金，扣除资本投入后留下自由现金流。公司披露模块采用率上升，但没有证明模块增购贡献了多少实收。",
+        "verify": "用同一批客户的模块增购合同、发票和实际回款检验转化，并与新客户贡献分开。",
+        "sources": [
+          {
+            "ref": "E670",
+            "whole": true
+          },
+          {
+            "ref": "E47",
+            "whole": true
+          },
+          {
+            "ref": "E48",
+            "whole": true
+          },
+          {
+            "ref": "E44",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "必要条件是存量客户实际续约及扩张能抵消降配和流失，且新增账款按合约条件回收。发行人的同批客户净留存口径覆盖这些合同变化，但不衡量到账。",
+        "verify": "核对续约队列的签约、取消与降配记录，并将同批客户发票与银行回款对账。",
+        "sources": [
+          {
+            "ref": "E676",
+            "whole": true
+          },
+          {
+            "ref": "E677",
+            "whole": true
+          },
+          {
+            "ref": "E678",
+            "whole": true
+          },
+          {
+            "ref": "E671",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "若期末 ARR 增长主要来自尚待续约的合同，同时可比季度的实收及扣除投入后的自由现金流持续恶化，就应撤回基于可复现现金增长的估值假设。发行人的 ARR 规则允许在续约仍在谈判时保留部分已到期合同。",
+        "verify": "用到期合同清单追踪续签和实际到账，并用现金流对账表检验回款时点和资本投入是否足以解释差异。",
+        "sources": [
+          {
+            "ref": "E672",
+            "whole": true
+          },
+          {
+            "ref": "E673",
+            "whole": true
+          },
+          {
+            "ref": "E43",
+            "whole": true
+          },
+          {
+            "ref": "E44",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "GitLab-ask",
+    "mode": "ask",
+    "name": "GitLab",
+    "originalPrompt": "810a48ecb0eed3bcf4c184eb02d386e63e94533952f4d07c3bcfa923831d1efe",
+    "refs": {
+      "E5": "9484711a94dade21587182110f2fe697bd2f4ad39ae593d0864ab1110c6d46e9",
+      "E6": "7efea0876f2d81635722a354e8eacf36185ce2d76c973bdb0a43879c18a7338a",
+      "E417": "17ea49abcbd730eaafff8965e8e15dd59fb63e756e9a1ec7b634791e6a57f713",
+      "E418": "c7dbc1009c9977357e8807cf0a6c6c5e8ee6f680082f7a0a0ab0fcf3e1964162",
+      "E7": "ea3128d6285a7971d22247eb1bc8f88b93a835a0ede8b8981ab0b415a2c0f9b5",
+      "E420": "81c5cb45852d98df10c166651008da7b56319cfeb75793607e1bae8f51ff37ec",
+      "E343": "e0958080bb1efb656577c9ab252bc2dc88173c9475c74442ba3a2b66f256ffda",
+      "E770": "312b3451f0f1ac2f41a0431c293d7a7127ce77f09bfcb3a869754a0358adf574"
+    },
+    "findings": [
+      {
+        "kind": "answer",
+        "analysis": "GitLab 第二财季总收入为 $286.3 million，同比增长 21%。第三财季总收入为 $293.6 million，同比增长 20.2%。收入规模环比扩大，同比增速放缓。",
+        "verify": "核对 Flex 合同的收入确认进度及后续季度同比增速，判断放缓是否持续。",
+        "sources": [
+          {
+            "ref": "E5",
+            "whole": true
+          },
+          {
+            "ref": "E6",
+            "whole": true
+          },
+          {
+            "ref": "E417",
+            "whole": true
+          },
+          {
+            "ref": "E418",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "answer",
+        "analysis": "GitLab 第二财季 GAAP 经营利润率为 (20)%，第三财季为 (14)%。经营亏损率环比收窄，两季仍为 GAAP 经营亏损。调节表同时显示第三财季重组费用较低，现有数据不足以确认经常性经营杠杆改善。",
+        "verify": "在下一份 GAAP 与非 GAAP 调节表核对重组费用是否回升，并跟踪股权薪酬和基础经营成本占收入的比重。",
+        "sources": [
+          {
+            "ref": "E7",
+            "whole": true
+          },
+          {
+            "ref": "E420",
+            "whole": true
+          },
+          {
+            "ref": "E343",
+            "whole": true
+          },
+          {
+            "ref": "E770",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "GitLab-challenge",
+    "mode": "challenge",
+    "name": "GitLab",
+    "originalPrompt": "0f7184cbe6ed1dd704a89b2c8db7c103f3e13a188577c259d8576f5e6b4c4894",
+    "refs": {
+      "E7": "ea3128d6285a7971d22247eb1bc8f88b93a835a0ede8b8981ab0b415a2c0f9b5",
+      "E420": "81c5cb45852d98df10c166651008da7b56319cfeb75793607e1bae8f51ff37ec",
+      "E343": "e0958080bb1efb656577c9ab252bc2dc88173c9475c74442ba3a2b66f256ffda",
+      "E770": "312b3451f0f1ac2f41a0431c293d7a7127ce77f09bfcb3a869754a0358adf574",
+      "E421": "e32af4d5c3c4d41693032f2f28495ea40ce69edf5b2158fd34ffc279445e1a5f",
+      "E829": "aa638162086a46d7b9ae376bf3d72e8a58be0d1cdf24dd280d466ed1b37c1f3c",
+      "E399": "cc9e4e5e65fa9271f4c1c6002131ffa8e165827cda82d92731d27f270017cf20",
+      "E400": "b2c075a2522e7e9fe59f85c0fcf804b9eddfc057b5d9a08b3318e25a27902348"
+    },
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "最大疑点是 GitLab 的平台扩张未必能转化为股东可持续获得的利润。第二财季和第三财季 GAAP 经营利润率分别为 (20)% 和 (14)%，都为负，同期非 GAAP 利润率为正。调节表显示第三财季重组费用下降，可能解释部分环比改善。若股权薪酬和基础运营成本持续吞噬新增收入，表面利润率改善未必产生持续的每股回报。",
+        "verify": "核对后续利润率调节表中重组费用、股权薪酬占收入比及稀释后股数，检验基础费用是否随收入增长而摊薄。",
+        "sources": [
+          {
+            "ref": "E7",
+            "whole": true
+          },
+          {
+            "ref": "E420",
+            "whole": true
+          },
+          {
+            "ref": "E343",
+            "whole": true
+          },
+          {
+            "ref": "E770",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "第三财季经营现金流为 $63.5 million，调整后自由现金流为 $51.0 million，调节表扣除了 BAPA 所得税退款。第二财季则有设立 JiHu 的一次性付款加回。若后续回款仍能覆盖营运和资本开支，同时股权薪酬负担下降，现金改善会削弱对增长质量的质疑。",
+        "verify": "逐季核对实际回款、资本开支、税务退款和一次性支付，并检查稀释后股数及股权薪酬占收入比。",
+        "sources": [
+          {
+            "ref": "E421",
+            "whole": true
+          },
+          {
+            "ref": "E829",
+            "whole": true
+          },
+          {
+            "ref": "E399",
+            "whole": true
+          },
+          {
+            "ref": "E400",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "GitLab-crosscheck",
+    "mode": "crosscheck",
+    "name": "GitLab",
+    "originalPrompt": "47fc2071763945d76d3f89c2f1e8b16ae1d789c48536f178b64ded28c08d9a6c",
+    "refs": {
+      "E9": "435eb276cfdddd981558584eb4695cfc4dcc33f485700a159c578a2fd260ed10",
+      "E10": "8c9881e17ee759ca97d79b260b2807f0e644fd66277f7ce4c0fd4c162b37807c",
+      "E430": "efeb69876e92556218850a3fe2aa9abb74e234dd960d39b007a2c31f8ed7416d",
+      "E419": "ce8730c6287af81adb34036f502b8040eb69d12b69b9767064aa9b06c0e695f6",
+      "E5": "9484711a94dade21587182110f2fe697bd2f4ad39ae593d0864ab1110c6d46e9",
+      "E6": "7efea0876f2d81635722a354e8eacf36185ce2d76c973bdb0a43879c18a7338a",
+      "E417": "17ea49abcbd730eaafff8965e8e15dd59fb63e756e9a1ec7b634791e6a57f713",
+      "E418": "c7dbc1009c9977357e8807cf0a6c6c5e8ee6f680082f7a0a0ab0fcf3e1964162",
+      "E8": "6fc37617c04a07f3de885c9d80a1851e28d7a3809bdd9981754dadb25a0e56e9",
+      "E421": "e32af4d5c3c4d41693032f2f28495ea40ce69edf5b2158fd34ffc279445e1a5f",
+      "E400": "b2c075a2522e7e9fe59f85c0fcf804b9eddfc057b5d9a08b3318e25a27902348",
+      "E829": "aa638162086a46d7b9ae376bf3d72e8a58be0d1cdf24dd280d466ed1b37c1f3c",
+      "E307": "8f02db879980d290ab140503419f770ec77a0f61b36f679b6693bfdae3f9f44e",
+      "E734": "5698f8963109ec089deaa87c2429f9850da76dbb0d7d865c03662b8fef41f00f",
+      "E268": "7ea3289fbc2f9cfe620e6e12a31ddb0f60fae5e9161b1912d36dd5a1f03b01cf",
+      "E692": "b22b81cf15c51f27e12c4784b1ff302c0e431cfdc4cd79515aae77413ef9154c"
+    },
+    "findings": [
+      {
+        "kind": "consistent",
+        "analysis": "第二财季披露的是 DevSecOps 平台业务，第三财季披露客户获取、扩张与 Flex 采用，并指出 Flex 影响收入确认时点。两份披露描述了同一平台在不同阶段的业务和交付，无法用合同采用直接推断收入确认或收款。",
+        "verify": "核对 Flex 合同承诺、履约、收入确认及到款各自的时间表。",
+        "sources": [
+          {
+            "ref": "E9",
+            "whole": true
+          },
+          {
+            "ref": "E10",
+            "whole": true
+          },
+          {
+            "ref": "E430",
+            "whole": true
+          },
+          {
+            "ref": "E419",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "consistent",
+        "analysis": "第二财季实际总收入 $286.3 million，同比增长 21%。第三财季实际总收入 $293.6 million，同比增长 20.2%。收入规模扩大和同比增速下降可以同时发生，两项都是实际业绩。",
+        "verify": "用第三财季原始指引的收入区间核对管理层所述超指引表现，并查后续收入是否受确认时点影响。",
+        "sources": [
+          {
+            "ref": "E5",
+            "whole": true
+          },
+          {
+            "ref": "E6",
+            "whole": true
+          },
+          {
+            "ref": "E417",
+            "whole": true
+          },
+          {
+            "ref": "E418",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "consistent",
+        "analysis": "两季经营现金流由负转正，调整后自由现金流均为正。第二财季调节表加回设立 JiHu 的非经常性付款，第三财季调节表扣除 BAPA 所得税退款。不同调节项解释了两季经营现金流与调整后自由现金流的差异方向，单季转正不足以判定资金需求。",
+        "verify": "核对各季资本开支、经营回款及完整调节表，测试剔除一次性付款和退款后是否仍产生现金。",
+        "sources": [
+          {
+            "ref": "E8",
+            "whole": true
+          },
+          {
+            "ref": "E421",
+            "whole": true
+          },
+          {
+            "ref": "E400",
+            "whole": true
+          },
+          {
+            "ref": "E829",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "consistent",
+        "analysis": "两季融资活动现金流净额均为流出，与经营现金流波动是不同口径。融资活动净额本身无法说明是否新增债务，摘录也未给出债务非现金结算和期末余额的勾稽。",
+        "verify": "检查完整融资现金流明细和债务附注，按期初、现金举借或偿还、非现金结算及期末余额核对。",
+        "sources": [
+          {
+            "ref": "E307",
+            "whole": true
+          },
+          {
+            "ref": "E734",
+            "whole": true
+          },
+          {
+            "ref": "E268",
+            "whole": true
+          },
+          {
+            "ref": "E692",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "GitLab-thesis",
+    "mode": "thesis",
+    "name": "GitLab",
+    "originalPrompt": "1e61b7448680e3b3c1402ccdfb5b9f569f7f10389e3a85362bc80acdddd28035",
+    "refs": {
+      "E65": "b5253f4103a5c979857ddd0f16d7d0f99c26de9c021c0ca85deaec393213875c",
+      "E485": "ff3916bb751d707578f808efe0da582ca67eca8620e0a6f8415d76e92138b77b",
+      "E437": "43f3d114eff3ccdb632c95b918c34b7cce8ca3b88d0affca9117d5c0d05337ed",
+      "E179": "562b28ed2f47af68bc07983ac570a09a9d8e5c190d54f6256ebd5502a55655eb",
+      "E418": "c7dbc1009c9977357e8807cf0a6c6c5e8ee6f680082f7a0a0ab0fcf3e1964162",
+      "E419": "ce8730c6287af81adb34036f502b8040eb69d12b69b9767064aa9b06c0e695f6",
+      "E417": "17ea49abcbd730eaafff8965e8e15dd59fb63e756e9a1ec7b634791e6a57f713",
+      "E421": "e32af4d5c3c4d41693032f2f28495ea40ce69edf5b2158fd34ffc279445e1a5f",
+      "E5": "9484711a94dade21587182110f2fe697bd2f4ad39ae593d0864ab1110c6d46e9",
+      "E8": "6fc37617c04a07f3de885c9d80a1851e28d7a3809bdd9981754dadb25a0e56e9",
+      "E399": "cc9e4e5e65fa9271f4c1c6002131ffa8e165827cda82d92731d27f270017cf20",
+      "E400": "b2c075a2522e7e9fe59f85c0fcf804b9eddfc057b5d9a08b3318e25a27902348"
+    },
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "GitLab 的价值单位可按现有客户的经常性订阅或用量承诺衡量。公司披露净收入留存率从 117% 升至 119%，并在第三财季披露 Flex 客户承诺。投资逻辑是客户在软件交付平台上续约和扩张，承诺随履约确认为收入，开票回款后才贡献经营现金。留存率也会受价格和流失影响。",
+        "verify": "核对同一客户群的续约、提价、用量扩张及流失，并将 Flex 承诺按批次与用量、开票及实际回款匹配。",
+        "sources": [
+          {
+            "ref": "E65",
+            "whole": true
+          },
+          {
+            "ref": "E485",
+            "whole": true
+          },
+          {
+            "ref": "E437",
+            "whole": true
+          },
+          {
+            "ref": "E179",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "扩张必须持续转成可收回的收入和正向经营现金流。公司披露 Flex 采用影响收入确认时点，第三财季经营现金流为 $63.5 million。这个季度的现金流提供了观察点，尚不足以确认可重复性。",
+        "verify": "连续检查 Flex 承诺的消耗、应收账款账龄和实际回款，同时剔除现金流调节表列示的偶发项目。",
+        "sources": [
+          {
+            "ref": "E418",
+            "whole": true
+          },
+          {
+            "ref": "E419",
+            "whole": true
+          },
+          {
+            "ref": "E417",
+            "whole": true
+          },
+          {
+            "ref": "E421",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "第二财季经营现金流为 $(3.1) million，调整后自由现金流为 $9.8 million，调节表加回了设立 JiHu 的非经常性付款。如果续约和承诺仍扩张，但剔除类似一次性项目及短期回款波动后，经营现金流持续无法转正，增长转化为可分配现金的论点应撤回。",
+        "verify": "对照接下来各季的现金流调节表、回款账龄和资本开支，检查剔除偶发项目后现金缺口是否反复出现。",
+        "sources": [
+          {
+            "ref": "E5",
+            "whole": true
+          },
+          {
+            "ref": "E8",
+            "whole": true
+          },
+          {
+            "ref": "E399",
+            "whole": true
+          },
+          {
+            "ref": "E400",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "Hesai-ask",
+    "mode": "ask",
+    "name": "Hesai",
+    "originalPrompt": "608e5f9958456e6383d080f6ae543193f002590782272dfc0b5654075bd907e0",
+    "refs": {
+      "E3": "64525e1ced840506ccf4cbb2ef77a4bac0bafc09542cb6eb30593e429f67d8a4",
+      "E135": "cbccffe8a74cd6bd0daf3ef2da303e271345562a011c1975e4f397051d08b8af",
+      "E180": "df0e6cd46c14b38741523860ac2aea8e59fcc1be8ccfec2ea6347a6e6a84eb4a",
+      "E117": "1d27aa60ed02bbb66b6586d91fc93c1c2ead388ab9712523c896bfc3adb6d1d0",
+      "E543": "ec2f8b720377822c461548cd44bb6c01311958c813844a324d84d6a8e7ce1f1d",
+      "E544": "01e08a05381e265ec539a365337e1e1dc370635cf507cbfdc3f03b8adc6c152e"
+    },
+    "findings": [
+      {
+        "kind": "answer",
+        "analysis": "禾赛集团披露，2026 年第三季度未经审计净收入为 RMB1,068.3 million（US$159.3 million），净利润为 RMB80.8 million（US$12.1 million），激光雷达总出货量为 729,673 units。",
+        "verify": "用同季度合并损益表和出货明细核对净收入、净利润及激光雷达总量。",
+        "sources": [
+          {
+            "ref": "E3",
+            "whole": true
+          },
+          {
+            "ref": "E135",
+            "whole": true
+          },
+          {
+            "ref": "E180",
+            "whole": true
+          },
+          {
+            "ref": "E117",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "answer",
+        "analysis": "147 是这批限制性股票单位的获授员工人数。授予对象受计划资格限制，无法据此确定集团员工总数。",
+        "verify": "查阅同期年报、员工披露或集团人力资源统计中的合并口径期末员工总数。",
+        "sources": [
+          {
+            "ref": "E543",
+            "whole": true
+          },
+          {
+            "ref": "E544",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "Hesai-challenge",
+    "mode": "challenge",
+    "name": "Hesai",
+    "originalPrompt": "e648cb837db04d5488d1c5654dabb7623add213264f7b4e55fe491b9b4d46ffb",
+    "refs": {
+      "E124": "6ca624339dba59e940200821fa2427836ab2d94393ae962737b2c9a808546102",
+      "E125": "d7d2ebab25384656830da243dce4b79383d31fb64bda8f3c64ff1a76473d0058",
+      "E127": "393660350974fab427d5c1ed87e961cbe5e35c385e2449ec4ce493e8cb8d8fe1",
+      "E161": "61190884b88c4cbd1ad07f99d25137ef1ed415a29098a55e9fd36f9b306f81c5",
+      "E180": "df0e6cd46c14b38741523860ac2aea8e59fcc1be8ccfec2ea6347a6e6a84eb4a",
+      "E181": "04c91b9b1cc07506f04f04e69a2f8202bccd6e423faf429f115f34613bea7d96",
+      "E182": "13d1e210904895e92af4b359a796adf56478537a1a3ae8d8f38345f6ad3b97fc",
+      "E183": "c38d95fbf4c1b782e84ffa08acb3a089bc2ede34e5a737140619dd94d7f2b62e"
+    },
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "最强反对意见是放量可能稀释盈利。2026 年第三季度净收入同比增 34.3%，营业利润仍为正却同比变动 (19.1)%。管理层将毛利率下滑主要归因于低毛利产品的收入占比增加。若新增销量持续偏向低毛利产品且贡献覆盖不了增量费用，收入增长就可能继续伴随营业利润下降。",
+        "verify": "核对分产品毛利、销量和运营费用明细，区分产品组合变化、单品毛利恶化与投入先行。",
+        "sources": [
+          {
+            "ref": "E124",
+            "whole": true
+          },
+          {
+            "ref": "E125",
+            "whole": true
+          },
+          {
+            "ref": "E127",
+            "whole": true
+          },
+          {
+            "ref": "E161",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "管理层称净利润同比下降主要因上年同期有股权投资处置与知识产权转让的一次性收益。该解释缩小了净利润对经营恶化的指示意义，但仍需检验营业利润能否恢复。若同口径后续季度显示低毛利产品的单位贡献提升，新增业务回款覆盖投入，且营业利润随收入增长，我会减轻对放量稀释盈利的担忧。",
+        "verify": "复核后续季度从营业利润到净利润的调节，单列处置收益和股权激励，再与产品成本及客户实收款交叉核对。",
+        "sources": [
+          {
+            "ref": "E180",
+            "whole": true
+          },
+          {
+            "ref": "E181",
+            "whole": true
+          },
+          {
+            "ref": "E182",
+            "whole": true
+          },
+          {
+            "ref": "E183",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "Hesai-crosscheck",
+    "mode": "crosscheck",
+    "name": "Hesai",
+    "originalPrompt": "bf30780b0746c7bb339d1e31fa4ce36b3b03e9eba57f9ae1384566e47b3d2aae",
+    "refs": {
+      "E5": "d623ba064d1959578a08afa6312f37d9d0c4c2daa8b63701bc8ea8141042da62",
+      "E6": "2364ae85b197c2bfe3d317e8e3527b1ba3f92012a38b5c8363bdff601d26309e",
+      "E543": "ec2f8b720377822c461548cd44bb6c01311958c813844a324d84d6a8e7ce1f1d",
+      "E544": "01e08a05381e265ec539a365337e1e1dc370635cf507cbfdc3f03b8adc6c152e",
+      "E36": "fdae40493fab29c0b1bf1e251a6746a19846ac43efe185e51ade8c652c1570b3",
+      "E37": "966a6569b607be9888ccfe4c173acd0a841b40d6bbeab22e9a9815d24a0b2887",
+      "E537": "98d0ce29948a9eb49916efa91d743b76880e548f3f0fe9b36b84d0e797897194",
+      "E538": "4ace4a29c8f4886e2afe7274d7f5fe6a4bcf71e833b40157b5a9201b809a32ca",
+      "E194": "4d6826202c4819ca059719387809ac79cf6d0ee8d4b1fda233111e10f9c9362f",
+      "E218": "a3d006cb75a175e9974854d8d453bce828c3594f0a2977069888f9e3b4a0baf9",
+      "E219": "3753cff576e046901a192c241c24a6775e19f10a23b03a39e042b3aab7ffda20"
+    },
+    "findings": [
+      {
+        "kind": "consistent",
+        "analysis": "季度业绩公告披露激光雷达出货 729,673 units、机器人执行模块出货 23,405 units，分别反映两类产品交付。授予公告披露 147 名员工获授限制性股票单位，范围仅限本批授予对象。产品出货与员工授予衡量不同事项，无法用后者验证客户需求或推算公司总人数。",
+        "verify": "核对分产品的出货、客户验收及收入确认，另查合并口径员工人数和计划覆盖范围。",
+        "sources": [
+          {
+            "ref": "E5",
+            "whole": true
+          },
+          {
+            "ref": "E6",
+            "whole": true
+          },
+          {
+            "ref": "E543",
+            "whole": true
+          },
+          {
+            "ref": "E544",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "consistent",
+        "analysis": "业绩公告把 SGI 收入目标列为指引，而授予公告披露的是对应 B 类普通股的限制性股票单位，且须由获授人接受。授予条款没有列示 SGI 履约或客户回款，无法验证新业务收入指引。",
+        "verify": "查后续分部收入、订单转为出货和收入的记录，以及客户回款。",
+        "sources": [
+          {
+            "ref": "E36",
+            "whole": true
+          },
+          {
+            "ref": "E37",
+            "whole": true
+          },
+          {
+            "ref": "E537",
+            "whole": true
+          },
+          {
+            "ref": "E538",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "consistent",
+        "analysis": "财报中的现金储备较前一季下降，储备口径包含受限现金和部分投资。后续授予公告列示的是员工股权奖励，披露范围不含借款、现金融资或偿还安排。两份披露不足以判定资金缺口或股权奖励的实际稀释。",
+        "verify": "核对完整现金流量表、债务附注及股权激励归属条件，将现金收支、债务非现金变动和期末余额勾稽。",
+        "sources": [
+          {
+            "ref": "E194",
+            "whole": true
+          },
+          {
+            "ref": "E218",
+            "whole": true
+          },
+          {
+            "ref": "E219",
+            "whole": true
+          },
+          {
+            "ref": "E544",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "Hesai-thesis",
+    "mode": "thesis",
+    "name": "Hesai",
+    "originalPrompt": "7e2a62f3c626fadc1cab855a584307355441314b443de0202f533db980cfc41a",
+    "refs": {
+      "E141": "9ff265ab4328512170237eb3b071933820d35dfdcb8e64b8d128d9b2d38efb86",
+      "E142": "9956c1849c7e61b3d6bff749e0f1b6a110be069b9f6dae75690fdd2076bedf38",
+      "E69": "52a1658c1ed29b746f24f247bd81909f936fdfcc5c59892b71c46fefec442d79",
+      "E70": "6105d0c03a0620e71451add5f0d5766fef6afcd14c3990c80d3d6f6e5471e38b",
+      "E160": "df64b22ce8cc568ec33feeaeca8bba68803add9311af9e29cf4ee8fc98f6181e",
+      "E161": "61190884b88c4cbd1ad07f99d25137ef1ed415a29098a55e9fd36f9b306f81c5",
+      "E124": "6ca624339dba59e940200821fa2427836ab2d94393ae962737b2c9a808546102",
+      "E125": "d7d2ebab25384656830da243dce4b79383d31fb64bda8f3c64ff1a76473d0058",
+      "E127": "393660350974fab427d5c1ed87e961cbe5e35c385e2449ec4ce493e8cb8d8fe1"
+    },
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "禾赛用激光雷达服务 ADAS 和机器人客户，管理层将产品收入增长主要归因于交付增加，并披露战略增长业务也有贡献。投资论点是新增设备交付能形成回款，并通过 Kosmo 硬件、平台订阅和资产库带来后续收入。披露称 Kosmo 已产生收入，续订与现金回收仍待验证。",
+        "verify": "核对产品交付、验收和回款，并按 Kosmo 客户追踪硬件购买后的订阅续期和资产库付费。",
+        "sources": [
+          {
+            "ref": "E141",
+            "whole": true
+          },
+          {
+            "ref": "E142",
+            "whole": true
+          },
+          {
+            "ref": "E69",
+            "whole": true
+          },
+          {
+            "ref": "E70",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "管理层称较低毛利产品收入占比上升压低了 2026 年第三季度毛利率，至 41.0%，上年同期为 42.1%。放量论点成立的必要条件是新增订单回款能覆盖交付、服务及新增运营成本，让增量收入产生正经营现金贡献。",
+        "verify": "按产品及客户核对售价、单位成本、营运资本占用和实收款，区分组合变化与单品盈利恶化。",
+        "sources": [
+          {
+            "ref": "E160",
+            "whole": true
+          },
+          {
+            "ref": "E161",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "2026 年第三季度收入同比增加 34.3%，营业利润保持为正但同比下降 (19.1)%。若同口径后续季度继续出现收入增长、营业利润下滑，且分产品回款扣除增量现金成本后仍持续走弱，就撤回依靠放量提高盈利和现金回报的投资判断。",
+        "verify": "用后续季度产品损益、经营现金流和应收账款账龄检验弱化是否持续，区分暂时投入与持续的单位经济性下降。",
+        "sources": [
+          {
+            "ref": "E124",
+            "whole": true
+          },
+          {
+            "ref": "E125",
+            "whole": true
+          },
+          {
+            "ref": "E127",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "Hugy-ask",
+    "mode": "ask",
+    "name": "Hugy",
+    "originalPrompt": "c72b4a8712e19a80e0bf952a5a6851e8c8c047ed53b214ee8dc1633688be0bd9",
+    "refs": {
+      "E714": "5ea82a4d5c8b069bc11f5a17ef068cb3d9973a310437495061cc12424c0cec41",
+      "E181": "c7b240055a477508a705a581453c97f975e2ad95a34f7c7a905dd5bbbf37be29",
+      "E147": "78888bd16a0c889f2e640134e86982c38c62dd4322d1a08205685fbacf3b5b76",
+      "E126": "f66c10d16b2f3099677870daa0597c71637a2a0dffdbdd2aafb1b2705254f814",
+      "E131": "8392a1d89df5dcfbad333437af1183edd08a042dfc860a17dd3908fec815b6b9",
+      "E132": "6e9e5ce26cdc81c88834ac79bb140151ca4ae72ac61d0d9baf944bb5d22e4ea6"
+    },
+    "findings": [
+      {
+        "kind": "answer",
+        "analysis": "发行说明书将视频广告和高级功能列为拟收费项目。财报披露截至 December 31, 2016 确认总收入 $0，因此当时尚无已确认的广告收入，之后是否收款仍待核实。",
+        "verify": "核对后续按收入类别列示的总账，并把广告发票与客户付款逐笔匹配。",
+        "sources": [
+          {
+            "ref": "E714",
+            "whole": true
+          },
+          {
+            "ref": "E181",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "answer",
+        "analysis": "自 November 16, 2016 成立至 December 31, 2016，经营活动净流出 (15,589)，筹资活动净流入 15,589，资金来自同额股东借款。该期靠股东提供现金弥补经营支出。",
+        "verify": "核对股东借款入账流水和随后各月经营现金流，确认融资能否继续覆盖现金消耗。",
+        "sources": [
+          {
+            "ref": "E147",
+            "whole": true
+          },
+          {
+            "ref": "E126",
+            "whole": true
+          },
+          {
+            "ref": "E131",
+            "whole": true
+          },
+          {
+            "ref": "E132",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "Hugy-challenge",
+    "mode": "challenge",
+    "name": "Hugy",
+    "originalPrompt": "3593eb5b91d3a228384f77c7c05c316ab92719ae4d3680411bc57ba13038fed7",
+    "refs": {
+      "E181": "c7b240055a477508a705a581453c97f975e2ad95a34f7c7a905dd5bbbf37be29",
+      "E126": "f66c10d16b2f3099677870daa0597c71637a2a0dffdbdd2aafb1b2705254f814",
+      "E131": "8392a1d89df5dcfbad333437af1183edd08a042dfc860a17dd3908fec815b6b9",
+      "E714": "5ea82a4d5c8b069bc11f5a17ef068cb3d9973a310437495061cc12424c0cec41",
+      "E125": "1d3f6b325d9cbbfaa8b5619cbfe57b8afd3feaab93d89fb15aee56845bb9ef0b",
+      "E270": "47904179bfdb1f14efac4a55f6dde1e0297f5769202383eb40cc721f063a701c",
+      "E271": "ee027a1dede5afafd18940099af5afe0c73f1f99a7f20a5c49e810f9d0794b12"
+    },
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "最强反对意见是融资可能先于收费模式验证耗尽。财报截至 December 31, 2016 确认收入 $0，并列示经营现金流出由同额股东借款覆盖。发行说明书仍把视频广告和高级功能列为收费计划。若新资金在客户开始付费前断档，公司可能无法完成上线和获客。",
+        "verify": "核对股东资金承诺、实际到账与逐月现金消耗，判断资金是否足以撑到可验证的商业上线。",
+        "sources": [
+          {
+            "ref": "E181",
+            "whole": true
+          },
+          {
+            "ref": "E126",
+            "whole": true
+          },
+          {
+            "ref": "E131",
+            "whole": true
+          },
+          {
+            "ref": "E714",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "财报列有发股支付服务，账面亏损包含这项非现金调整。管理层把持续经营系于额外融资、实现盈利性销售和正经营现金流。若已交割资金足够覆盖上线后的验证期，且付费用户与广告主的重复回款能持续覆盖相关现金成本，我会重估这一反对意见。",
+        "verify": "把银行流水与广告投放结算单、会员续费明细及上线后的分批获客成本对账，并将发股支付与现金支出分列。",
+        "sources": [
+          {
+            "ref": "E125",
+            "whole": true
+          },
+          {
+            "ref": "E270",
+            "whole": true
+          },
+          {
+            "ref": "E271",
+            "whole": true
+          },
+          {
+            "ref": "E714",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "Hugy-crosscheck",
+    "mode": "crosscheck",
+    "name": "Hugy",
+    "originalPrompt": "737b5ba42d8b235ff1b9393d3b0279b096fc8026d3c5022c2635116f767a9557",
+    "refs": {
+      "E162": "8171f8c34e08a575e3085b3d78c093f7aa6814013a72961400276e4d5c91c825",
+      "E714": "5ea82a4d5c8b069bc11f5a17ef068cb3d9973a310437495061cc12424c0cec41",
+      "E715": "6b62a0c34f74fbccf03427f9313dfbbbe0368594a75bafdd33ff4e6a79d904b9",
+      "E716": "29c2d3c6a1cee3a519b5e0e4e6df6d08c7e6e49442960b4f04d965fed7b2f25e",
+      "E181": "c7b240055a477508a705a581453c97f975e2ad95a34f7c7a905dd5bbbf37be29",
+      "E711": "a7200eb50f29fa7f41fb725ca95601190c4d23848d2fe711017e00290e1dfc56",
+      "E131": "8392a1d89df5dcfbad333437af1183edd08a042dfc860a17dd3908fec815b6b9",
+      "E142": "b08666b6985c1f175c0f016bc333a1d65e307ee34723dc464d1ba714b9a4d846",
+      "E143": "8f3dc55050343301958cdc89dfa29d1b9c570d0aad45669691eb7316112cda80",
+      "E126": "f66c10d16b2f3099677870daa0597c71637a2a0dffdbdd2aafb1b2705254f814",
+      "E132": "6e9e5ce26cdc81c88834ac79bb140151ca4ae72ac61d0d9baf944bb5d22e4ea6",
+      "E712": "f43a6bb1fa3fa4364af181e9d53cd36665c20dd2eb039eea5d88518db0701ae1",
+      "E713": "7f55bc3a1a9f7a15eab3e06fefe7de40f7912b4d31abb373a1528a8b9472afd2"
+    },
+    "findings": [
+      {
+        "kind": "consistent",
+        "analysis": "财报把产品描述为增强现实约会应用，发行说明书进一步提出免费基础会员入口、视频广告与高级功能收费，并计划在 2017 年底前全面上线和营销。产品描述与计划覆盖不同范围，无法据此确认正式上线。",
+        "verify": "核对实际发布记录、可用功能清单和营销启动日期。",
+        "sources": [
+          {
+            "ref": "E162",
+            "whole": true
+          },
+          {
+            "ref": "E714",
+            "whole": true
+          },
+          {
+            "ref": "E715",
+            "whole": true
+          },
+          {
+            "ref": "E716",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "consistent",
+        "analysis": "发行说明书计划对视频广告和高级功能收费。财报截至 December 31, 2016 确认收入 $0，表明当时尚无已确认的付费牵引，免费用户规模与留存也未在这些摘录中披露。",
+        "verify": "核对后续广告及高级功能收入明细、分批留存和对应付款记录。",
+        "sources": [
+          {
+            "ref": "E714",
+            "whole": true
+          },
+          {
+            "ref": "E715",
+            "whole": true
+          },
+          {
+            "ref": "E181",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "consistent",
+        "analysis": "发行说明书称公司无债务。现金流表列示股东借款流入 15,589，另披露 $ 500 获豁免计入实收资本，$ 15,089 以普通股结清。两项均为非现金结算，解释了曾有借款流入却可无该项未偿债务。",
+        "verify": "核对债转股和豁免凭证，以及资产负债表股东借款余额和发行说明书口径日期。",
+        "sources": [
+          {
+            "ref": "E711",
+            "whole": true
+          },
+          {
+            "ref": "E131",
+            "whole": true
+          },
+          {
+            "ref": "E142",
+            "whole": true
+          },
+          {
+            "ref": "E143",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "consistent",
+        "analysis": "财报显示经营活动净流出 (15,589)，筹资活动净流入 15,589。发行说明书列出平台开发、营销及营运资金用途，拟募资上限为 $2,500,000。历史筹资填补了经营现金缺口，募资上限属于未来计划。",
+        "verify": "核对交割及到账证明，并将到账资金与开发、营销和营运资金预算逐项对照。",
+        "sources": [
+          {
+            "ref": "E126",
+            "whole": true
+          },
+          {
+            "ref": "E132",
+            "whole": true
+          },
+          {
+            "ref": "E712",
+            "whole": true
+          },
+          {
+            "ref": "E713",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "Hugy-thesis",
+    "mode": "thesis",
+    "name": "Hugy",
+    "originalPrompt": "67348dcf139ed145298549cfe40fcf4d3ab78d463dabaf14814b76917a12cc12",
+    "refs": {
+      "E715": "6b62a0c34f74fbccf03427f9313dfbbbe0368594a75bafdd33ff4e6a79d904b9",
+      "E714": "5ea82a4d5c8b069bc11f5a17ef068cb3d9973a310437495061cc12424c0cec41",
+      "E181": "c7b240055a477508a705a581453c97f975e2ad95a34f7c7a905dd5bbbf37be29",
+      "E126": "f66c10d16b2f3099677870daa0597c71637a2a0dffdbdd2aafb1b2705254f814",
+      "E270": "47904179bfdb1f14efac4a55f6dde1e0297f5769202383eb40cc721f063a701c",
+      "E271": "ee027a1dede5afafd18940099af5afe0c73f1f99a7f20a5c49e810f9d0794b12",
+      "E716": "29c2d3c6a1cee3a519b5e0e4e6df6d08c7e6e49442960b4f04d965fed7b2f25e"
+    },
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "Hugy 拟用免费基础会员吸引用户，把视频观看转化为可收费的广告展示，把高级功能转化为会员付费。可投资的价值取决于这两条路径能否随留存用户增加而带来可重复的现金收入。",
+        "verify": "核对活跃用户的视频观看记录、广告结算单和高级功能付款流水，确认各自对应的收入来源。",
+        "sources": [
+          {
+            "ref": "E715",
+            "whole": true
+          },
+          {
+            "ref": "E714",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "财报截至 December 31, 2016 确认收入 $0，并列示经营活动耗用现金。必要条件是上线后可重复的广告或会员回款，扣除获客与服务支出后，为新增用户群带来正现金贡献。",
+        "verify": "按获客批次跟踪留存、广告回款、会员付款及相应获客与服务支出。",
+        "sources": [
+          {
+            "ref": "E181",
+            "whole": true
+          },
+          {
+            "ref": "E126",
+            "whole": true
+          },
+          {
+            "ref": "E714",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "持续经营取决于融资、开始实现盈利性销售及产生正经营现金流。若全面上线和推广后，留存用户增加但广告和会员回款仍不足以覆盖对应的获客和服务支出，就撤回依靠用户规模实现盈利的投资论点。",
+        "verify": "复核成熟用户批次的实际回款和成本，并检查现金预算是否仍依赖反复融资来支付日常开支。",
+        "sources": [
+          {
+            "ref": "E270",
+            "whole": true
+          },
+          {
+            "ref": "E271",
+            "whole": true
+          },
+          {
+            "ref": "E716",
+            "whole": true
+          },
+          {
+            "ref": "E714",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "Li-Auto-ask",
+    "mode": "ask",
+    "name": "Li-Auto",
+    "originalPrompt": "8c01e4ce2b82844f3b2cb5b71359a7788f1981a46c1d681602a230eeee23e68a",
+    "refs": {
+      "E31": "ebc39e4377dd55ebc06a5932cc45e174ab476ac89e65aa54ec3965a5ed6dcf68",
+      "E155": "304859905453eba04640ab36ebf3cd3f05326dd9bc68fb66d7a2755bda063720",
+      "E156": "f44910a348b5245b7bc3fcdf6b83307cc74e39392bd14760554de7efeeeb29f1",
+      "E157": "30853a94dcfbc4144a8ae1d73705fab48d32ed0ec4bb38d133e11de39d3bb204",
+      "E159": "68ba9c5f72a4d8f2e8fd4cd2b812e98562b141eae2f40e3e5069044177981537",
+      "E160": "f1db41019eb5eb257fc4e1b22e2151d589a5308d2094df332aef55a1d095c46c",
+      "E142": "94cead6d67eaf257a49f9878cabf67d9afbfa4d947eeea5d66e7a42d8aa018c1",
+      "E150": "012e50276e668a17d7368def864aebd8c979affac5255d8afdec40062bbb1d40",
+      "E37": "614e51b0a9213ad68a7446a1fe2ea0d4c41d9070de26398f8b09dbaee1899211",
+      "E38": "5c409a2f6d496008e7b1ad8920d4bf45298e04910de77a7021ebdba5d69ba7b3",
+      "E48": "f9ab468f2b2f21e765d1c23269124fb2e6a4d88d1c5510d1f170050cf94b0052",
+      "E49": "a3029b6bdc8d22fe3a76430c13bed45fb85830ec0a5fddf843f346d38acb052b"
+    },
+    "findings": [
+      {
+        "kind": "answer",
+        "analysis": "发行人披露，2026 年第三季度 vehicle margin 为 15.3%，较上年同期的 15.5% 下降，较上季的 9.4% 上升。该指标仅覆盖车辆销售。公司将同比下降主要归因于产品组合变化，并称上年同期 Li MEGA 召回的预计成本部分抵消了这一下降。",
+        "verify": "核对车型销售组合、各车型毛利和上年同期召回计提，判断同比变化中有多少来自基期影响。",
+        "sources": [
+          {
+            "ref": "E31",
+            "whole": true
+          },
+          {
+            "ref": "E155",
+            "whole": true
+          },
+          {
+            "ref": "E156",
+            "whole": true
+          },
+          {
+            "ref": "E157",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "answer",
+        "analysis": "2026 年第三季度整体 gross margin 为 16.7%，高于上年同期的 16.3% 和上季的 11.0%。其口径涵盖车辆及其他销售与服务，整体毛利率同比上升与车辆毛利率同比下降可以同时发生。",
+        "verify": "查阅车辆及其他销售与服务分项毛利，核对结构和毛利变化，量化召回计提对比较基期的影响。",
+        "sources": [
+          {
+            "ref": "E159",
+            "whole": true
+          },
+          {
+            "ref": "E160",
+            "whole": true
+          },
+          {
+            "ref": "E142",
+            "whole": true
+          },
+          {
+            "ref": "E150",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "answer",
+        "analysis": "从本季正负号看，2026 年第三季度净亏损为 RMB309.7 million，自由现金流为正 RMB2.0 billion，方向相反。从变化看，净亏损同比和环比均收窄，自由现金流相对上年同期和上季均由负转正，两项都改善。",
+        "verify": "对账净亏损至经营现金流的非现金及营运资金变动，再核对资本支出。",
+        "sources": [
+          {
+            "ref": "E37",
+            "whole": true
+          },
+          {
+            "ref": "E38",
+            "whole": true
+          },
+          {
+            "ref": "E48",
+            "whole": true
+          },
+          {
+            "ref": "E49",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "Li-Auto-challenge",
+    "mode": "challenge",
+    "name": "Li-Auto",
+    "originalPrompt": "ee12bb16ec62133cb1ccd27e32b4b8666f727b6094d8dc09dbd6d17908b3cac8",
+    "refs": {
+      "E155": "304859905453eba04640ab36ebf3cd3f05326dd9bc68fb66d7a2755bda063720",
+      "E156": "f44910a348b5245b7bc3fcdf6b83307cc74e39392bd14760554de7efeeeb29f1",
+      "E157": "30853a94dcfbc4144a8ae1d73705fab48d32ed0ec4bb38d133e11de39d3bb204",
+      "E456": "57eabc03c1d7dfe98a517fd66ad114e1360e88a78bd4efedcee908c53d91c0cc",
+      "E158": "8920298912b88ee7d5c7df7d08d3ca759b3aacca7a25765815b7b68b3d8169ec",
+      "E199": "fb3359d46345ce3a34ec8e822157dfe6ab7629b8eccee0bff9546cba9b60e3de"
+    },
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "理想汽车的交付增长可能不足以推动盈利。发行人称本季车辆毛利率同比下降主要源于车型组合，且上年同期 Li MEGA 召回的预计成本压低了比较基期，部分抵消了降幅。若后续交付仍偏向低毛利车型且运营费用难以下降，放量可能继续无法覆盖运营成本。",
+        "verify": "取得分车型交付、成交价和单位成本，对上年召回计提作同口径调整，并核对整车毛利能否覆盖经常性运营费用。",
+        "sources": [
+          {
+            "ref": "E155",
+            "whole": true
+          },
+          {
+            "ref": "E156",
+            "whole": true
+          },
+          {
+            "ref": "E157",
+            "whole": true
+          },
+          {
+            "ref": "E456",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "公司同样将车辆毛利率环比回升归因于车型组合，本季自由现金流也为正。这些改善值得检验。若后续各车型的成交价与单位成本显示毛利改善能够延续，且实际回款扣除资本开支后仍有盈余，就应降低对放量不增利的担忧。现金流转正本身无法区分整车盈利改善和营运资金结算时点。",
+        "verify": "比对后续季度分车型毛利和经营损益，并核对存货、应付账款、客户回款与资本开支对自由现金流的贡献。",
+        "sources": [
+          {
+            "ref": "E155",
+            "whole": true
+          },
+          {
+            "ref": "E157",
+            "whole": true
+          },
+          {
+            "ref": "E158",
+            "whole": true
+          },
+          {
+            "ref": "E199",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "Li-Auto-thesis",
+    "mode": "thesis",
+    "name": "Li-Auto",
+    "originalPrompt": "5bab2af425923044788f2821f193f92b8faf8bfa8acf63b29a0559d31b2410c1",
+    "refs": {
+      "E9": "caa6a5774f229c3e5ab3f14ef5a01ff0c48d495f638a51b8f0a9a39085551366",
+      "E139": "4d66177d809d7e62ba10e99a7340b946b49cbc59b84e90671c2121a7f05d150a",
+      "E140": "5d502203768da349e4d57b43fb1fe8d1fa72a6c5d30e51fe6b56520e033e561d",
+      "E53": "1cefec8ab9a35ab5e075938e0c139841f2e0f5dc6f6089c2c53998da1bae4711",
+      "E155": "304859905453eba04640ab36ebf3cd3f05326dd9bc68fb66d7a2755bda063720",
+      "E156": "f44910a348b5245b7bc3fcdf6b83307cc74e39392bd14760554de7efeeeb29f1",
+      "E157": "30853a94dcfbc4144a8ae1d73705fab48d32ed0ec4bb38d133e11de39d3bb204",
+      "E158": "8920298912b88ee7d5c7df7d08d3ca759b3aacca7a25765815b7b68b3d8169ec",
+      "E37": "614e51b0a9213ad68a7446a1fe2ea0d4c41d9070de26398f8b09dbaee1899211",
+      "E45": "d3cc96e973317674c5a831cf3e8e0f7ec0bb139035b107dac6993ef6eabfc0ac",
+      "E48": "f9ab468f2b2f21e765d1c23269124fb2e6a4d88d1c5510d1f170050cf94b0052"
+    },
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "理想汽车的价值单位是一辆交付并收款的车。投资假设是车型组合能维持售价与单车销售成本之间的差额，交付回款扣除现金运营支出和资本开支后可持续产生自由现金流。发行人披露本季交付同比增加，但较低的平均售价部分抵消了车销收入增量，说明销量本身不足以验证这一假设。",
+        "verify": "用分车型的交付量、成交价和单车成本重建整车毛利，再核对同批交付的实际收款。",
+        "sources": [
+          {
+            "ref": "E9",
+            "whole": true
+          },
+          {
+            "ref": "E139",
+            "whole": true
+          },
+          {
+            "ref": "E140",
+            "whole": true
+          },
+          {
+            "ref": "E53",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "必要条件是车型组合带来的实际车销毛利足以覆盖经常性运营费用，并在扣除维持经营所需的资本开支后留下现金。发行人将车辆毛利率环比回升主要归因于车型组合，并披露上年同期的 Li MEGA 召回估计成本对同比比较有影响。",
+        "verify": "用分车型毛利、运营费用和资本开支预算检验持续性，并剔除比较基期的召回计提后复核。",
+        "sources": [
+          {
+            "ref": "E155",
+            "whole": true
+          },
+          {
+            "ref": "E156",
+            "whole": true
+          },
+          {
+            "ref": "E157",
+            "whole": true
+          },
+          {
+            "ref": "E158",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "发行人披露本季净亏损及正自由现金流并存。若现金流对账显示转正主要来自可逆的营运资金时点，而之后正常结算及维持性资本开支下自由现金流再度持续为负，应撤回以整车盈利改善支撑的估值假设。摘录尚未证明时点因素的贡献。",
+        "verify": "核对后续季度存货、客户回款、应付款结算与维持性资本开支，检验经营现金改善能否延续。",
+        "sources": [
+          {
+            "ref": "E37",
+            "whole": true
+          },
+          {
+            "ref": "E45",
+            "whole": true
+          },
+          {
+            "ref": "E48",
+            "whole": true
+          },
+          {
+            "ref": "E53",
+            "whole": true
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -1,5 +1,5 @@
 import { Ban, CheckCircle2, FileText, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { vcApi, type EvidenceItem } from "../api";
 import type { Locale } from "../i18n";
@@ -20,12 +20,24 @@ export function EvidenceDrawer({ locale, item, onClose, onUpdated }: EvidenceDra
   const [note, setNote] = useState("");
   const [confirmDisable, setConfirmDisable] = useState(false);
 
-  useEffect(() => {
-    if (!item) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [item, onClose]);
+  const dialog = useRef<HTMLDialogElement>(null);
+  // This component is keyed by evidence id. Capture the trigger before its
+  // analysis panel is hidden during the same commit that opens the drawer.
+  const [trigger] = useState(() => typeof document === "undefined" ? null : document.activeElement);
+  useLayoutEffect(() => {
+    const panel = dialog.current;
+    if (!panel) return;
+    panel.showModal();
+    return () => {
+      panel.close();
+      // The original button may become visible only after React commits.
+      queueMicrotask(() => {
+        if (trigger instanceof HTMLElement && trigger.isConnected && document.activeElement === document.body) {
+          trigger.focus({preventScroll: true});
+        }
+      });
+    };
+  }, [trigger, item?.id]);
 
   if (!item) return null;
 
@@ -62,8 +74,26 @@ export function EvidenceDrawer({ locale, item, onClose, onUpdated }: EvidenceDra
     (item.mimeType === "application/pdf" || /\.pdf$/i.test(item.materialTitle));
   const location = zh ? ({ page: "页", paragraph: "段", timestamp: "时间", cell: "单元格" } as Record<string, string>)[item.locationType] : "";
   return (
-    <div className="drawer-backdrop" onClick={onClose}>
-      <aside style={pdf ? { width: "min(94vw, 820px)", maxWidth: "100vw" } : undefined} className="drawer-panel" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+    <dialog ref={dialog} className="drawer-backdrop" aria-modal="true"
+      aria-label={zh ? "证据原文" : "Source evidence"}
+      onClick={onClose}
+      onCancel={e => { e.preventDefault(); onClose(); }}
+      onKeyDown={e => {
+        // Keep the underlying workspace's Escape and shortcuts out of this modal.
+        e.stopPropagation();
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
+        if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return;
+        const controls = e.currentTarget.querySelectorAll<HTMLElement>(
+          "button:enabled, input:enabled:not([type=hidden]), a[href], [tabindex='0']"
+        );
+        const first = controls[0], last = controls[controls.length - 1];
+        if (first && last && document.activeElement === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }}>
+      <aside style={pdf ? { width: "min(94vw, 820px)", maxWidth: "100vw" } : undefined} className="drawer-panel" onClick={(e) => e.stopPropagation()}>
         <header className="drawer-head">
           <div>
             <div className="drawer-meta">
@@ -74,7 +104,7 @@ export function EvidenceDrawer({ locale, item, onClose, onUpdated }: EvidenceDra
               {location && ["page", "paragraph"].includes(item.locationType) ? `第 ${item.locationValue} ${location}` : `${location || item.locationType} · ${item.locationValue}`}
             </h3>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={onClose} aria-label={zh ? "关闭" : "Close"}>
             <X size={18} />
           </button>
         </header>
@@ -138,6 +168,6 @@ export function EvidenceDrawer({ locale, item, onClose, onUpdated }: EvidenceDra
           </div>
         </div>
       </aside>
-    </div>
+    </dialog>
   );
 }

@@ -6,6 +6,8 @@ import type Database from "better-sqlite3";
 
 import type { FilesService } from "../files/service.js";
 import { VcImportError } from "./import-service.js";
+import { isPublicLead, PUBLIC_LEAD_SOURCE_KIND } from "./extraction-source.js";
+export { isPublicLead, PUBLIC_LEAD_SOURCE_KIND } from "./extraction-source.js";
 import type { VcEvidenceItem } from "./types.js";
 
 type LocationType = VcEvidenceItem["locationType"];
@@ -116,7 +118,17 @@ export class VcEvidenceService {
     let created = 0;
     const retiredIds: string[] = [];
     const replacementReason = "Superseded by reprocessing the original material";
-    const blockHashes = blocks.map(block => hash(`${sourceVersionId}\n${block.locationType}\n${block.locationValue}\n${evidenceType}\n${block.quotedText}`));
+    // A financial statement can repeat a row title several times on a single
+    // page. Keep its first historical hash (and any analyst edits), then use
+    // the occurrence within that same page and quotation for subsequent rows.
+    const occurrences = new Map<string, number>();
+    const blockHashes = blocks.map(block => {
+      const original = hash(`${sourceVersionId}\n${block.locationType}\n${block.locationValue}\n${evidenceType}\n${block.quotedText}`);
+      if (block.locationType !== "page") return original;
+      const occurrence = (occurrences.get(original) ?? 0) + 1;
+      occurrences.set(original, occurrence);
+      return occurrence === 1 ? original : hash(`${original}\noccurrence:${occurrence}`);
+    });
     const incoming = new Set(blockHashes);
     this.sqlite.transaction(() => {
       this.sqlite.prepare("UPDATE source_versions SET parsed_content_hash=?,updated_at=? WHERE id=?").run(parsedContentHash, now, sourceVersionId);
@@ -133,12 +145,17 @@ export class VcEvidenceService {
         retire.run(now, replacementReason, now, row.id);
         retiredIds.push(row.id);
       }
-      const restore = this.sqlite.prepare(`UPDATE evidence_items SET disabled_at=NULL,disabled_reason=NULL,updated_at=?
-        WHERE source_version_id=? AND content_hash=? AND created_by='pipeline' AND disabled_reason=?`);
+      const restore = this.sqlite.prepare(`UPDATE evidence_items SET block_index=?,locator_metadata=?,disabled_at=NULL,disabled_reason=NULL,updated_at=?
+        WHERE source_version_id=? AND content_hash=? AND created_by='pipeline'
+          AND (disabled_reason=? OR (disabled_at IS NULL AND (block_index<>? OR locator_metadata<>?)))`);
       blocks.forEach((block, index) => {
         const contentHash = blockHashes[index]!;
-        created += insert.run(randomUUID(), sourceVersionId, block.locationType, block.locationValue, block.quotedText, evidenceType, now, contentHash, block.blockIndex, JSON.stringify(block.locatorMetadata), "pipeline", now, now).changes;
-        restore.run(now, sourceVersionId, contentHash, replacementReason);
+        const locator = JSON.stringify(block.locatorMetadata);
+        const added = insert.run(randomUUID(), sourceVersionId, block.locationType, block.locationValue, block.quotedText, evidenceType, now, contentHash, block.blockIndex, locator, "pipeline", now, now).changes;
+        created += added;
+        // Newly inserted blocks already carry this locator. Only an existing
+        // pipeline row can be restored or need its position updated.
+        if (!added) restore.run(block.blockIndex, locator, now, sourceVersionId, contentHash, replacementReason, block.blockIndex, locator);
       });
       if (retiredIds.length) this.audit(source.deal_id, "pipeline", "evidence.reprocessed", "source_version", sourceVersionId, { retiredIds, parsedContentHash }, now);
     })();
@@ -272,10 +289,6 @@ export class VcEvidenceService {
 }
 
 function formatTimestamp(milliseconds: number): string { const total = Math.floor(milliseconds / 1000); const hours = Math.floor(total / 3600); const minutes = Math.floor(total % 3600 / 60); const seconds = total % 60; return [hours, minutes, seconds].map((value) => String(value).padStart(2, "0")).join(":"); }
-/** Materials created by External DD web search; their evidence is a lead to check, not a verified source. */
-export const PUBLIC_LEAD_SOURCE_KIND = "web";
-/** A search hit stays a lead until an analyst revises it to a verified fact after checking the primary source. */
-export function isPublicLead(sourceKind: unknown, evidenceType: unknown): boolean { return sourceKind === PUBLIC_LEAD_SOURCE_KIND && evidenceType !== "verified_fact"; }
 
 /** Passages that do not come from the company: third-party sources, or ones an analyst marked verified after checking. */
 export function independentEvidence(sqlite: Database.Database, dealId: string): Set<string> {

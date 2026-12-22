@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, Loader2, RefreshCw, Save, TrendingUp } from "lucide-react";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
+  ApiRequestError,
   vcApi,
   type ValuationInputDto,
   type ValuationOutputDto,
@@ -32,6 +33,7 @@ interface ValuationDraft {
   input: ValuationInputDto;
   peersText: string;
   basedOn: string;
+  version?: string;
 }
 
 function readDraft(key: string): ValuationDraft | null {
@@ -56,6 +58,8 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
   const draftKey = `proofdeck:valuation-draft:v2:${dealId}`;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [baseline, setBaseline] = useState("");
+  const [stale, setStale] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
@@ -68,7 +72,7 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
   onUpdatedRef.current = onUpdated;
 
   const requestId = useRef(0);
-  const load = useCallback(async () => {
+  const load = useCallback(async (discard = false) => {
     const request = ++requestId.current;
     setLoading(true);
     setLoadError(null);
@@ -76,8 +80,10 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
     try {
       const res = await vcApi.valuation(dealId);
       if (request !== requestId.current) return;
-      const stored = readDraft(draftKey);
-      const restored = stored?.basedOn === JSON.stringify(res.input) ? stored : null;
+      const stored = discard ? null : readDraft(draftKey);
+      const restored = stored?.basedOn === JSON.stringify(res.input) && (!stored.version || stored.version === res.version) ? stored : null;
+      setBaseline(res.version);
+      setStale(false);
       if (stored && !restored) setError(zh ? "项目数据已变化，未套用过期草稿。请核对最新输入。" : "Deal data changed. Review current inputs before editing.");
       setShowTrialChart(false);
       setSavedInput(res.input);
@@ -105,13 +111,13 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
   useEffect(() => {
     if (!savedInput || !draft) return;
     try {
-      if (dirty) sessionStorage.setItem(draftKey, JSON.stringify({ input: draft, peersText, basedOn: JSON.stringify(savedInput) }));
+      if (dirty) sessionStorage.setItem(draftKey, JSON.stringify({ input: draft, peersText, basedOn: JSON.stringify(savedInput), version:baseline }));
       else sessionStorage.removeItem(draftKey);
       setDraftStorageError(false);
     } catch {
       setDraftStorageError(dirty);
     }
-  }, [draft, draftKey, dirty, peersText, savedInput]);
+  }, [draft, draftKey, dirty, peersText, savedInput, baseline]);
 
   useImperativeHandle(ref, () => ({
     leave(navigate) {
@@ -128,8 +134,10 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
   };
 
   const handleSave = async () => {
-    if (!draft || saving) return false;
+    if (!draft || loading || saving || stale) return false;
+    const request = requestId.current;
     const payload = draft;
+    setSavedToast(false);
     setSaving(true);
     setError(null);
     try {
@@ -155,7 +163,10 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
         setError(zh ? "投前与本基金拟投需大于 0，整轮募资不能小于本基金拟投。" : "Pre-money and fund cheque must be positive. Total round raise must cover the cheque.");
         return false;
       }
-      const res = await vcApi.saveValuation(dealId, finalPayload);
+      if (!baseline) throw new Error("vc_valuation_stale");
+      const res = await vcApi.saveValuation(dealId, finalPayload, baseline);
+      if (request !== requestId.current) return false;
+      setBaseline(res.version);
       try { sessionStorage.removeItem(draftKey); } catch { /* Storage can be disabled. */ }
       setSavedInput(res.input);
       setUpdatedAt(Date.now());
@@ -168,9 +179,14 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
       return true;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      if (message.includes("vc_valuation_currency_invalid")) setError(zh ? "基金币种已变更或暂不支持，请刷新并核对基金设置。" : "Currency changed or unsupported. Refresh and check fund settings.");
-      else if (message.includes("vc_valuation_reconcile_required")) setError(zh ? "请先在尽调解决收入冲突或在草稿补齐汇率。" : "Reconcile the revenue or enter the exchange rate before editing.");
-      else if (message.includes("vc_valuation_inputs_invalid")) setError(zh ? "请检查估值参数。失败率为 0–95%，稀释率为 0–90%，折价为 0–70%，倍数至少 0.5。" : "Check the model inputs. Failure 0–95%, dilution 0–90%, discount 0–70%, exit multiple ≥ 0.5.");
+      const code = e instanceof ApiRequestError && e.code || message;
+      if (request !== requestId.current) return false;
+      if (code.includes("vc_valuation_stale")) {
+        setStale(true);
+        setError(zh ? "估值或原文已变化。本页输入已保留，尚未保存。请记录需要保留的修改，重新载入后核对。" : "Valuation or evidence changed. Your edits are still here and were not saved. Note the changes you want to keep before reloading.");
+      } else if (code.includes("vc_valuation_currency_invalid")) setError(zh ? "基金币种已变更或暂不支持，请刷新并核对基金设置。" : "Currency changed or unsupported. Refresh and check fund settings.");
+      else if (code.includes("vc_valuation_reconcile_required")) setError(zh ? "请先在尽调解决收入冲突或在草稿补齐汇率。" : "Reconcile the revenue or enter the exchange rate before editing.");
+      else if (code.includes("vc_valuation_inputs_invalid")) setError(zh ? "请检查估值参数。失败率为 0–95%，稀释率为 0–90%，折价为 0–70%，倍数至少 0.5。" : "Check the model inputs. Failure 0–95%, dilution 0–90%, discount 0–70%, exit multiple ≥ 0.5.");
       else setError(message);
       return false;
     } finally {
@@ -268,8 +284,11 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {loadError && <LoadFailure error={loadError.error} locale={locale} retry={() => void load()} onBack={onBack} updatedAt={updatedAt} />}
       {error && (
-        <div className="banner-alert">
+        <div className="banner-alert" role="alert">
           <AlertTriangle size={14} /> {error}
+          {stale && <button type="button" className="btn-secondary" disabled={loading || saving} onClick={() => void load(true)}>
+            {zh ? "放弃草稿并重新载入" : "Discard draft and reload"}
+          </button>}
         </div>
       )}
 
@@ -286,7 +305,7 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
               <h3>{zh ? "离开前处理估值草稿" : "Handle the valuation draft before leaving"}</h3>
               {error && <p role="alert">{error}</p>}
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                <button autoFocus type="button" className="btn-primary" disabled={saving} onClick={async () => {
+                <button autoFocus type="button" className="btn-primary" disabled={saving || loading || stale} onClick={async () => {
                   if (!dirty || await handleSave()) pendingNavigation.navigate();
                 }}>{zh ? "保存并离开" : "Save and leave"}</button>
                 <button type="button" className="btn-secondary" disabled={saving || draftStorageError} onClick={pendingNavigation.navigate}>{zh ? "保留草稿并离开" : "Keep draft and leave"}</button>
@@ -324,8 +343,8 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
           <span className="tabular" style={{ color: "var(--ink-primary)", fontWeight: 500 }}>
             {hasTransaction
               ? (zh
-                ? `币种 ${cur} · 入场股比 ${output.askingPostMoney > 0 ? ((output.investmentAmount / output.askingPostMoney) * 100).toFixed(2) : "—"}%`
-                : `${output.currency} · Entry ownership ${output.askingPostMoney > 0 ? ((output.investmentAmount / output.askingPostMoney) * 100).toFixed(2) : "—"}%`)
+                ? `币种 ${cur} · 入场股比 ${output.reverseAsk.ownershipAtAskPct}%`
+                : `${output.currency} · Entry ownership ${output.reverseAsk.ownershipAtAskPct}%`)
               : (zh ? `币种 ${cur} · 交易条件待核对` : `${output.currency} · Review transaction terms`)}
           </span>
           <span style={{ color: "var(--ink-muted)" }}>
@@ -371,9 +390,9 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
             <h3>{zh ? "本轮持股与退出门槛" : "Entry ownership and exit hurdle"}</h3>
             <small>{zh ? "同价增资试算 · 百万" : "Primary round · figures in millions of"} {output.currency}</small>
           </div>
-          {savedInput.currentArr && savedInput.currentArr>0 && savedInput.arrBasis && ["verified","reconciled","company_stated"].includes(savedInput.arrBasis.kind) && ["arr","mrr"].includes(savedInput.arrBasis.metric || "") ?
-          <div className="price-math"><span>{zh?"投前股权报价 / ARR":"Pre-money ask / ARR"}</span><strong>{(output.askingPreMoney/savedInput.currentArr).toFixed(1)}×</strong>
-            <span>{fmtM(output.askingPreMoney)} ÷ {fmtM(savedInput.currentArr)}</span>
+          {grounding.arr && output.currentArr != null && output.currentArr>0 && savedInput.arrBasis && ["verified","reconciled","company_stated"].includes(savedInput.arrBasis.kind) && ["arr","mrr"].includes(savedInput.arrBasis.metric || "") ?
+          <div className="price-math"><span>{zh?"投前股权报价":"Pre-money ask"} / {savedInput.arrBasis.metric === "mrr" ? "(MRR × 12)" : "ARR"}</span><strong>{(output.askingPreMoney/output.currentArr).toFixed(1)}×</strong>
+            <span>{fmtM(output.askingPreMoney)} ÷ {fmtM(output.currentArr)}</span>
             <small>{arrBasisLabel(savedInput.arrBasis,zh)}</small></div>:null}
           <div className="bridge-cols">
             <div>
@@ -389,10 +408,10 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
             <div>
               <small>{zh ? "本基金入场股比" : "Fund ownership"}</small>
               <strong>{output.reverseAsk.ownershipAtAskPct}%</strong>
-              <p>{zh ? "假设后续累计稀释 " : "Assumed future dilution "}{Number((savedInput.vcm.expectedFutureDilution * 100).toFixed(2))}%</p>
+              <p>{zh ? "假设后续累计稀释 " : "Assumed future dilution "}{Number((savedInput.vcm.expectedFutureDilution * 100).toFixed(6))}%</p>
             </div>
             <div>
-              <small>{zh ? "稀释后退出股比" : "Exit stake"}</small>
+              <small>{zh ? "估值基准退出股比" : "Baseline exit stake"}</small>
               <strong>{output.reverseAsk.dilutedOwnershipAtExitPct}%</strong>
               <p>{zh ? "目标毛回报 " : "Gross MOIC target "}{output.reverseAsk.targetMoic}×</p>
             </div>
@@ -446,7 +465,7 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
               <RefreshCw size={13} />
               {zh ? "重置草稿" : "Reset draft"}
             </button>
-            <button type="button" className="btn-primary" onClick={() => void handleSave()} disabled={saving}>
+            <button type="button" className="btn-primary" onClick={() => void handleSave()} disabled={saving || loading || stale}>
               {saving ? <Loader2 size={13} className="spin" /> : savedToast ? <Check size={13} /> : <Save size={13} />}
               {savedToast ? (zh ? "已保存并重算" : "Saved") : (zh ? "保存假设并重算" : "Recalculate & Save")}
             </button>
@@ -694,13 +713,17 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
               />
             </label>
             <label className="field-label">
-              <span>{zh ? `当前 ARR / 营收 (${cur}M)` : `Current ${revenueBasis ? "revenue" : "ARR"} (${cur}M)`}</span>
+              <span>{zh ? "当前" : "Current"} {revenueBasis ? (zh ? "全年营收" : "full-year revenue") : draft.arrBasis?.metric === "mrr" ? "MRR × 12" : "ARR"} ({cur}M)</span>
               <input
                 type="number"
                 step="0.1"
                 disabled={blockedMetric}
                 value={blockedMetric ? "" : draft.currentArr ?? ""}
-                onChange={(e) => setDraft({ ...draft, currentArr: Number(e.target.value) })}
+                onChange={(e) => {
+                  const currentArr = e.target.value === "" ? null : Number(e.target.value);
+                  const comps = draft.comps.metricBasis === "ltm" ? { ...draft.comps, metricValue: currentArr } : draft.comps;
+                  setDraft({ ...draft, currentArr, comps });
+                }}
               />
               <small className="muted-copy">{draft.currentArr !== savedInput?.currentArr ? (zh ? "未保存的分析师输入" : "Unsaved analyst input") : arrBasisLabel(draft.arrBasis, zh)}</small>
             </label>
@@ -898,8 +921,10 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
               <input
                 type="number"
                 step="0.1"
-                value={draft.comps.metricValue}
-                onChange={(e) => setDraft({ ...draft, comps: { ...draft.comps, metricValue: Number(e.target.value) } })}
+                disabled={blockedMetric || !draft.currentArr}
+                value={blockedMetric || !draft.currentArr ? "" : draft.comps.metricValue ?? ""}
+                placeholder={draft.comps.metricBasis === "forward" ? (zh ? "请填写预测值" : "Enter a forecast") : undefined}
+                onChange={(e) => setDraft({ ...draft, comps: { ...draft.comps, metricValue: e.target.value === "" ? null : Number(e.target.value), forecastEntered: draft.comps.metricBasis === "forward" && e.target.value !== "" } })}
               />
             </label>
             <label className="field-label">
@@ -921,7 +946,10 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
               <span>{zh ? "公司指标口径" : "Company Metric Basis"}</span>
               <select
                 value={draft.comps.metricBasis}
-                onChange={(e) => setDraft({ ...draft, comps: { ...draft.comps, metricBasis: e.target.value as "ltm" | "forward" } })}
+                onChange={(e) => {
+                  const metricBasis = e.target.value as "ltm" | "forward";
+                  setDraft({ ...draft, comps: { ...draft.comps, metricBasis, metricValue: metricBasis === "ltm" ? draft.currentArr : null, forecastEntered: false } });
+                }}
               >
                 <option value="ltm">{zh ? "过去十二个月（LTM）" : "LTM (Historical)"}</option>
                 <option value="forward">{zh ? "未来十二个月（NTM）" : "Forward (NTM)"}</option>
@@ -955,7 +983,7 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
           <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>
             {zh ? "原始倍数：" : "Raw: "}P25 <strong>{output.comps.rawP25}x</strong> / {zh ? "中位数" : "Median"} <strong>{output.comps.rawMedian}x</strong> / P75 <strong>{output.comps.rawP75}x</strong> ({zh ? "均值" : "Mean"} {output.comps.rawMean}x) →{" "}
             {zh ? "折价后中位 " : "Effective Med "}<strong>{Number(output.comps.effectiveMedian.toFixed(6))}x</strong>
-            {output.comps.enterpriseValueMid != null && <div>{zh ? "企业价值中位数 " : "Median EV "}{fmtM(output.comps.enterpriseValueMid)}</div>}
+            {output.comps.enterpriseValueMid != null && <div>{savedInput?.comps.metricBasis === "forward" ? (zh ? "预测试算 · " : "Forecast only · ") : ""}{zh ? "企业价值中位数 " : "Median EV "}{fmtM(output.comps.enterpriseValueMid)}</div>}
             {output.comps.equityComparable ? <div>{zh ? "加融资前净现金后，投前股权价值中位数 " : "Median pre-money equity after net cash "}{fmtM(output.comps.impliedPreMoneyMid)}</div>
               : <div>{zh ? "请核对指标期间、可比倍数并填入净现金，暂不出投前股权价值。" : "Check peer periods, multiples and net cash before calculating pre-money equity."}</div>}
           </div>
@@ -964,6 +992,7 @@ export const ValuationPanel = forwardRef<ValuationPanelHandle, ValuationPanelPro
             <div key={i} style={{ fontSize: 11.5, color: "#94590B", background: "#FBF1E1", border: "1px solid #F0D9AE", padding: "6px 8px", borderRadius: 6, marginTop: 6 }}>
               <AlertTriangle size={12} style={{ verticalAlign: "middle", marginRight: 5 }} />
               {!zh ? w : w.startsWith("Mean") ? "少数高倍数拉高了均值，采用中位数与四分位区间。"
+                : w.startsWith("Metric") ? "收入金额、币种、期间或指标口径待核实，已暂停可比估值。"
                 : w.startsWith("Basis") ? "目标指标与可比倍数的期间不一致，请统一历史或预测口径。"
                 : "并购可比倍数已按少数股权折价调整。"}
             </div>

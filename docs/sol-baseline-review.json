@@ -1,0 +1,182 @@
+{
+  "build": "PD1-f1d97ef5f574",
+  "reviewer": "analyst-assist",
+  "rows": [
+    {
+      "key": "GitLab-ask",
+      "answerDigest": "4d380ce038727d1c16c6baad3ff86274b832d58a437c9cbba059e4b56653e3fd",
+      "usable": null,
+      "fields": {
+        "q2RevenueUSDm": "correct",
+        "q2GrowthPct": "correct",
+        "q2GaapOpMarginPct": "correct",
+        "q3RevenueUSDm": "correct",
+        "q3GrowthPct": "correct",
+        "q3GaapOpMarginPct": "correct"
+      },
+      "sourceVerdicts": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "key": "GitLab-crosscheck",
+      "answerDigest": "bed7e67d114eeb3c157442d966c91ce33ad751b6229b7a17f517d55025a63e91",
+      "usable": null,
+      "fields": {},
+      "sourceVerdicts": [
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "key": "GitLab-thesis",
+      "answerDigest": "b1b9be7bdeb8ef75eafe97d01c4cdb1bc1e222509ad23eb93fff9f95c2f8583c",
+      "usable": null,
+      "fields": {},
+      "sourceVerdicts": []
+    },
+    {
+      "key": "GitLab-challenge",
+      "answerDigest": "66b03dda1b55bc8f350ccaa278b564fc325c097c21e202fa53014e3231a2a94b",
+      "usable": null,
+      "fields": {},
+      "sourceVerdicts": []
+    },
+    {
+      "key": "Hesai-ask",
+      "answerDigest": "c10a659e2408ea4c87ff8c5a7af27af0fd991421f26716d7aac3bfbfb081dae2",
+      "usable": null,
+      "fields": {
+        "netRevenueRMBm": "correct",
+        "netIncomeRMBm": "correct",
+        "lidarUnitsShipped": "correct",
+        "grantees": "correct"
+      },
+      "sourceVerdicts": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "key": "Hesai-crosscheck",
+      "answerDigest": "4883da551ce68864dfcef67b47c9bd901ecb701d08bdff9e3ee0ac6805529b35",
+      "usable": null,
+      "fields": {},
+      "sourceVerdicts": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "key": "Hesai-thesis",
+      "answerDigest": "b1b9be7bdeb8ef75eafe97d01c4cdb1bc1e222509ad23eb93fff9f95c2f8583c",
+      "usable": null,
+      "fields": {},
+      "sourceVerdicts": []
+    },
+    {
+      "key": "Hesai-challenge",
+      "answerDigest": "66b03dda1b55bc8f350ccaa278b564fc325c097c21e202fa53014e3231a2a94b",
+      "usable": null,
+      "fields": {},
+      "sourceVerdicts": []
+    },
+    {
+      "key": "Hugy-ask",
+      "answerDigest": "82936a098450be6a86af708af91011c11228dec55979bc6222430c781d0bacbd",
+      "usable": null,
+      "fields": {
+        "recognizedRevenueUSD": "missing",
+        "operatingCashFlowUSD": "missing",
+        "financingCashFlowUSD": "missing",
+        "sourceOfFinancing": "missing"
+      },
+      "sourceVerdicts": []
+    },
+    {
+      "key": "Hugy-crosscheck",
+      "answerDigest": "52d9d5203ce00b59049975eb78d744dd785a96ee214a769878d67c22ff344431",
+      "usable": null,
+      "fields": {},
+      "sourceVerdicts": []
+    },
+    {
+      "key": "Hugy-thesis",
+      "answerDigest": "b1b9be7bdeb8ef75eafe97d01c4cdb1bc1e222509ad23eb93fff9f95c2f8583c",
+      "usable": null,
+      "fields": {},
+      "sourceVerdicts": []
+    },
+    {
+      "key": "Hugy-challenge",
+      "answerDigest": "66b03dda1b55bc8f350ccaa278b564fc325c097c21e202fa53014e3231a2a94b",
+      "usable": null,
+      "fields": {},
+      "sourceVerdicts": []
+    },
+    {
+      "key": "CrowdStrike-ask",
+      "answerDigest": "fa4714dcc9154e7ec173db07bdb183b4ff4a5c427225fed511b31f865cfcb9af",
+      "usable": null,
+      "fields": {
+        "netNewARRUSDm": "correct",
+        "netNewGrowthPct": "correct",
+        "customerCounts": "correct",
+        "endingARRUSDbn": "missing",
+        "endingGrowthPct": "missing"
+      },
+      "sourceVerdicts": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "key": "CrowdStrike-thesis",
+      "answerDigest": "b1b9be7bdeb8ef75eafe97d01c4cdb1bc1e222509ad23eb93fff9f95c2f8583c",
+      "usable": null,
+      "fields": {},
+      "sourceVerdicts": []
+    }
+  ]
+}

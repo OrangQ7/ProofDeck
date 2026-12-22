@@ -25,7 +25,12 @@ export function sourceLabel(source: TransactionSourceDto | undefined, zh: boolea
 
 /** Where the ARR in a model comes from, in its original currency, including any conversion. */
 export function arrBasisLabel(basis: ArrBasisDto | undefined, zh: boolean, opts?: { publicFiling?: boolean }): string {
-  if (!basis || basis.kind === "assumption") return zh ? "模型占位值 · 材料里没有可用的 ARR" : "Placeholder · no usable ARR in the materials";
+  if (basis?.kind === "analyst_cleared") return zh ? "分析师已清空模型收入，原始披露仍保留。" : "The analyst cleared the model input. Source disclosures are unchanged.";
+  if (basis?.issue === "run_rate") return zh ? "待核实 · 同月 ARR 与 MRR 年化值不一致，请核对日期、币种和订阅范围。" : "Check the date, currency and subscription scope. Reported ARR differs from annualized MRR for the same month.";
+  if (basis?.issue === "period") return zh ? "待核实 · 请核对收入期间，不能以单季代替全年。" : "Verify the reporting period. A partial year cannot stand in for annual revenue.";
+  if (basis?.issue === "currency") return zh ? "待核实 · 请确认收入的原始币种。" : "Verify the original currency of the reported amount.";
+  if (basis?.issue === "unclear") return zh ? "待核实 · 请确认收入金额、单位和期间。" : "Verify the revenue amount, units and period.";
+  if (!basis || basis.kind === "assumption") return zh ? "待核实 · 材料中没有可采用的 ARR 或全年营收。" : "No usable ARR or full-year revenue. Verify the source.";
   if (basis.kind === "unverified_conflict" || (basis.kind === "fx_missing" && basis.settled === "unverified_conflict")) {
     return zh ? "收入资料存在未核实的口径差异，请先对账，暂不展示单一金额。" : "Conflicting revenue figures. Reconcile the sources before using one amount.";
   }
@@ -63,8 +68,9 @@ export function trialReasons(output: ValuationOutputDto, zh: boolean): string[] 
     reasons.push(zh ? "公司披露条款待核验" : "company terms are unverified");
   }
   if (kind === "company_stated" || kind === "analyst") reasons.push(zh ? `${metricName} 未独立核实` : `${metricName} is not independently verified`);
-  if (!kind || kind === "assumption") reasons.push(zh ? `${metricName} 是占位值` : `${metricName} is a placeholder`);
-  if (kind === "fx_missing") reasons.push(zh ? `缺汇率，${metricName} 还没折算` : `no exchange rate, so ${metricName} is a placeholder`);
+  if (kind === "analyst_cleared") reasons.push(arrBasisLabel(output.arrBasis, zh));
+  if (!kind || kind === "assumption") reasons.push(zh ? `${metricName} 待核实` : `${metricName} needs verification`);
+  if (kind === "fx_missing") reasons.push(zh ? `缺汇率，${metricName} 还没折算` : `no exchange rate to convert ${metricName}`);
   if (kind === "reconciled") reasons.push(zh ? `${metricName} 是暂用值，待独立核实` : `${metricName} is provisional`);
   if (kind === "unverified_conflict") reasons.push(zh ? `${metricName} 冲突未核实` : `the ${metricName} conflict is unresolved`);
   if (output.peersAssumed !== false) reasons.push(zh ? "可比公司倍数是模型默认值" : "peer multiples are model defaults");
@@ -88,18 +94,22 @@ export function valuationGrounding(output: ValuationOutputDto | null | undefined
   const pair = original === "USD" ? model : model === "USD" ? original : undefined;
   const conversionSafe = !original || original === model || (supportedCurrency(original) && !!pair
     && output.arrBasis?.fxCurrency === pair && positive(output.arrBasis.fxRate));
-  const arr = validCurrency && conversionSafe && positive(output.currentArr) && (kind === "company_stated" || kind === "reconciled" || kind === "verified" || kind === "analyst");
+  const arr = !output.arrBasis?.issue && validCurrency && conversionSafe && positive(output.currentArr) && (kind === "company_stated" || kind === "reconciled" || kind === "verified" || kind === "analyst");
   const askKind = output.transactionSources?.askingPreMoney?.kind;
   const ask = validCurrency && positive(output.askingPreMoney) && (askKind === "company_stated" || askKind === "analyst");
   const missing: string[] = [];
   if (!validCurrency) missing.push(zh ? "基金币种缺失或暂不支持，请在基金设置核对" : "Review the missing or unsupported currency in fund settings");
-  if (!kind || kind === "assumption" || (!positive(output.currentArr) && kind !== "fx_missing" && kind !== "unverified_conflict")) missing.push(zh ? "未取得可用于估值的 ARR 或全年营收" : "confirm annual recurring revenue or annual turnover");
+  if (kind === "analyst_cleared" || output.arrBasis?.issue) missing.push(arrBasisLabel(output.arrBasis, zh));
+  else if (!kind || kind === "assumption" || (!positive(output.currentArr) && kind !== "fx_missing" && kind !== "unverified_conflict")) missing.push(zh ? "未取得可用于估值的 ARR 或全年营收" : "confirm annual recurring revenue or annual turnover");
   if (kind !== "fx_missing" && !conversionSafe) missing.push(zh ? "历史汇率与收入币种不匹配，请重新填写" : "The recorded FX pair does not match the revenue currency");
   if (kind === "fx_missing") missing.push(zh ? "收入币种与基金币种不同，还没填汇率" : "no exchange rate for the revenue currency");
-  if (kind === "unverified_conflict") missing.push(zh ? "ARR / 收入在材料间有冲突，尚未核实" : "reconcile the conflicting revenue figures");
+  if (kind === "unverified_conflict" && !output.arrBasis?.issue) missing.push(zh ? "ARR / 收入在材料间有冲突，尚未核实" : "reconcile the conflicting revenue figures");
   if (!raiseGrounded(output)) missing.push(zh ? "整轮募资金额待核对" : "check the round size and proposed investment in the model currency");
-  if (output.comps?.enabled !== true || output.comps.peerCount < 2) missing.push(zh ? "缺少有效可比倍数" : "insufficient comparable multiples");
+  if (!output.comps || output.comps.peerCount < 2) missing.push(zh ? "缺少有效可比倍数" : "insufficient comparable multiples");
   else if (output.comps.basisMismatchWarning) missing.push(zh ? "可比倍数与目标指标的期间不一致" : "peer and company periods differ");
+  else if (output.comps.enabled !== true) {
+    if (arr) missing.push(zh ? "可比估值指标与已采用的收入金额或口径不一致" : "check the comparable metric against the adopted amount and basis");
+  }
   else if (output.comps.equityComparable !== true) missing.push(zh ? "需填融资前净现金，将企业价值折算为股权价值" : "confirm pre-round net cash");
   if (output.peersAssumed !== false) missing.push(zh ? "可比公司倍数仍为默认值" : "replace the default multiples with comparable company data");
   const consensus = output.consensus;
@@ -142,6 +152,7 @@ export function arrLine(output: ValuationOutputDto, zh: boolean, opts?: { public
   const metricName = output.arrBasis?.metric === "revenue" ? (zh ? "营业收入" : "Revenue")
     : output.arrBasis?.metric === "mrr" ? (zh ? "MRR 年化" : "Annualized MRR") : "ARR";
   if (!supportedCurrency(output.currency)) return zh ? "基金币种缺失或暂不支持，未折算收入" : "Revenue unavailable in this fund currency";
+  if (output.arrBasis?.kind === "analyst_cleared" || output.arrBasis?.issue) return `${metricName} · ${arrBasisLabel(output.arrBasis, zh)}`;
   if (output.arrBasis?.kind === "unverified_conflict") return zh ? `${metricName}：材料间有冲突，尚未核实，不填数字` : `${metricName} figures conflict. No single figure has been adopted.`;
   if (valuationGrounding(output, zh).arr) return `${metricName} ${output.currency} ${millions(output.currentArr!)}M · ${arrBasisLabel(output.arrBasis, zh, opts)}`;
   if (output.arrBasis?.originalCurrency && output.arrBasis.kind !== "fx_missing" && positive(output.currentArr)) {

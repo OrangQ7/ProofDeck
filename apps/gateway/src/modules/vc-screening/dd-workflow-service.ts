@@ -3,6 +3,7 @@
  * revenue quality inputs and the IC plan. Logic lives in dd-workflow-engine.ts.
  */
 import { randomUUID } from "node:crypto";
+import { activeEvidence } from "../../../../shared/memo-source.js";
 import { rawConflictValue } from "../../../../shared/conflict-values.js";
 
 import type Database from "better-sqlite3";
@@ -22,10 +23,10 @@ import {
   TERM_ASK_STATUSES,
   analyzeRevenueQuality,
   assessRisk,
-  conflictRequest,
+  currentRequests,
+  supportedRequests,
   emptyIcPlan,
   emptyRevenueQualityInput,
-  conflictIsSendable,
   founderRequestText,
   gapRequests,
   icReadiness,
@@ -212,8 +213,8 @@ export class VcDdWorkflowService {
    * What generating the checklist would do, computed without writing: template, scoring-gap and conflict requests
    * not tracked yet, plus unsent conflict requests whose conflict has closed (or reopened).
    */
-  private planRequestSync(dealId: string) {
-    const comp = this.workspace.company(dealId);
+  private planRequestSync(dealId: string, comp=this.workspace.company(dealId),
+    live = supportedRequests(comp.conflicts,new Map(activeEvidence(comp).map(e=>[e.id,e])))) {
     const run = comp.runs[0];
     const tracked = new Set((this.sqlite.prepare("SELECT item_key FROM vc_dd_requests WHERE deal_id=?").all(dealId) as Array<{ item_key: string }>).map((r) => r.item_key));
     const add: Array<{ item: DrlTemplateItem; source: DrlSource }> = [];
@@ -232,13 +233,13 @@ export class VcDdWorkflowService {
     if (!outOfEarlyScope) {
       for (const item of gapRequests(run?.criteria ?? [])) push(item, "gap");
     }
-    for (const c of comp.conflicts) { const sources = this.judgmentSources(c); if (conflictIsSendable(c.metricKey, sources)) push(conflictRequest({ id: c.id, metricKey: c.metricKey, summary: c.summary, periodLabel: c.periodLabel, sources }), "conflict"); }
+    for (const item of live.values()) push(item, "conflict");
     const close: string[] = [];
     const reopen: string[] = [];
     for (const [id, state] of this.conflictStates(dealId)) {
-      const row = this.sqlite.prepare("SELECT id,status,note FROM vc_dd_requests WHERE deal_id=? AND item_key=?").get(dealId, `conflict:${id}`) as { id: string; status: string; note: string | null } | undefined;
+      const row = this.sqlite.prepare("SELECT id,status,note,material_id FROM vc_dd_requests WHERE deal_id=? AND item_key=?").get(dealId, `conflict:${id}`) as { id: string; status: string; note: string | null; material_id: string | null } | undefined;
       if (!row) continue;
-      if (state.status !== "open" && row.status === "not_requested") close.push(row.id);
+      if (state.status !== "open" && row.status === "not_requested" && row.note === null && row.material_id === null) close.push(row.id);
       if (state.status === "open" && row.status === "not_applicable" && row.note === AUTO_CLOSED_NOTE) reopen.push(row.id);
     }
     return { add, close, reopen };
@@ -265,6 +266,44 @@ export class VcDdWorkflowService {
     return { added: plan.add.length, bySource, closed: plan.close.length, reopened: plan.reopen.length };
   }
 
+  /** Called inside the extractor upgrade, never on a read. Only untouched generated
+   * requests may follow the new figures. Sent snapshots, reviews and risk decisions
+   * stay in the audit history, even when the underlying conflict disappears. */
+  reconcileUpgradedRequests(dealId: string, actor: string) {
+    const pending = this.sqlite.prepare(`
+      SELECT r.id,c.id AS conflict_id,c.status
+      FROM vc_dd_requests r JOIN claim_conflicts c ON c.deal_id=r.deal_id AND r.item_key='conflict:'||c.id
+      WHERE r.deal_id=? AND r.source='conflict' AND r.status='not_requested'
+        AND r.note IS NULL AND r.material_id IS NULL AND c.resolved_by IS NULL
+        AND NOT EXISTS (SELECT 1 FROM audit_events a WHERE a.deal_id=r.deal_id AND a.entity_id=r.id AND a.action='dd.request_updated')
+        AND (c.status='open' OR (c.status='dismissed' AND EXISTS (
+          SELECT 1 FROM claim_conflict_members m JOIN claims cl ON cl.id=m.claim_id
+          WHERE m.conflict_id=c.id AND cl.deal_id=r.deal_id AND cl.disabled_reason='superseded_by_extractor_upgrade'
+        )))`).all(dealId) as Array<{id:string; conflict_id:string; status:string}>;
+    if (!pending.length) return;
+    const comp=this.workspace.company(dealId);
+    const current=supportedRequests(comp.conflicts,new Map(activeEvidence(comp).map(e=>[e.id,e])));
+    const closed: string[] = [], refreshed: string[] = [];
+    const now = Date.now();
+    for (const row of pending) {
+      if (row.status === "dismissed") {
+        this.sqlite.prepare("UPDATE vc_dd_requests SET status='not_applicable',note=?,updated_at=?,updated_by=? WHERE id=?")
+          .run(AUTO_CLOSED_NOTE, now, actor, row.id);
+        closed.push(row.id);
+        continue;
+      }
+      const item = current.get("conflict:"+row.conflict_id);
+      if (!item) continue;
+      const result = this.sqlite.prepare(`UPDATE vc_dd_requests SET title_zh=?,title_en=?,updated_at=?,updated_by=?
+        WHERE id=? AND (title_zh<>? OR title_en<>?)`).run(item.titleZh, item.titleEn, now, actor, row.id, item.titleZh, item.titleEn);
+      if (result.changes) refreshed.push(row.id);
+    }
+    if (closed.length || refreshed.length) {
+      this.sqlite.prepare("INSERT INTO audit_events(id,deal_id,actor,action,entity_type,entity_id,after_value,occurred_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+        .run(randomUUID(), dealId, actor, "dd.requests_reconciled", "deal", dealId, JSON.stringify({closed, refreshed}), now, now, now);
+    }
+  }
+
   private conflictStates(dealId: string): Map<string, ConflictState> {
     const rows = this.sqlite.prepare("SELECT id,status FROM claim_conflicts WHERE deal_id=?").all(dealId) as Array<{ id: string; status: string }>;
     return new Map(rows.map((r) => [r.id, { status: r.status }]));
@@ -273,7 +312,7 @@ export class VcDdWorkflowService {
   /** Receipt is not verification. Only the current version can support a new check. */
   private requestDocuments(dealId: string) {
     const rows = this.sqlite.prepare(`SELECT dm.id, dm.title, sv.id versionId, sv.created_at versionAt,
-        dm.processing_status='ready' AND EXISTS (
+        dm.processing_status='ready' AND dm.ai_processing_allowed=1 AND dm.storage_allowed=1 AND EXISTS (
           SELECT 1 FROM evidence_items ei WHERE ei.source_version_id=sv.id AND ei.disabled_at IS NULL
             AND length(trim(ei.quoted_text))>0 AND (dm.source_kind<>? OR ei.evidence_type='verified_fact')
         ) usable
@@ -359,14 +398,15 @@ export class VcDdWorkflowService {
   addRequest(dealId: string, input: { line: DdLine; priority?: DdPriority; title: string; purpose?: string; conflictId?: string }, actor: string): DrlItemDto & { existing: boolean } {
     const comp = this.workspace.company(dealId);
     if (!DD_LINES.includes(input.line) || !input.title?.trim() || input.title.length > 500) throw new VcImportError("vc_dd_request_invalid", 422);
-    const requests = this.listRequests(dealId);
+    const current = supportedRequests(comp.conflicts,new Map(activeEvidence(comp).map(e=>[e.id,e])));
+    const requests = currentRequests(this.listRequests(dealId), current);
     if (input.conflictId) {
       const found = requests.find((r) => r.itemKey === `conflict:${input.conflictId}`);
       if (found) return { ...found, existing: true };
-      const conflict = comp.conflicts.find((c) => c.id === input.conflictId);
-      if (!conflict) throw new VcImportError("vc_dd_request_invalid", 422);
-      this.insertRequest(dealId, conflictRequest({ id: conflict.id, metricKey: conflict.metricKey, summary: conflict.summary, periodLabel: conflict.periodLabel, sources: this.judgmentSources(conflict) }), "conflict", actor);
-      return { ...this.listRequests(dealId).find((r) => r.itemKey === `conflict:${conflict.id}`)!, existing: false };
+      const item = current.get("conflict:"+input.conflictId);
+      if (!item) throw new VcImportError("vc_dd_request_invalid", 422);
+      this.insertRequest(dealId, item, "conflict", actor);
+      return { ...this.listRequests(dealId).find((r) => r.itemKey === item.itemKey)!, existing: false };
     }
     const norm = (t: string) => t.trim().replace(/\s+/g, " ").toLowerCase();
     const same = requests.find((r) => norm(r.titleZh) === norm(input.title) || norm(r.titleEn) === norm(input.title));
@@ -380,6 +420,11 @@ export class VcDdWorkflowService {
   updateRequest(itemId: string, patch: { status?: DrlStatus; materialId?: string | null; note?: string | null }, actor: string): DrlItemDto {
     const dealId = this.dealOfRow("vc_dd_requests", itemId);
     const documents = this.requestDocuments(dealId);
+    const visible = (row: DrlItemDto) => {
+      if (row.source !== "conflict") return row;
+      const comp = this.workspace.company(dealId);
+      return currentRequests([row], supportedRequests(comp.conflicts,new Map(activeEvidence(comp).map(e=>[e.id,e]))))[0]!;
+    };
     const current = this.listRequests(dealId, documents).find((r) => r.id === itemId)!;
     const materialId = patch.materialId === undefined ? current.materialId : patch.materialId;
     const document = materialId ? documents.get(materialId) : undefined;
@@ -394,7 +439,7 @@ export class VcDdWorkflowService {
     const note = patch.note === undefined ? current.note : patch.note?.slice(0, 2000) ?? null;
     // Compare the stored state as well: re-checking a new revision or withdrawing evidence must leave an audit entry.
     const saved = this.sqlite.prepare("SELECT status FROM vc_dd_requests WHERE id=?").get(itemId) as { status: DrlStatus };
-    if (status === current.status && status === saved.status && materialId === current.materialId && note === current.note) return current;
+    if (status === current.status && status === saved.status && materialId === current.materialId && note === current.note) return visible(current);
     const now = Date.now();
     const conflictNumbers = status === "verified" && current.itemKey.startsWith("conflict:")
       ? [...(this.liveConflictNumbers(dealId).get(current.itemKey)?.numbers ?? [])] : undefined;
@@ -404,19 +449,13 @@ export class VcDdWorkflowService {
       this.sqlite.prepare("INSERT INTO audit_events(id,deal_id,actor,action,entity_type,entity_id,before_value,after_value,occurred_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
         .run(randomUUID(), dealId, actor, "dd.request_updated", "dd_request", itemId, JSON.stringify({ status: saved.status, materialId: current.materialId, note: current.note }), JSON.stringify({ status, materialId, note, sourceVersionId: document?.versionId, conflictNumbers }), now, now, now);
     })();
-    return this.listRequests(dealId).find((r) => r.id === itemId)!;
+    return visible(this.listRequests(dealId).find((r) => r.id === itemId)!);
   }
 
   founderRequest(dealId: string, locale: "zh" | "en"): string {
     // Export current, supportable asks only. Keep the sent snapshot on the timeline for audit.
-    const live = new Map<string, DrlTemplateItem>();
-    for (const conflict of this.workspace.company(dealId).conflicts) {
-      const sources = this.judgmentSources(conflict);
-      if (conflictIsSendable(conflict.metricKey, sources)) {
-        const item = conflictRequest({ id: conflict.id, metricKey: conflict.metricKey, summary: conflict.summary, periodLabel: conflict.periodLabel, sources });
-        live.set(item.itemKey, item);
-      }
-    }
+    const comp = this.workspace.company(dealId);
+    const live = supportedRequests(comp.conflicts,new Map(activeEvidence(comp).map(e=>[e.id,e])));
     const open = this.listRequests(dealId).flatMap((r) => {
       if (r.status !== "not_requested" && r.status !== "requested" && r.status !== "discrepancy") return [];
       const current = r.itemKey.startsWith("conflict:") ? live.get(r.itemKey) : r;
@@ -467,9 +506,16 @@ export class VcDdWorkflowService {
     return source;
   }
 
-  private exclusionSupported(review: RiskReviewRow): boolean {
+  private exclusionSupported(dealId: string, review: RiskReviewRow): boolean {
     const ids = parse<string[]>(review.evidence_json, []);
-    return ids.length > 0 && citationsStand(this.sqlite, ids);
+    if (!ids.length || !citationsStand(this.sqlite, ids)) return false;
+    // Re-labelling a passage can preserve its wording. Its material must
+    // still be permitted for this deal before the exclusion can lift a gate.
+    const permitted = this.sqlite.prepare(`SELECT 1 FROM evidence_items ei
+      JOIN source_versions sv ON sv.id=ei.source_version_id
+      JOIN deal_materials dm ON dm.id=sv.deal_material_id AND dm.current_version=sv.version
+      WHERE ei.id=? AND dm.deal_id=? AND dm.ai_processing_allowed=1 AND dm.storage_allowed=1`);
+    return ids.every(id => !!permitted.get(id,dealId));
   }
 
   private listRisks(dealId: string, requests: DrlItemDto[], asks: TermAskDto[], checkSize: number | null): RiskDto[] {
@@ -504,7 +550,7 @@ export class VcDdWorkflowService {
         inherentRating: a.inherentRating, residualRating: a.residualRating, mitigated: a.mitigated, residualIgnored: a.residualIgnored,
         falsePositiveEligible: Boolean(source),
         excludedFromGate: Boolean(source && latest?.action === "exclude"
-          && latest.conflict_id === source.id && latest.conflict_updated_at === source.updated_at && this.exclusionSupported(latest)),
+          && latest.conflict_id === source.id && latest.conflict_updated_at === source.updated_at && this.exclusionSupported(dealId,latest)),
         reviewHistory: history.map((review) => ({ action: review.action, reviewer: review.reviewer, evidenceIds: parse<string[]>(review.evidence_json, []),
           reason: review.reason, conflictId: review.conflict_id, reviewedAt: new Date(review.reviewed_at).toISOString() })),
         updatedAt: new Date(Number(r.updated_at)).toISOString(),
@@ -771,7 +817,7 @@ export class VcDdWorkflowService {
         if (evidenceIds.length === 0) throw new VcImportError("vc_dd_risk_review_evidence_required", 422);
         const known = new Set(this.reviewEvidence(dealId).map((e) => e.id));
         if (evidenceIds.some((id) => !known.has(id))) throw new VcImportError("vc_dd_risk_review_evidence_invalid", 422);
-        if (latest?.action === "exclude" && latest.conflict_updated_at === eligible.updated_at && this.exclusionSupported(latest)) return;
+        if (latest?.action === "exclude" && latest.conflict_updated_at === eligible.updated_at && this.exclusionSupported(dealId,latest)) return;
       }
       if (action === "reopen" && latest?.action !== "exclude") throw new VcImportError("vc_dd_risk_not_excluded", 409);
       const source = sources.find((s) => s.id === conflictId);
@@ -872,20 +918,23 @@ export class VcDdWorkflowService {
 
   // ---------------------------------------------------------------- Workflow view
 
-  workflow(dealId: string) {
+  workflow(dealId: string, comp = this.workspace.company(dealId),
+    valuation = this.analytics.getValuation(dealId, comp),
+    waterfall = this.analytics.getWaterfall(dealId, valuation, comp.evidence)) {
     // Read-only: opening a deal never adds or changes requests. Suggestions are reported, and generated on request.
-    const syncPlan = this.planRequestSync(dealId);
+    const active = new Map(activeEvidence(comp).map(e => [e.id,e]));
+    const supported = supportedRequests(comp.conflicts,active);
+    const syncPlan = this.planRequestSync(dealId,comp,supported);
     const suggestedRequests = {
       add: syncPlan.add.length,
       bySource: syncPlan.add.reduce<Record<string, number>>((acc, { source }) => ({ ...acc, [source]: (acc[source] ?? 0) + 1 }), {}),
       close: syncPlan.close.length,
       reopen: syncPlan.reopen.length,
     };
-    const comp = this.workspace.company(dealId);
     const documents = this.requestDocuments(dealId);
-    const requests = this.listRequests(dealId, documents);
+    const requests = currentRequests(this.listRequests(dealId, documents),supported);
     const termAsks = this.listTermAsks(dealId);
-    const currentEvidence = this.reviewEvidence(dealId, comp.evidence, documents);
+    const currentEvidence = this.reviewEvidence(dealId, comp.evidence, documents).filter(e=>active.has(e.id));
     const historicalEvidence = new Map(comp.evidence.map(e => [e.id, e]));
     const activeRevisions = new Map<string, string>();
     // Reclassifying a quote (e.g. marking the same passage fact-checked) changes its ID but not the risk it supports.
@@ -902,21 +951,27 @@ export class VcDdWorkflowService {
       const conflictId = sourceConflictId(r.sourceKey);
       const cited = [...r.evidenceIds, ...(conflictId ? liveByConflict.get(conflictId) ?? [] : [])];
       const evidenceIds = [...new Set(cited.map(id => activeRevisions.get(id) ?? id))];
+      // Keep the original risk and all review decisions in storage. A generated
+      // observation is a snapshot and must not quote a superseded disclosure.
+      const changed = !!r.sourceKey && (evidenceIds.some(id=>!active.has(id)) ||
+        (conflictId && (!liveByConflict.has(conflictId) ||
+          evidenceIds.some(id=>!liveByConflict.get(conflictId)!.includes(id)))));
+      if(changed) return {...r,evidenceIds:evidenceIds.filter(id=>active.has(id)),
+        title:conflictId && /^数据冲突：/.test(r.title) ? r.title : "风险依据已变更，待复核",
+        observation:"原文或材料权限已变更，请核对当前依据。"};
       return { ...r, evidenceIds };
     });
     // An open hard conflict blocks even before anyone imports it into the register (viewing never writes).
     const registered = new Set(risks.map((r) => sourceConflictId(r.sourceKey)).filter(Boolean));
     const unregisteredConflicts = comp.conflicts.filter((c) => !registered.has(c.id))
       .map((c) => ({ id: c.id, metricKey: c.metricKey, periodLabel: c.periodLabel, summary: c.summary,
-        values: c.members.map(rawConflictValue) }));
+        values: c.members.filter(m=>m.evidence.some(e=>active.has(e.id))).map(rawConflictValue) }));
     const gate = riskGate([
       ...risks.filter((r) => !r.excludedFromGate).map((r) => r.residualRating),
       ...unregisteredConflicts.map(() => "critical" as const),
     ]);
     const { revenue, plan } = this.dealInputs(dealId);
     const revenueOutput = analyzeRevenueQuality(revenue, this.summaryArrClaims(dealId));
-    const valuation = this.analytics.getValuation(dealId);
-    const waterfall = this.analytics.getWaterfall(dealId);
     const run = comp.runs[0];
     const readiness = icReadiness({
       criteria: (run?.criteria ?? []).map((c) => ({ criterionKey: c.criterionKey, rawScore: c.rawScore, verified: c.verified })),
@@ -941,7 +996,15 @@ export class VcDdWorkflowService {
       risks,
       unregisteredConflicts,
       suggestedRequests,
-      judgment: this.judgmentSubjects(dealId, comp.conflicts, requests, currentEvidence),
+      judgment: this.judgmentSubjects(dealId, comp.conflicts, requests, currentEvidence).map(s=>{
+        const sources = s.sources.filter(ref=>ref.evidenceId && active.has(ref.evidenceId));
+        // A note may discuss all figures in the comparison even when only
+        // one was selected as its primary citation. Keep old prose in history.
+        const current = (id:string) => active.has(activeRevisions.get(id) ?? id);
+        const stale = sources.length!==s.sources.length || s.latest?.evidenceIds.some(id=>!current(id)) ||
+          s.latest?.sources.some(ref=>ref.evidenceId && !current(ref.evidenceId));
+        return {...s, sources, latest:stale && s.latest ? {...s.latest,evidenceWithdrawn:true} : s.latest};
+      }),
       dealOwner: comp.deal.owner,
       riskReviewer: this.riskReviewer(dealId),
       // Labels for the evidence that risks cite, so a reviewer can pick what they checked.

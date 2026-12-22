@@ -42,6 +42,7 @@ interface MetricRow {
   metricKey: "arr" | "retention" | "margin" | "customers" | "funding";
   label: string;
   evidenceId?: string;
+  exact?: string;
   value: string;
   context: string;
   status: { text: string; tone: DotTone; verified?: boolean };
@@ -305,17 +306,17 @@ export function ProjectBriefSummary({
     },
   ];
 
-  if (outOfEarlyScope && showRevenue) {
+  if (outOfEarlyScope && data.filingFacts?.length) {
     const facts = filingRows(data,zh).filter(f => !conflictMetrics.has(f.metric));
     if (facts.length) {
-      if (facts.some(f=>f.metric==="revenue") && !conflictMetrics.has("revenue")) metricRows.shift();
+      if (showRevenue && facts.some(f=>f.metric==="revenue") && !conflictMetrics.has("revenue")) metricRows.shift();
       if (facts.some(f=>f.metric==="gross_margin")) {
         const margin = metricRows.findIndex(row=>row.metricKey==="margin");
         if (margin>=0) metricRows.splice(margin,1);
       }
       metricRows.unshift(...facts.map((f):MetricRow=>({
         metricKey: f.metric==="gross_margin" ? "margin" : "arr", label:f.label,
-        value:f.value, context:f.source, evidenceId:f.evidenceId,
+        value:f.value, exact:f.exact, context:f.source, evidenceId:f.evidenceId,
         status:{ text:zh?"披露待核实":"Unverified", tone:"neutral" },
       })));
     }
@@ -328,19 +329,22 @@ export function ProjectBriefSummary({
     }
   }
   const verifiedMetricCount = metricRows.filter((m) => m.status.verified).length;
+  // An empty register says nothing about unverified figures. Take the
+  // reviewer directly to a live source when there is no higher priority.
+  const reviewPending = !excluded && gate?.gate === "clear" && !items.length && verifiedMetricCount < metricRows.length;
+  const nextMetric = reviewPending && onInspect ? metricRows.find(row =>
+    !row.status.verified && row.value !== "—" && row.evidenceId &&
+    data.evidence.some(e => e.id === row.evidenceId && !e.disabledAt && !e.publicLead)
+  ) : undefined;
 
   return (
     <div className="bento-grid panel-reveal" style={{ marginBottom: 20 }}>
       {outOfEarlyScope ? (
         <div className="brief-scope-strip bento-span-12" role="status">
           <span>
-            <strong>{zh ? "适用范围提示：" : "Scope notice: "}</strong>
             {zh
-              ? "当前项目属于硬件、阶段未明或 B 轮以后，已关闭早期 SaaS 红线一票否决，仅保留事实抽数、冲突核对与补件清单。"
-              : "Hardware, unconfirmed-stage, or Series B+ deal — early-stage SaaS red lines are disabled; showing extraction, conflict check, and DD requests only."}
-          </span>
-          <span className="pill pill-neutral" style={{ flexShrink: 0 }}>
-            {zh ? "仅抽取与核对" : "Extract & check"}
+              ? "早期 SaaS 评分模板不适用于当前项目。可核对原文、处理冲突并整理补件。"
+              : "The early-stage SaaS rubric does not apply here. Check sources, resolve discrepancies and request missing documents."}
           </span>
         </div>
       ) : null}
@@ -363,7 +367,7 @@ export function ProjectBriefSummary({
         <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <span className="status-inline">
-              <span className={`status-dot is-${gateTone}`} aria-hidden="true" />
+              <span className={`status-dot is-${reviewPending ? "neutral" : gateTone}`} aria-hidden="true" />
               <span style={{ fontWeight: 600, color: "var(--ink-primary)", fontSize: 12.5 }}>
                 {blocked
                   ? (pendingHistorical.length > 0 && pendingHistorical.length === (gate?.openCritical ?? 0)
@@ -379,15 +383,21 @@ export function ProjectBriefSummary({
             </span>
           </div>
           <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, letterSpacing: "-0.025em", color: "var(--ink-primary)", lineHeight: 1.3 }}>
-            {heroHeadline}
+            {reviewPending
+              ? (zh ? `还有 ${metricRows.length-verifiedMetricCount} 项核心指标待核实`
+                  : `${metricRows.length-verifiedMetricCount} key metrics pending verification`)
+              : heroHeadline}
           </h2>
           <p className="muted-copy" style={{ margin: 0, fontSize: 13, lineHeight: 1.55, maxWidth: "74ch" }}>
-            {heroSub}
+            {nextMetric
+              ? (zh ? `先从${nextMetric.label}入手，核对原文中的期间、单位和统计口径。`
+                  : `Start with ${nextMetric.label}. Check the period, units and definition in the source.`)
+              : heroSub}
           </p>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", justifyContent: "flex-end" }}>
-          <div
+          {(!checkOnly || data.deal.evidenceCoverage != null) && <div
             className="bento-subtile"
             style={{ padding: "10px 14px", minWidth: 168, flexDirection: "row", alignItems: "center", gap: 12 }}
             title={zh ? "引用覆盖率不代表已人工核实" : "Citation coverage is independent of manual verification"}
@@ -406,15 +416,15 @@ export function ProjectBriefSummary({
                   : `${data.deal.evidenceCoverage != null ? `${Math.round(data.deal.evidenceCoverage)}%` : "—"} cited`}
               </span>
             </div>
-          </div>
+          </div>}
 
           <button
             type="button"
             className="btn-primary"
             style={{ padding: "10px 18px" }}
-            onClick={() => onOpenDd(blocked ? undefined : items[0]?.requestKey)}
+            onClick={() => nextMetric?.evidenceId ? onInspect?.(nextMetric.evidenceId) : onOpenDd(blocked ? undefined : items[0]?.requestKey)}
           >
-            {ctaLabel}
+            {nextMetric ? (zh ? "核对原文" : "Check source") : ctaLabel}
             <ArrowRight size={14} />
           </button>
         </div>
@@ -653,7 +663,7 @@ export function ProjectBriefSummary({
                   borderTop: idx === 0 ? "none" : "1px solid var(--border-rule)",
                   cursor: onOpenMetric ? "pointer" : "default",
                 }}
-                title={onOpenMetric ? (zh ? `在「证据 · 按指标核实」中查看 ${row.label} 原文` : `Inspect ${row.label} evidence`) : undefined}
+                title={row.exact ? `${row.label} · ${row.exact} · ${row.context}` : onOpenMetric ? (zh ? `在「证据 · 按指标核实」中查看 ${row.label} 原文` : `Inspect ${row.label} evidence`) : undefined}
               >
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 13, fontWeight: 500, color: "var(--ink-primary)" }}>{row.label}</div>

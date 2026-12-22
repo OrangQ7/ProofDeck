@@ -12,6 +12,7 @@
  */
 
 import type { TransactionSources, ArrBasis } from "./transaction-terms.js";
+import { ownershipPct } from "./ownership.js";
 
 export type ValuationVerdict = "cheap" | "fair" | "expensive" | "insufficient_data";
 export type MultipleBasis = "ltm" | "forward";
@@ -57,7 +58,9 @@ export interface ScenarioItemInput {
 
 export interface CompsInputs {
   /** Current or forward metric value (e.g. ARR in currency millions) */
-  metricValue: number;
+  metricValue: number | null;
+  /** Set only when the analyst has supplied a forecast for this basis. */
+  forecastEntered?: boolean;
   metricLabel: string;
   metricBasis: MultipleBasis;
   /** Pre-financing cash less debt, in model millions. Zero must also be explicit. */
@@ -370,11 +373,35 @@ export function validValuationAssumptions(input: ValuationModelInput): boolean {
       && within(s.probability, 0, 1) && money(s.exitValue) && within(s.exitYears, 1, 100) && within(s.futureDilution, 0, .9))
     || new Set(input.scenarios.map((s) => s.key)).size !== 4
     || Math.abs(input.scenarios.reduce((sum, s) => sum + s.probability, 0) - 1) > 1e-8) return false;
-  return !!c && money(c.metricValue) && c.metricValue > 0 && ["ltm", "forward"].includes(c.metricBasis)
+  return !!c && (c.metricValue === null ? input.currentArr == null || c.metricBasis === "forward" : money(c.metricValue) && c.metricValue > 0)
+    && ["ltm", "forward"].includes(c.metricBasis)
     && ["ltm", "forward"].includes(c.multipleBasis) && typeof c.isMaComps === "boolean"
     && (c.preRoundNetCash == null || money(Math.abs(c.preRoundNetCash)) && Number.isFinite(c.preRoundNetCash))
     && Array.isArray(c.peerMultiples) && c.peerMultiples.length >= 2 && c.peerMultiples.every((m) => within(m, 0, 1e6) && m > 0)
     && within(c.minorityDiscountPct, 0, .7) && within(c.illiquidityDiscountPct, 0, .7);
+}
+
+/** A company input must reproduce the reported amount and use the exact
+ * original/model FX pair. Standalone what-if calculations have no sources. */
+function currentMetricUsable(input: ValuationModelInput) {
+  const { arrBasis: basis, currentArr } = input;
+  if (currentArr == null || !Number.isFinite(currentArr) || currentArr <= 0) return false;
+  if (!basis) return !input.transactionSources;
+  const model = input.currency === "RMB" ? "CNY" : input.currency;
+  const supported = ["USD", "GBP", "EUR", "SGD", "CNY"];
+  if (basis.issue || !supported.includes(model)) return false;
+  if (basis.kind === "analyst") return true;
+  if (!["verified", "reconciled", "company_stated"].includes(basis.kind)) return false;
+  const { originalAmount: amount, originalCurrency: source, fxRate, fxCurrency } = basis;
+  if (!source || !supported.includes(source) || !amount || !Number.isFinite(amount) || amount <= 0) return false;
+  if (source === model) {
+    if (fxRate != null || fxCurrency != null) return false;
+  } else {
+    const leg = source === "USD" ? model : model === "USD" ? source : null;
+    if (!leg || leg !== fxCurrency || !fxRate || !Number.isFinite(fxRate) || fxRate <= 0) return false;
+  }
+  const restored = currentArr * 1e6 * (fxRate ?? 1);
+  return Math.abs(restored - amount) <= Number.EPSILON * 16 * Math.max(1, amount);
 }
 
 export function evaluateValuationModel(input: ValuationModelInput): ValuationModelOutput {
@@ -462,8 +489,7 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
   const requiredExitValue = dilutedOwnershipAtExit > 0 ? (investmentAmount * targetMoic) / dilutedOwnershipAtExit : 0;
   const requiredExitRevenue = exitMultiple > 0 ? requiredExitValue / exitMultiple : null;
   let impliedAnnualGrowthPct: number | null = null;
-  const usableMetric = input.currentArr != null && input.currentArr > 0 && Number.isFinite(input.currentArr)
-    && (!input.arrBasis ? !input.transactionSources : ["company_stated", "verified", "reconciled", "analyst"].includes(input.arrBasis.kind));
+  const usableMetric = currentMetricUsable(input);
   if (usableMetric && input.currentArr != null && requiredExitRevenue != null && requiredExitRevenue > 0) {
     impliedAnnualGrowthPct = round2((Math.pow(requiredExitRevenue / input.currentArr, 1 / exitYears) - 1) * 100);
   }
@@ -502,12 +528,20 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
   // 4. ICM / ECM Median & IQR Comps Valuation
   const compsIn = input.comps;
   const cleanPeers = (compsIn.peerMultiples ?? []).filter((m) => Number.isFinite(m) && m > 0).sort((a, b) => a - b);
-  const compsEnabled = cleanPeers.length >= 2 && Number(compsIn.metricValue) > 0;
+  const peersReady = cleanPeers.length >= 2;
+  const linked = Boolean(input.transactionSources || input.arrBasis);
+  const label = input.arrBasis?.metric === "revenue" ? "revenue" : "arr";
+  // Keep standalone scenarios independent. A deal's historical metric cannot
+  // be relabelled as a forecast or switched from revenue to ARR by a peer edit.
+  const forecast = compsIn.metricBasis === "forward";
+  const matchedMetric = !linked || (usableMetric && typeof compsIn.metricLabel === "string" && compsIn.metricLabel.trim().toLowerCase() === label &&
+    (forecast ? compsIn.forecastEntered === true : compsIn.metricValue === input.currentArr));
+  const compsEnabled = peersReady && matchedMetric && compsIn.metricValue != null && Number.isFinite(compsIn.metricValue) && compsIn.metricValue > 0;
 
-  const rawP25 = compsEnabled ? round2(percentile(cleanPeers, 0.25)) : 0;
-  const rawMedian = compsEnabled ? round2(percentile(cleanPeers, 0.50)) : 0;
-  const rawP75 = compsEnabled ? round2(percentile(cleanPeers, 0.75)) : 0;
-  const rawMean = compsEnabled ? round2(cleanPeers.reduce((a, b) => a + b, 0) / cleanPeers.length) : 0;
+  const rawP25 = peersReady ? round2(percentile(cleanPeers, 0.25)) : 0;
+  const rawMedian = peersReady ? round2(percentile(cleanPeers, 0.50)) : 0;
+  const rawP75 = peersReady ? round2(percentile(cleanPeers, 0.75)) : 0;
+  const rawMean = peersReady ? round2(cleanPeers.reduce((a, b) => a + b, 0) / cleanPeers.length) : 0;
 
   const minorityFactor = compsIn.isMaComps ? clamp(1 - (Number(compsIn.minorityDiscountPct) || 0), 0.3, 1) : 1;
   const illiqFactor = clamp(1 - (Number(compsIn.illiquidityDiscountPct) || 0), 0.3, 1);
@@ -529,8 +563,9 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
   const compsHigh = equityValue(0.75);
 
   const outlierSkewWarning = compsEnabled && rawMedian > 0 && rawMean / rawMedian >= 1.2;
-  const basisMismatchWarning = compsEnabled && compsIn.metricBasis !== compsIn.multipleBasis;
+  const basisMismatchWarning = peersReady && compsIn.metricBasis !== compsIn.multipleBasis;
   const compsWarnings: string[] = [];
+  if (!matchedMetric) compsWarnings.push("Metric pending verification. Confirm the amount, currency, period and metric before pricing.");
   if (outlierSkewWarning) {
     compsWarnings.push(`Mean (${rawMean}x) exceeds Median (${rawMedian}x) by ${Math.round(((rawMean / rawMedian) - 1) * 100)}% — using Median & IQR to prevent outlier inflation.`);
   }
@@ -596,7 +631,10 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
   } else if (basisMismatchWarning) {
     suppressed = true;
     suppressionReason = "可比倍数与目标指标口径不一致（LTM vs Forward），已禁止硬合成综合估值价，请先统一口径后再比较。";
-  } else if (input.modelWarning || !input.transactionSources || !usableMetric || usesDefaultPeers(cleanPeers) || !equityComparable
+  } else if (!matchedMetric) {
+    suppressed = true;
+    suppressionReason = "收入金额、币种、期间或指标口径待核实，暂停可比估值。";
+  } else if (forecast || input.modelWarning || !input.transactionSources || !usableMetric || usesDefaultPeers(cleanPeers) || !equityComparable
     || !["USD", "CNY", "RMB", "GBP", "EUR", "SGD"].includes(currency)
     || input.transactionSources.roundRaiseAmount.kind === "assumption") {
     suppressed = true;
@@ -687,8 +725,8 @@ export function evaluateValuationModel(input: ValuationModelInput): ValuationMod
     reverseAsk: {
       askingPreMoney,
       askingPostMoney,
-      ownershipAtAskPct: round2(ownershipAtAsk * 100),
-      dilutedOwnershipAtExitPct: round2(dilutedOwnershipAtExit * 100),
+      ownershipAtAskPct: ownershipPct(ownershipAtAsk),
+      dilutedOwnershipAtExitPct: ownershipPct(dilutedOwnershipAtExit),
       targetMoic,
       requiredExitValue: requiredExitValue,
       requiredExitRevenue: requiredExitRevenue == null ? null : requiredExitRevenue,

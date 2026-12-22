@@ -186,13 +186,13 @@ test("model setup is optional and routes questions only when explicitly configur
       assert.equal(String(url), "http://127.0.0.1:1/v1/chat/completions");
       assert.equal(options.headers.authorization, "Bearer test-placeholder");
       const content = JSON.stringify({reply:"Test response",proposals:[]});
-      return Response.json({choices:[{message:{content}}]});
+      return Response.json({model:"gpt-6.2-sol",choices:[{message:{content}}]});
     };
     const ask = instruction => call("/v1/vc/copilot/propose", { instruction, dealIds:[dealId], locale:"en" });
     assert.equal((await ask("Explain the risks")).engine,"local-parser");
     assert.equal(calls,0);
     const settings = await call("/v1/vc/runtime-config", {provider:"openai", apiKey:"test-placeholder",
-      baseUrl:"http://127.0.0.1:1/v1",model:"stub",pdfVisionMode:"off"}, "PUT");
+      baseUrl:"http://127.0.0.1:1/v1",model:"gpt-6.2-sol",pdfVisionMode:"off"}, "PUT");
     assert.equal(settings.apiKey,undefined);
     assert.equal((await ask("Explain the risks")).reply,"Test response");
     assert.equal((await ask("Add note: Read contracts")).engine,"local-parser");

@@ -30,7 +30,10 @@ export function riskReview(r: RiskDto, dd: DdWorkflowDto, zh: boolean) {
 }
 
 export function reviewRecord(s: JudgmentSubjectDto, zh: boolean) {
-  const stale = s.open && (newerFigures(s).length > 0 || (s.latest?.status !== "verified" && s.latest?.evidenceWithdrawn));
+  if(s.latest?.evidenceWithdrawn) return zh
+    ? "原记录所依据的材料已变更或不再可用，原结论已失效。请重新核实。"
+    : "Supporting evidence changed or is unavailable. The earlier finding no longer stands. Recheck the sources.";
+  const stale = s.open && newerFigures(s).length > 0;
   const note = noteSummary(s.latest, zh) + (zh && s.latest?.createdAt.endsWith("Z") ? " UTC" : "");
   const by = s.latest && /^(分析师|analyst|gp|local-user)$/i.test(s.latest.author.trim())
     ? (zh ? "（仅记录角色，个人署名缺失）" : " (role only)") : "";

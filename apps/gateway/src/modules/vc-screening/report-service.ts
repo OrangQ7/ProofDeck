@@ -1,9 +1,18 @@
+import { memoSourceMatches } from "../../../../shared/memo-source.js";
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { isPublicLead } from './extraction-source.js';
 import { VcImportError } from './import-service.js';
 import { VcInstitutionalMemoryService } from './institutional-memory-service.js';
 import type { ModuleReview, ModuleReviewInput, ReportDto, ReportInput, ReportSnapshot, ReviewedCriterion } from './report-types.js';
 type Row = Record<string, any>;
+function memoSource(row: Row) {
+  return {
+    id: row.id, sourceVersionId: row.source_version_id, blockIndex: row.block_index, quotedText: row.quoted_text,
+    locationType: row.location_type, locationValue: row.location_value, supersedesId: row.supersedes_id,
+    locatorMetadata: row.locator_metadata ? JSON.parse(row.locator_metadata) : {},
+  };
+}
 const parse = <T>(v: string): T => JSON.parse(v) as T;
 const dimensions = ['team','problem','market','product','traction','business_gtm','competition_moat','financing_deal'];
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -59,10 +68,18 @@ export class VcReportService {
       if (state.latest.length !== 8 || state.latest.some((m) => m.action === 'flag' || m.sourceResultId !== state.sourceResultId)) throw new VcImportError('vc_report_all_modules_review_required', 409);
       if (input.reviewIds.length !== 8 || new Set(input.reviewIds).size !== 8 || state.latest.some((m) => !input.reviewIds.includes(m.id))) throw new VcImportError('vc_report_review_stale_reload', 409);
       const criteria = state.latest.flatMap((m) => m.criteria); this.validateCriteria(run.deal_id, criteria);
-      const conflictRows = this.sqlite.prepare("SELECT DISTINCT cc.id conflict_id,cel.evidence_item_id FROM claim_conflicts cc JOIN claim_conflict_members cm ON cm.conflict_id=cc.id JOIN claims c ON c.id=cm.claim_id JOIN claim_evidence_links cel ON cel.claim_id=c.id WHERE cc.deal_id=? AND c.deal_id=cc.deal_id AND cc.status='open' AND cel.deleted_at IS NULL ORDER BY cc.id,cel.evidence_item_id").all(run.deal_id) as Row[];
+      const conflictRows = this.sqlite.prepare("SELECT DISTINCT cc.id conflict_id,cel.evidence_item_id FROM claim_conflicts cc JOIN claim_conflict_members cm ON cm.conflict_id=cc.id JOIN claims c ON c.id=cm.claim_id JOIN claim_evidence_links cel ON cel.claim_id=c.id WHERE cc.deal_id=? AND c.deal_id=cc.deal_id AND cc.status='open' AND cel.deleted_at IS NULL AND cel.relationship<>'context' ORDER BY cc.id,cel.evidence_item_id").all(run.deal_id) as Row[];
       const ids = [...new Set([...criteria.flatMap((c) => c.evidenceIds), ...input.evidenceIds, ...conflictRows.map((r) => String(r.evidence_item_id))])];
-      if ((input.support.trim() || input.against.trim()) && !ids.length) throw new VcImportError('vc_report_summary_citation_required', 422);
+      // A citation collected for another criterion or an open conflict is not
+      // an endorsement of the reviewer's summary. Require its own sources.
+      const disputed = new Set(conflictRows.map(row => String(row.evidence_item_id)));
+      if ((input.support.trim() || input.against.trim()) && !input.evidenceIds.length) throw new VcImportError('vc_report_summary_citation_required', 422);
       const citations = ids.map((id, i) => this.citation(run.deal_id, id, i));
+      if (input.finalDecision === 'proceed' || input.finalDecision === 'reject') {
+        const support = [...input.evidenceIds, ...criteria.filter(c => c.score !== null).flatMap(c => c.evidenceIds)];
+        if (!support.length || support.some(id => disputed.has(id)))
+          throw new VcImportError('vc_report_decision_evidence_review_required', 422);
+      }
       const overridden = new VcInstitutionalMemoryService(this.sqlite).recordOverride(runId, { result: input.finalDecision, reason: input.decisionReason, evidenceIds: ids, actor, promoteToMemory: false });
       const version = (this.sqlite.prepare('SELECT COALESCE(MAX(version),0)+1 n FROM vc_screening_reports WHERE deal_id=?').get(run.deal_id) as { n: number }).n;
       const scored = criteria.filter((c) => c.score !== null), scoredWeight = scored.reduce((s,c) => s+c.weightBps, 0);
@@ -111,8 +128,12 @@ export class VcReportService {
     }
   }
   private citation(dealId: string, id: string, index: number): ReportSnapshot['citations'][number] {
-    const e = this.sqlite.prepare('SELECT ei.*,sv.version,dm.title FROM evidence_items ei JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id JOIN deals d ON d.id=dm.deal_id WHERE ei.id=? AND dm.deal_id=? AND ei.disabled_at IS NULL AND dm.deleted_at IS NULL AND d.deleted_at IS NULL AND dm.ai_processing_allowed=1 AND dm.storage_allowed=1').get(id,dealId) as Row | undefined;
-    if (!e) throw new VcImportError('vc_report_evidence_unavailable', 422, { evidenceId: id });
+    const e = this.sqlite.prepare('SELECT ei.*,sv.version,dm.title,dm.source_kind FROM evidence_items ei JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id JOIN deals d ON d.id=dm.deal_id WHERE ei.id=? AND dm.deal_id=? AND ei.disabled_at IS NULL AND dm.deleted_at IS NULL AND d.deleted_at IS NULL AND dm.ai_processing_allowed=1 AND dm.storage_allowed=1 AND sv.version=dm.current_version').get(id,dealId) as Row | undefined;
+    if (!e || isPublicLead(e.source_kind, e.evidence_type) || e.evidence_type === 'analyst_note' || !e.title?.trim() ||
+        !memoSourceMatches(memoSource(e), previousId => {
+          const row = this.sqlite.prepare('SELECT * FROM evidence_items WHERE id=? AND source_version_id=?').get(previousId, e.source_version_id) as Row | undefined;
+          return row ? memoSource(row) : undefined;
+        })) throw new VcImportError('vc_report_evidence_unavailable', 422, { evidenceId: id });
     return { id, label: 'E'+(index+1), quote: e.quoted_text, sourceVersionId: e.source_version_id, version: e.version, materialTitle: e.title, locationType: e.location_type, locationValue: e.location_value, contentHash: e.content_hash };
   }
   private reviewDto(r: Row): ModuleReview { return { id: r.id, runId: r.screening_run_id, dimensionKey: r.dimension_key, version: r.version, action: r.action, reason: r.reason, criteria: parse(r.criterion_snapshot), sourceResultId: r.source_result_id, reviewer: r.reviewer, createdAt: new Date(r.created_at).toISOString() }; }

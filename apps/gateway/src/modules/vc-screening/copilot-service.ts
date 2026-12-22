@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { configuredAnthropicClient } from "./anthropic-client.js";
+import { VC_OPENAI_MODEL, verifiedChat, VcOpenAIError } from "./openai-model.js";
 
 import { VcInstitutionalMemoryService } from "./institutional-memory-service.js";
 import { VcImportError } from "./import-service.js";
@@ -158,7 +159,11 @@ export class VcCopilotService {
     // score edits, memory writes, or chart actions.
     const cfg = this.getRuntimeConfig();
     let result: CopilotProposeResult | null = null;
-    if (cfg.provider !== "local" && cfg.apiKey && !NOTE_COMMAND.test(instruction)) {
+    if (cfg.provider === "openai" && !NOTE_COMMAND.test(instruction)) {
+      if (!cfg.apiKey) throw new VcOpenAIError("auth");
+      result = await this.proposeWithLlm(cfg, instruction, dealsCtx, input, locale);
+      if (!result) throw new VcOpenAIError("invalid");
+    } else if (cfg.provider === "anthropic" && cfg.apiKey && !NOTE_COMMAND.test(instruction)) {
       try {
         result = await this.proposeWithLlm(cfg, instruction, dealsCtx, input, locale);
       } catch {
@@ -481,33 +486,29 @@ Only emit proposals that directly match the user's request. Never invent fake de
     });
 
     let rawText = "";
+    let actualModel = cfg.model || "default";
     if (cfg.provider === "openai") {
-      const model = cfg.model || "gpt-6.1-terra";
+      const model = VC_OPENAI_MODEL;
       const baseUrl = (cfg.baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "");
-      const isReasoning = /^(?:gpt-[56]|o1|o3|o4)/iu.test(model);
       const body: Record<string, unknown> = {
         model,
+        max_completion_tokens: 1800,
+        ...(new URL(baseUrl).hostname === "api.openai.com" ? {store:false} : {}),
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },
         ],
         response_format: { type: "json_object" },
       };
-      if (isReasoning) body.max_completion_tokens = 1800;
-      else {
-        body.max_tokens = 1800;
-        body.temperature = 0.2;
-      }
-      const res = await fetch(`${baseUrl}/chat/completions`, {
+      const data = await verifiedChat(`${baseUrl}/chat/completions`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
           authorization: `Bearer ${cfg.apiKey}`,
         },
         body: JSON.stringify(body),
-      });
-      if (!res.ok) return null;
-      const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      }, model);
+      actualModel = data.model as string;
       rawText = data.choices?.[0]?.message?.content ?? "";
     } else if (cfg.provider === "anthropic") {
       const client = configuredAnthropicClient(cfg.apiKey, cfg.baseUrl);
@@ -539,7 +540,7 @@ Only emit proposals that directly match the user's request. Never invent fake de
 
     return {
       reply: String(parsed.reply ?? (locale === "zh" ? "已为你拆解出以下待确认决策，勾选确认后将联动更新图表与报告：" : "Here are the proposed changes for your confirmation:")),
-      engine: `${cfg.provider}:${cfg.model || "default"}`,
+      engine: `${cfg.provider}:${actualModel}`,
       proposals,
     };
   }

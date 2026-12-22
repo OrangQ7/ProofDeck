@@ -4,6 +4,20 @@
 
 [Download the latest ZIP](https://github.com/OrangQ7/ProofDeck/archive/refs/heads/main.zip) · [中文使用说明](README.zh-CN.md) · [Run the full workspace](#run-the-full-workspace)
 
+[RC4 research and review](docs/RC4.md) · [RC3 business fact checks and offline evaluation](docs/RC3.md) · [RC2 failure tracing and recovery](docs/RC2.md)
+
+## RC9 workspace updates
+
+- Each deal identifies the source of the displayed result. Changing modes preserves the result until you select **Check offline** or **Run AI screening**.
+- The extractor separates customer totals from subsets. For example, “58% of revenue came from 5 customers” leaves the total unknown.
+- Valuation and waterfall calculations retain precision for small stakes and scenario changes. Tiny positive exit stakes stay visible.
+
+These changes apply to the full workspace with document uploads. The two standalone HTML demos use fixed cases.
+
+## RC8 financial statement checks
+
+The offline claims pipeline and financial review share one column parser. The [validation notes](docs/RC8.md) describe the manually checked financial statement cells and the limits of the sample. Source files and the standalone Windows package use separate launchers.
+
 ## Try the case without an API key
 
 Download the ZIP, extract it, and open either HTML file in a desktop browser. The demos contain fictional documents and work offline. You can edit the follow-up and download the memo. Refreshing resets the case.
@@ -37,7 +51,7 @@ Choose a mode at the top of **Deals** before importing a text-based PDF, PPTX, D
 | Mode | What happens during import |
 | --- | --- |
 | **Offline** | Local rules extract candidate fields for one company at a time. No model key is required. Check the period, currency, units and source page. |
-| **AI mode** | Supply your own OpenAI-compatible or Anthropic endpoint, model ID and API key. Confirm the destination before sending extracted text. Review company and round groupings before filing. Your provider may charge for usage. |
+| **AI mode** | Use your own key with a trusted endpoint. OpenAI-compatible services must support the configured `gpt-6.2-sol` model. For Anthropic, enter a model ID you can access. Confirm the destination before sending extracted text. Review company and round groupings before filing. Your provider may charge for usage. |
 
 Switching to Offline pauses AI for subsequent work. The local service keeps the key in memory until you select **Forget key** or stop the service. Switching modes does not recall submitted requests or reprocess earlier imports. Saving a configuration does not verify the connection.
 

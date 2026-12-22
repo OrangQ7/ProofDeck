@@ -1,0 +1,23 @@
+ProofDeck RC7  |  Windows x64
+
+1. 请将整个压缩包解压到一个有写入权限的目录，例如 D:\ProofDeck。不要在压缩包内直接启动。
+2. 双击 Start-ProofDeck.cmd。浏览器会打开 http://127.0.0.1:5228/?lang=zh 。使用期间请保留启动窗口。
+3. 点「打开 Demo」体验虚构的澄川云服案例。点月收入核对 PDF，再加财务说明，对比两个 ARR 口径。
+4. 自己的项目请从项目库选文件。离线模式每批导入一家公司的材料，先核对名称、轮次和原文。
+5. 使用完在启动窗口按 Ctrl+C。再次启动仍可在这个文件夹里找到自己的项目。
+
+发行包自带 Node.js 24.14.1 和依赖，无需安装 Node、运行 npm 或填写密钥。
+英文界面可访问 http://127.0.0.1:5228/?lang=en 。切换语言不会改变基金币种。
+离线规则用来核对证据覆盖，不代表 AI 投资意见。选择 AI 后，模型服务会收到你同意发送的材料并可能计费。
+密钥仅在本次运行期间保留。请优先使用公开或脱敏文件，复核扫描件、复杂表格、期间、币种和假设。
+项目数据在本目录的 data 文件夹中。备份前请先停止服务。不要把使用后的目录或 data 发给别人。
+这个版本使用独立数据目录，不会自动导入旧项目。不要直接覆盖旧版本。若 5228 端口已占用，请先关闭旧服务。
+如果只想看内置示例，可以直接打开 ProofDeck-CN-Offline.html 或 ProofDeck-Demo.html。
+
+Extract the whole archive to a writable folder and double-click Start-ProofDeck.cmd.
+Keep its window open. Visit http://127.0.0.1:5228/?lang=en for English.
+Your files and decisions stay in this folder under data. Stop with Ctrl+C before backing up.
+Offline screening measures evidence coverage. Optional online AI may send documents and incur fees.
+Check original sources and financial assumptions before relying on the output.
+
+Based on NxcoreAI EverRoom. See LICENSE, NOTICE, ThirdPartyNotices.txt and runtime/LICENSE.txt.

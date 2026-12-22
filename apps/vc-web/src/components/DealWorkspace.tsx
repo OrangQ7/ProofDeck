@@ -1,4 +1,5 @@
 import { ModelStrip } from "./ModelStrip";
+import { screeningDisplay, type ScreeningMode } from "../screening-display";
 import { metricEvidence } from "../metric-evidence";
 import {AiReview,SavedReviews} from "./AiReview";
 import type {RuntimeConfigDto} from "../api";
@@ -28,6 +29,7 @@ import { useActor } from "../actor";
 import { importMaterials, importMessage, incompleteImport, validateMaterials, type ImportResult } from "../material-import";
 import { confirmPdfVisionIfNeeded } from "../privacy";
 import {
+  ApiRequestError,
   computeRankingScore,
   convictionTier,
   vcApi,
@@ -146,6 +148,9 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
   const [metricPulseKey, setMetricPulseKey] = useState<number>(0);
   const [drawerEvidenceId, setDrawerEvidenceId] = useState<string | null>(null);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [shownMode, setShownMode] = useState<ScreeningMode>();
+  const shownRevision = shownMode?.revision;
+  const modePending = !webTrial && !inDemo && !shownRevision;
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState(initialImport);
@@ -158,14 +163,16 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
   const [questionReady,setQuestionReady] = useState(false);
   const [savingQuestion,setSavingQuestion] = useState(false);
   const [questionError,setQuestionError] = useState(false);
+  const [newerDraft,setNewerDraft] = useState<{draft:string|null}|null>(null);
+  const [questionRetry,retryQuestion] = useState(0);
   useEffect(()=>{
     let current=true;
-    setQuestion(null); setSavedQuestion(null); setQuestionReady(false); setQuestionError(false);
+    setQuestion(null); setSavedQuestion(null); setQuestionReady(false); setQuestionError(false); setNewerDraft(null);
     vcApi.followup(dealId).then(({draft})=>{
       if(current){setQuestion(draft);setSavedQuestion(draft);setQuestionReady(true)}
     }).catch(()=>{if(current)setQuestionError(true)});
     return ()=>{current=false};
-  },[dealId]);
+  },[dealId,questionRetry]);
   const [memoOpen, setMemoOpen] = useState(false);
   const [checklist, setChecklist] = useState<DdChecklistItemDto[]>([]);
   const [notes, setNotes] = useState<PartnerNote[]>([]);
@@ -181,9 +188,12 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
   const [conflictDrlSent, setConflictDrlSent] = useState<Record<string, boolean>>({});
   const [valuationSummary, setValuationSummary] = useState<ValuationOutputDto | null>(null);
   const [diagnosticsSummary, setDiagnosticsSummary] = useState<DealDiagnosticsReportDto | null>(null);
+  const [staleProgress, setStaleProgress] = useState(false);
+  const [blockedRun,setBlockedRun]=useState<{deal:string;changed:boolean}|null>(null);
   const [activeRun, setActiveRun] = useState<{ id: string; status: string; model: string; modules: Array<{ id: string; dimensionKey: string; status: string; errorMessage: string | null }> } | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const loadVersion = useRef(0);
+  const loading = useRef<AbortController | null>(null);
   const valuationPanel = useRef<ValuationPanelHandle>(null);
   function leaveValuation(navigate: () => void) {
     if (valuationPanel.current) valuationPanel.current.leave(navigate);
@@ -211,41 +221,39 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
   const [partialErrors, setPartialErrors] = useState<string[]>([]);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const incompleteReview = Boolean(loadError) || partialErrors.length > 0;
 
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
     setRefreshing(true);
     setLoadError(null);
-    const company = vcApi.companyWorkspace(dealId);
-    const modules = Promise.allSettled([
-      vcApi.materials(dealId),
-      vcApi.screeningRuns(dealId),
-      vcApi.ddChecklist(dealId),
-      vcApi.notes(dealId),
-      vcApi.valuation(dealId),
-      vcApi.diagnostics(dealId),
-      vcApi.ddWorkflow(dealId),
-    ] as const);
+    loading.current?.abort();
+    const controller = new AbortController();
+    loading.current = controller;
     try {
-      const ws = await company;
+      const view = await vcApi.overview(dealId, AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]));
       if (version !== loadVersion.current) return;
+      const ws = view.workspace;
       setData({ ...ws, deal: dashboardDealView(ws.deal) });
       setOwnerInput(ws.deal.owner ?? "");
-      const [mats, runs, dd, noteResult, val, diag, workflow] = await modules;
-      if (version !== loadVersion.current) return;
-      if (mats.status === "fulfilled") setMaterials(mats.value.items);
-      if (runs.status === "fulfilled") {
-        setActiveRun(runs.value.items.find((r) => r.status === "queued" || r.status === "running") ?? null);
-      }
-      if (dd.status === "fulfilled") setChecklist(dd.value.items);
-      if (noteResult.status === "fulfilled") setNotes(noteResult.value.items);
-      setValuationSummary(val.status === "fulfilled" ? val.value.output : null);
-      setDiagnosticsSummary(diag.status === "fulfilled" ? diag.value : null);
-      setDdWorkflow(workflow.status === "fulfilled" ? workflow.value : null);
-      const names = locale === "zh"
-        ? ["材料", "初筛进度", "外部核查", "笔记", "估值", "条款诊断", "尽调"]
-        : ["Materials", "Screening progress", "External DD", "Notes", "Valuation", "Term diagnostics", "DD workflow"];
-      const failed = [mats, runs, dd, noteResult, val, diag, workflow].flatMap((r, i) => r.status === "rejected" ? [names[i]] : []);
+      setMaterials(view.materials?.items ?? []);
+      const runs = view["screening-runs"]?.items ?? [];
+      const newest = runs[0];
+      const blocked = newest?.modules.find(m => ["vc_screening_evidence_changed","vc_screening_business_mismatch"].includes(m.errorCode??""));
+      setBlockedRun(newest?.status==="failed" && blocked ? {deal:dealId,changed:blocked.errorCode==="vc_screening_evidence_changed"} : null);
+      setActiveRun(runs.find(r => r.status === "queued" || r.status === "running") ?? null);
+      setChecklist(view["dd-checklist"]?.items ?? []);
+      setNotes(view.notes?.items ?? []);
+      setValuationSummary(view.valuation?.output ?? null);
+      setDiagnosticsSummary(view.diagnostics);
+      setDdWorkflow(view["dd-workflow"]);
+      const names: Record<string, [string, string]> = {
+        materials: ["材料", "Materials"], "screening-runs": ["初筛进度", "Screening progress"],
+        "dd-checklist": ["外部核查", "External DD"], notes: ["笔记", "Notes"],
+        valuation: ["估值", "Valuation"], diagnostics: ["条款诊断", "Term diagnostics"],
+        "dd-workflow": ["尽调", "DD workflow"],
+      };
+      const failed = view.failed.map(key => names[key]?.[locale === "zh" ? 0 : 1] ?? key);
       setPartialErrors(failed);
       if (!failed.length) setUpdatedAt(Date.now());
     } catch (error) {
@@ -257,7 +265,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
 
   useEffect(() => {
     void load();
-    return () => { loadVersion.current += 1; };
+    return () => { loadVersion.current += 1; loading.current?.abort(); };
   }, [load]);
 
   useEffect(() => {
@@ -277,24 +285,40 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
   }, [data?.deal.companyName, tab, locale]);
 
   useEffect(() => {
-    if (!activeRun) return;
-    const timer = window.setInterval(() => {
-      void vcApi.screeningRuns(dealId).then(async (res) => {
-        const live = res.items.find((r) => r.status === "queued" || r.status === "running") ?? null;
-        setActiveRun(live);
-        if (!live) {
-          await load();
-          await onMutated();
+    const runId = activeRun?.id;
+    setStaleProgress(false);
+    if (!runId) return;
+    let live = true;
+    let timer: number;
+    const poll = async () => {
+      try {
+        // Wait for each response before scheduling another. The full run history
+        // and all other workspace panels only need refreshing when this run ends.
+        const run = await vcApi.screeningRun(runId);
+        if (!live) return;
+        if (run.id !== runId || run.dealId !== dealId) throw new Error("Unexpected run");
+        setStaleProgress(false);
+        if (run.status === "queued" || run.status === "running") {
+          setActiveRun(run);
+          timer = window.setTimeout(poll, 1200);
+          return;
         }
-      }).catch(() => undefined);
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, [activeRun, dealId, load, onMutated]);
+        setActiveRun(null);
+        await Promise.all([load(),onMutated()]);
+      } catch {
+        if (!live) return;
+        setStaleProgress(true);
+        timer = window.setTimeout(poll, 4000);
+      }
+    };
+    timer = window.setTimeout(poll, 1200);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [activeRun?.id, dealId, load, onMutated, locale]);
 
   const latestRun = useMemo(() => {
-    if (!data) return null;
+    if (!data || blockedRun?.deal===dealId) return null;
     return data.runs.find((r) => r.id === data.deal.latestRunId && r.status === "completed") ?? null;
-  }, [data]);
+  }, [data,blockedRun,dealId]);
 
   // A decision applies to the exact result that the operator reviewed.
   useEffect(() => {
@@ -347,17 +371,17 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
   };
 
   const runScreening = async () => {
-    if (data && outsideEarlyTemplate(data.deal)) return;
+    if (modePending || busy || activeRun || (data && outsideEarlyTemplate(data.deal))) return;
     setBusy(true);
     setStatusMsg(null);
     try {
       await vcApi.analyzeClaims(dealId);
-      const { id } = await vcApi.startScreening(dealId);
-      const modules = (await vcApi.screeningRuns(dealId)).items.find((r) => r.id === id)?.modules ?? [];
+      const { id } = await vcApi.startScreening(dealId, shownRevision ? {revision: shownRevision} : undefined);
+      const { modules } = await vcApi.screeningRun(id);
       setStatusMsg(
         modules.length && modules.every((m) => m.reused)
           ? (locale === "zh" ? "初筛用到的材料和评分标准都没变，沿用上次的初筛结果，没有再调用 AI。人工核实结论以「上会」页为准。" : "The materials and rubric used for screening did not change, so the last result was kept. No AI call was made. See IC for analyst conclusions.")
-          : (locale === "zh" ? "已发起新一轮初筛，可刷新查看最新进度。" : "Screening started. Refresh in a moment to see results.")
+          : null
       );
       await load();
       await onMutated();
@@ -392,8 +416,11 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
     if (issue) { setStatusMsg(issue); return; }
     setBusy(true);
     try {
+      let revision: string | undefined;
       if(!webTrial&&!inDemo){
         const rt=await vcApi.runtimeConfig()
+        if (!rt.revision) throw Error("missing_revision");
+        revision = rt.revision;
         if(reviewed&&rt.revision!==reviewed){setStatusMsg(locale==="zh"?"配置已更改，请重试。":"Settings changed. Try again.");return}
         if(!reviewed&&rt.hasApiKey&&rt.provider!=="local"){
           if(files.length>40){setStatusMsg(locale==="zh"?"每批最多 40 份。":"Choose up to 40 files.");return}
@@ -401,7 +428,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
         }
       }
       if (!reviewed&&!(await confirmPdfVisionIfNeeded(files, locale))) return;
-      const result = await importMaterials(vcApi, dealId, files, false, undefined, replaceFailedId);
+      const result = await importMaterials(vcApi, dealId, files, false, undefined, replaceFailedId, revision);
       setReceipt(result);
       if (incompleteImport(result)) setEvidenceMode("materials");
       await load();
@@ -415,7 +442,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
 
   const submitDecision = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy || activeRun || refreshing || !latestRun || !decisionResult || !decisionReason.trim()) return;
+    if (busy || activeRun || refreshing || incompleteReview || !latestRun || !decisionResult || !decisionReason.trim()) return;
     setBusy(true);
     setStatusMsg(null);
     try {
@@ -461,20 +488,27 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
     : "Could you reconcile the "+comparison.delta+" November ARR gap by account and share the signed renewals?") : "";
   const editedDraft = question ?? defaultDraft;
   const previewQuestion = async () => {
-    if (!questionReady || savingQuestion) return;
+    if (!questionReady || savingQuestion || newerDraft) return;
     setSavingQuestion(true);
     try {
-      const {draft}=await vcApi.saveFollowup(dealId,editedDraft.trim());
+      const {draft}=await vcApi.saveFollowup(dealId,editedDraft.trim(),savedQuestion);
       setQuestion(draft);setSavedQuestion(draft);setQuestionError(false);setMemoOpen(true);
-    } catch {setQuestionError(true)}
-    finally {setSavingQuestion(false)}
+    } catch (error) {
+      if(error instanceof ApiRequestError && error.code==="vc_followup_stale"){
+        try {
+          setNewerDraft(await vcApi.followup(dealId));
+          setQuestionError(false);
+        } catch {setQuestionError(true)}
+      } else setQuestionError(true);
+    } finally {setSavingQuestion(false)}
   };
   const deal = data.deal;
   const rank = computeRankingScore(deal);
   const primaryEvidence = data.evidence.filter((e) => !e.publicLead && !e.disabledAt);
   const failedFiles = materials.filter(m => m.processingStatus === "failed");
   const primaryFileCount = new Set(primaryEvidence.map((item) => item.materialId)).size;
-  const evidenceOnly = !latestRun || isOfflineScreen(latestRun.model) || deal.screeningScore == null || deal.suggestedResult === "check_only";
+  const screening = screeningDisplay(shownMode, latestRun, zh);
+  const evidenceOnly = !latestRun || screening.offlineResult || deal.screeningScore == null || deal.suggestedResult === "check_only";
   const scoredCriteria = evidenceOnly ? [] : latestRun.criteria.filter((c) => c.rawScore !== null);
   const strengths = [...scoredCriteria]
     .filter((c) => (c.rawScore ?? 0) >= 3)
@@ -552,8 +586,8 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
           : "pill-neutral";
 
   return (
-    <div className={"workspace"+(gapOpen&&tab==="evidence"?" has-gap":"")}>
-      {!webTrial&&!inDemo&&<ModelStrip zh={locale==="zh"} locked={busy||!!activeRun||!!batch||ddBusy}/>}
+    <div className={"workspace"+(gapOpen&&tab==="evidence"?" has-gap":"")} data-personal-deal={!webTrial && !inDemo ? "true" : undefined}>
+      {!webTrial&&!inDemo&&<ModelStrip zh={zh} locked={busy||!!activeRun||!!batch||ddBusy} onMode={setShownMode}/>}
       <div className="ws-topbar">
         <button type="button" className="btn-secondary" onClick={() => leaveValuation(onBack)}>
           <ArrowLeft size={14} />
@@ -562,7 +596,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
         <div className="ws-actions">
           <button type="button" className="btn-secondary" onClick={() => setCopilotOpen((v) => !v)}>
             <MessageSquare size={14} />
-            {locale === "zh" ? "项目 Copilot" : "Project Copilot"}
+            {locale === "zh" ? "项目分析" : "Analyze deal"}
           </button>
           {!webTrial && !inDemo && <button type="button" className="btn-secondary" disabled={ddBusy} onClick={() => void runExternalDd()}>
             {ddBusy ? <Loader2 size={14} className="spin" /> : <Globe size={14} />}
@@ -578,12 +612,18 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
             <RefreshCw size={14} />
             {locale === "zh" ? "刷新" : "Refresh"}
           </button>
-          {!inDemo && <button type="button" className="btn-primary" disabled={busy || Boolean(activeRun) || outsideEarlyTemplate(deal)} title={outsideEarlyTemplate(deal) ? (locale === "zh" ? "这个项目不套早期评分模板：可以抽数、看原文和做补件，不跑评分" : "Outside the early-stage templates: extract, read sources and request documents; no scoring") : undefined} onClick={() => void runScreening()}>
-            <Sparkles size={14} />
-            {activeRun ? (locale === "zh" ? "8 维筛选运行中…" : "Screening…") : (locale === "zh" ? "运行初筛" : "Run screening")}
+          {!inDemo && <button type="button" className="btn-primary" disabled={modePending || busy || Boolean(activeRun) || outsideEarlyTemplate(deal)} title={outsideEarlyTemplate(deal) ? (locale === "zh" ? "这个项目不套早期评分模板：可以抽数、看原文和做补件，不跑评分" : "Outside the early-stage templates: extract, read sources and request documents; no scoring") : undefined} onClick={() => void runScreening()}>
+            {activeRun ? <Loader2 size={14} className="spin" /> : shownMode && shownMode.provider !== "local" ? <Sparkles size={14} /> : <FileSearch size={14} />}
+            {activeRun ? (zh ? "初筛中…" : "Screening…") : outsideEarlyTemplate(deal) ? (zh ? "不适用初筛" : "Outside scope") : screening.action}
           </button>}
         </div>
       </div>
+
+      {blockedRun?.deal===dealId && !activeRun && <p role="alert" className="copilot-error">
+        {blockedRun.changed
+          ? (locale==="zh" ? "初筛期间材料发生变化，已暂停评分。请核对最新材料后重新初筛。" : "Evidence changed during screening. Scoring was paused. Check the updated material before screening again.")
+          : (locale==="zh" ? "初筛结论与材料的业务口径不符，本次未生成评分。请先核对原文。" : "Screening statements conflict with the source. No new score was issued. Review the original evidence.")}
+      </p>}
 
       {/* Live 8-Dimension Screening Progress Strip */}
       {activeRun ? (
@@ -608,6 +648,9 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
               {locale === "zh" ? "取消" : "Cancel"}
             </button>
           </div>
+          {staleProgress && <p role="status">{locale === "zh"
+            ? "进度暂时无法更新，正在重试。无需重复提交。"
+            : "Progress is temporarily unavailable. Retrying the status check."}</p>}
           <div className="live-modules-grid">
             {activeRun.modules.map((mod) => (
               <div key={mod.id} className={`live-mod is-${mod.status}`}>
@@ -646,9 +689,14 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
               </span>
             ) : null}
           </div>
-          {isOfflineScreen(deal.model)
-            ? <p className="ws-reason">{locale === "zh" ? "规则仅用于提取和核对材料，投资结论待人工复核。" : "Rule-based extraction and evidence checks only. Investment decisions require analyst review."}</p>
-            : deal.suggestionReason ? <p className="ws-reason">{deal.suggestionReason}</p> : null}
+          {!inDemo && screening.source && !outsideEarlyTemplate(deal) && (
+            <p className="ws-reason" role="status" style={{ overflowWrap: "anywhere" }}>
+              <strong>{zh ? "当前结果来自" : "Result from "}{screening.source}</strong>
+              {activeRun ? (zh ? " · 新结果完成后更新" : " · Update in progress")
+                : screening.note ? " · " + screening.note : null}
+            </p>
+          )}
+          {deal.suggestionReason && <p className="ws-reason">{deal.suggestionReason}</p>}
         </div>
 
         {tab !== "brief" ? (
@@ -724,7 +772,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
         {(
           [
             ["brief", locale === "zh" ? "1 关键数字" : "1 Key figures"],
-            ["evidence", locale === "zh" ? `2 原文 · ${primaryEvidence.length} 个片段` : `2 Sources · ${primaryEvidence.length} excerpts`],
+            ["evidence", locale === "zh" ? `2 原文 · ${primaryEvidence.length} 个片段` : `2 Sources · ${primaryEvidence.length} ${primaryEvidence.length === 1 ? "excerpt" : "excerpts"}`],
             ["dd", locale === "zh" ? "3 冲突与补件" : "3 Conflicts & requests"],
             ["ic", locale === "zh" ? "4 IC 简报" : "4 IC memo"],
           ] as const
@@ -768,11 +816,21 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
           <label htmlFor="founder-question">{zh?"给创始人的补件追问":"Follow-up for the founder"} <small>{zh?"草稿 · 不会发送":"Draft · Nothing is sent"}</small></label>
           <textarea id="founder-question" value={editedDraft} rows={2} maxLength={2000} disabled={!questionReady || savingQuestion}
             placeholder={zh?"写下尚待核实的问题…":"What do you still need to verify?"} onChange={e=>setQuestion(e.target.value)}/>
-          <div><span role="status">{questionError ? (zh?"追问读取或保存失败，请重试。":"Could not read or save. Please retry.") :
+          {newerDraft ? <div className="question-update" role="alert">
+            <strong>{zh?"另一窗口已修改追问。你的文字仍在上方。":"Another window changed this question. Your draft is still above."}</strong>
+            <p>{newerDraft.draft || (zh?"最新版本已清空追问。":"The latest draft is empty.")}</p>
+            <div><button className="btn-secondary" onClick={()=>{
+              setQuestion(newerDraft.draft);setSavedQuestion(newerDraft.draft);setNewerDraft(null);
+            }}>{zh?"采用最新版本":"Use latest draft"}</button>
+            <button className="btn-secondary" onClick={()=>{
+              setSavedQuestion(newerDraft.draft);setNewerDraft(null);
+            }}>{zh?"继续编辑我的版本":"Keep editing my draft"}</button></div>
+          </div> : <div><span role="status">{questionError ? (zh?"追问读取或保存失败，请重试。":"Could not read or save. Please retry.") :
             savedQuestion===editedDraft && editedDraft ? (zh?"已保存到该项目":"Saved to this deal") :
             (zh?"保存后会写入简报。":"Save to include this question in the memo.")}</span>
+            {questionError&&!questionReady ? <button className="btn-secondary" onClick={()=>retryQuestion(n=>n+1)}>{zh?"重新读取":"Retry"}</button> :
             <button className="btn-primary" disabled={!questionReady||savingQuestion||(!editedDraft.trim()&&!savedQuestion)} onClick={previewQuestion}>
-              {savingQuestion?"…":zh?"保存并预览简报":"Save & preview memo"}</button></div>
+              {savingQuestion?"…":zh?"保存并预览简报":"Save & preview memo"}</button>}</div>}
         </section>)}
       {/* TAB 1: ONE-PAGE BRIEF */}
       {tab === "brief" ? (
@@ -1053,7 +1111,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
                   <div className="insight-head">
                     <strong>{criterionLabel(item.label, locale === "zh")}</strong>
                     <span className="muted-copy">{sources.length
-                      ? (locale === "zh" ? `${sources.length} 条相关原文，待核实` : `${sources.length} excerpts to review`)
+                      ? (locale === "zh" ? `${sources.length} 条相关原文，待核实` : `${sources.length} ${sources.length === 1 ? "excerpt" : "excerpts"} to review`)
                       : (locale === "zh" ? "待补充材料" : "Evidence needed")}</span>
                   </div>
                   <div className="cite-row">{sources.map(citationChip)}</div>
@@ -1069,8 +1127,6 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
           run={latestRun}
           evidenceMap={new Map(data.evidence.map((e) => [e.id, e]))}
           onOpenEvidence={(id) => setDrawerEvidenceId(id)}
-          onRunScreening={inDemo ? undefined : () => void runScreening()}
-          busy={busy}
         />
       ) : null}
 
@@ -1524,7 +1580,7 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
                   </label>
 
                   <div style={{ marginTop: 16 }}>
-                    <button type="submit" className="btn-primary" disabled={busy || refreshing || Boolean(activeRun) || !decisionResult || !decisionReason.trim()}>
+                    <button type="submit" className="btn-primary" disabled={busy || refreshing || incompleteReview || Boolean(activeRun) || !decisionResult || !decisionReason.trim()}>
                       {locale === "zh" ? (decisionResult ? "保存合伙人决策" : "请先选择决策结论") : (decisionResult ? "Save partner decision" : "Select a decision first")}
                     </button>
                   </div>
@@ -1664,7 +1720,10 @@ export function DealWorkspace({ locale, dealId, initialTab, initialImport, onBac
       />
 
       <CopilotDrawer
-        open={copilotOpen}
+        key={JSON.stringify([deal.id, materials.map(m => [m.id, m.currentVersion, m.aiProcessingAllowed])])}
+        open={copilotOpen && !activeEvidence}
+        onEvidence={setDrawerEvidenceId}
+        evidence={data.evidence}
         locale={locale}
         dealIds={[deal.id]}
         companyNames={[deal.companyName]}

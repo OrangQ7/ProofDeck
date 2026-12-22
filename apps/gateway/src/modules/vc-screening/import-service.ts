@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { VcOpenAIError } from "./openai-model.js";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import type Database from "better-sqlite3";
@@ -122,7 +123,15 @@ import type {Review} from './ai-import.js'
 type PendingRead={hash:string;filename:string;markdown:string;review:Review;expires:number}
 export class VcImportService {
   private pending=new Map<string,PendingRead>()
-  clearReviews(){this.pending.clear()}
+  // Only a short-lived text-layer preview. Never share a model review or OCR result
+  // across projects, runtime changes, source revisions or retry attempts.
+  private preview?: { filename: string; hash: string; markdown: string; expires: number };
+  private previewTimer?: ReturnType<typeof setTimeout>;
+  private clearPreview() {
+    clearTimeout(this.previewTimer);
+    this.preview = undefined;
+  }
+  clearReviews(){this.pending.clear(); this.clearPreview()}
   private prune(){
     for(const [key,v] of this.pending) if(v.expires<Date.now()) this.pending.delete(key)
   }
@@ -134,7 +143,10 @@ export class VcImportService {
       const markdown=await toMarkdown(buffer,filename,this.pdfVisionParser,pages)
       if(markdown.length>4_000_000)throw Error()
       return {markdown,pagesFailed:pages.failedPages}
-    } catch {throw new VcImportError("unreadable",422)}
+  } catch (error) {
+    if (error instanceof VcOpenAIError) throw error;
+    throw new VcImportError("unreadable",422)
+  }
   }
   holdReview(filename:string,buffer:Buffer,markdown:string,review:Review){
     this.prune()
@@ -160,7 +172,7 @@ export class VcImportService {
   }
 
   setEvidencePipeline(pipeline: { generateForSourceVersion(id: string): Promise<unknown> }): void { this.evidencePipeline = pipeline; }
-  setPdfVisionParser(parser: PdfVisionParserLike | null): void { this.pdfVisionParser = parser; }
+  setPdfVisionParser(parser: PdfVisionParserLike | null): void { this.clearPreview(); this.pdfVisionParser = parser; }
 
   defaultFundId(): string | null {
     return (this.sqlite.prepare("SELECT id FROM funds WHERE deleted_at IS NULL ORDER BY created_at LIMIT 1").get() as { id: string } | undefined)?.id ?? null;
@@ -273,6 +285,9 @@ export class VcImportService {
 
   private readonly importQueues = new Map<string, Promise<void>>();
 
+  // A queued upload may still need the PDF reader after asynchronous file storage.
+  get hasActiveUploads() { return this.importQueues.size > 0; }
+
   private async inImportOrder<T>(dealId: string, run: () => Promise<T>): Promise<T> {
     const before = this.importQueues.get(dealId) ?? Promise.resolve();
     const result = before.then(run);
@@ -344,7 +359,13 @@ export class VcImportService {
       this.sqlite.prepare("INSERT INTO audit_events(id,fund_id,deal_id,actor,action,entity_type,entity_id,after_value,occurred_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
         .run(randomUUID(), deal.fund_id, input.dealId, input.uploadedBy, existing ? "material.version_uploaded" : "material.uploaded", "deal_material", materialId, JSON.stringify({ version, contentHash: uploaded.contentHash, storageFileId: uploaded.fileId }), now, now, now);
     })();
-    await this.process(materialId, input.buffer, input.filename, sourceVersionId, false,prepared);
+    let preview: string | undefined;
+    if (!existing && !prepared && !this.pdfVisionParser && this.preview?.filename === input.filename &&
+        this.preview.hash === contentHash && this.preview.expires > Date.now()) {
+      preview = this.preview.markdown;
+      this.clearPreview();
+    }
+    await this.process(materialId, input.buffer, input.filename, sourceVersionId, false, prepared, preview);
     return this.listMaterials(input.dealId).find((item) => item.id === materialId)!;
   }
 
@@ -369,19 +390,26 @@ export class VcImportService {
     return this.listMaterials(row.deal_id).find((item) => item.id === materialId)!;
   }
 
-  // Reads a pitch deck without storing anything, so the import form can be pre-filled for the user to confirm.
+  // Pre-fill the form without writing the document to disk or creating a project.
   async previewProfile(filename: string, buffer: Buffer): Promise<DealProfileSuggestion & { duplicate: { id: string; name: string; dealCount: number } | null; defaultCheckSize: number | null }> {
     this.checkDemoFile(buffer);
     if (!MATERIAL_EXTENSIONS.has(extname(filename).toLowerCase()) || AUDIO_EXTENSIONS.has(extname(filename).toLowerCase())) throw new VcImportError("vc_profile_unsupported_file");
     let markdown: string;
-    try { markdown = await toMarkdown(buffer, filename, this.pdfVisionParser); } catch { throw new VcImportError("vc_profile_unreadable", 422); }
+    const vision = this.pdfVisionParser;
+    try { markdown = await toMarkdown(buffer, filename, vision); } catch { throw new VcImportError("vc_profile_unreadable", 422); }
     const fund = this.sqlite.prepare("SELECT target_sectors,default_check_size FROM funds WHERE deleted_at IS NULL ORDER BY created_at LIMIT 1").get() as { target_sectors: string | null; default_check_size: number | null } | undefined;
     const targetSectors = (() => { try { return JSON.parse(fund?.target_sectors ?? "[]") as string[]; } catch { return []; } })();
     const profile = extractDealProfile(markdown, filename, { targetSectors });
+    if (!vision && !this.pdfVisionParser && /\.(pdf|pptx|docx|xlsx)$/i.test(filename) && markdown.length <= 4_000_000) {
+      this.clearPreview();
+      this.preview = { filename, hash: createHash("sha256").update(buffer).digest("hex"), markdown, expires: Date.now()+120_000 };
+      this.previewTimer = setTimeout(() => this.clearPreview(), 120_000);
+      this.previewTimer.unref();
+    }
     return { ...profile, duplicate: profile.name ? this.duplicates(profile.name)[0] ?? null : null, defaultCheckSize: fund?.default_check_size ?? null };
   }
 
-  private async process(materialId: string, buffer: Buffer, filename: string, sourceVersionId: string, retry: boolean, prepared?:PendingRead): Promise<void> {
+  private async process(materialId: string, buffer: Buffer, filename: string, sourceVersionId: string, retry: boolean, prepared?:PendingRead, preview?: string): Promise<void> {
     const extension = extname(filename).toLowerCase();
     const now = Date.now();
     if (AUDIO_EXTENSIONS.has(extension)) {
@@ -393,7 +421,7 @@ export class VcImportService {
       const vision = rights?.ai_processing_allowed ? this.pdfVisionParser : null;
       if (prepared && !rights?.ai_processing_allowed) throw new VcImportError("vc_ai_processing_not_allowed", 403);
       const pages = extension === ".pdf" && vision ? { failedPages: 0 } : undefined;
-      const markdown = prepared?.markdown ?? await toMarkdown(buffer, filename, vision, pages);
+      const markdown = prepared?.markdown ?? (vision ? undefined : preview) ?? await toMarkdown(buffer, filename, vision, pages);
       if(prepared&&pages)pages.failedPages=prepared.review.pagesFailed
       const current = this.sqlite.prepare("SELECT metadata FROM source_versions WHERE id=?").get(sourceVersionId) as { metadata: string };
       const metadata = { ...JSON.parse(current.metadata), parser: `vc-step4:${extension.slice(1)}`, parsedText: markdown, ...(prepared?{importReview:prepared.review}:{}), parsedCharacters: markdown.length, ...(pages ? { unreadPages: pages.failedPages } : {}), ...(retry ? { lastRetrySucceeded: true } : {}) };

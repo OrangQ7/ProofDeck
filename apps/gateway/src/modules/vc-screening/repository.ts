@@ -87,14 +87,15 @@ export class VcScreeningRepository {
     };
   }
 
-  listDeals(): VcDealSummary[] {
+  listDeals(dealId?: string): VcDealSummary[] {
     const rows = this.sqlite.prepare(`SELECT d.id,d.company_id,c.name company_name,c.sector,c.geography,d.stage,d.round_name,d.requested_check_size,d.status,d.owner,d.next_action,d.updated_at,
       sr.screening_score,sr.evidence_coverage,sr.fund_fit,sr.suggested_result,
       (SELECT COUNT(*) FROM deal_materials dm JOIN source_versions sv ON sv.deal_material_id=dm.id JOIN evidence_items ei ON ei.source_version_id=sv.id WHERE dm.deal_id=d.id AND dm.deleted_at IS NULL AND ei.disabled_at IS NULL) evidence_count
       FROM deals d JOIN companies c ON c.id=d.company_id
       LEFT JOIN screening_runs run ON run.id=(SELECT id FROM screening_runs WHERE deal_id=d.id AND status='completed' AND deleted_at IS NULL ORDER BY completed_at DESC,id DESC LIMIT 1)
       LEFT JOIN screening_results sr ON sr.screening_run_id=run.id
-      WHERE d.deleted_at IS NULL AND c.deleted_at IS NULL ORDER BY d.updated_at DESC,d.id`).all() as DealRow[];
+      WHERE d.deleted_at IS NULL AND c.deleted_at IS NULL ${dealId === undefined ? "" : "AND d.id=?"}
+      ORDER BY d.updated_at DESC,d.id`).all(...(dealId === undefined ? [] : [dealId])) as DealRow[];
     return rows.map((row) => ({ id: row.id, companyId: row.company_id, companyName: row.company_name, sector: row.sector, geography: row.geography, stage: row.stage, roundName: row.round_name, requestedCheckSize: row.requested_check_size, status: row.status, owner: row.owner, nextAction: row.next_action, screeningScore: row.screening_score, evidenceCoverage: row.evidence_coverage, fundFit: row.fund_fit, suggestedResult: row.suggested_result, evidenceCount: row.evidence_count, updatedAt: iso(row.updated_at) }));
   }
 

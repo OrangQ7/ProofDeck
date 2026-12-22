@@ -1,4 +1,5 @@
 import { extractAllClaimFields } from "./claim-service.js";
+import { transactionClauses } from "./transaction-terms.js";
 
 // Rule-based first guess at a new deal's profile from its pitch deck. Every field is a suggestion the
 // user confirms before the deal is created; a field that cannot be found stays null instead of being guessed.
@@ -202,9 +203,9 @@ export function extractDealProfile(rawText: string, filename: string, options: {
   const sector = sectorText ? [...targets, ...GENERIC_SECTORS.filter((item) => !targets.includes(item))].map((label, index) => ({ label, score: sectorScore(label, sectorText), target: index < targets.length })).filter((item) => item.score > 0).sort((left, right) => right.score - left.score || Number(right.target) - Number(left.target))[0] : undefined;
 
   // Prefer the round being raised now over past rounds, IPO plans, or cumulative funding totals.
-  const paragraphs = lines.flatMap(line => line.split(/[。；;]|\.\s+(?=[A-Z])/))
-    .map(item => item.split(/,\s*bringing\b/i)[0]!)
-    .filter(item => !/\btender offer\b|\bsecondary\b|老股|回购/i.test(item))
+  const paragraphs = lines.flatMap(transactionClauses)
+    .filter(item => item.scope === "current" || item.scope === "completed")
+    .map(item => item.clause.split(/,\s*bringing\b/i)[0]!)
     .filter(item => !EXCLUDED_ROUND_CONTEXT.test(item) && !/\bsince (?:early |late )?20\d\d\b/i.test(item))
     .filter(item => {
       const named = item.match(/\bseries\s+[a-l]\b|(?<![a-z])[a-l]\s*轮/gi) ?? [];

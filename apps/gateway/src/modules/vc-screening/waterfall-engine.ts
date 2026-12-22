@@ -13,6 +13,8 @@
  * 5. Headline Valuation Illusion detector.
  */
 
+import { ownershipPct } from "./ownership.js";
+
 export type EsopTiming = "pre_money" | "post_money";
 export type LiquidationSeniority = "senior" | "pari_passu";
 
@@ -180,8 +182,9 @@ export function buildDefaultWaterfallInput(params: {
 }
 
 export function waterfallDilutionPct(rounds: FutureRoundInput[]): number {
-  return round2(100 * (1 - rounds.reduce((retained, round) =>
-    retained * (1 - clamp(Number(round.dilutionPct) || 0, 0, 0.70)), 1)));
+  const retention = rounds.reduce((retained, round) =>
+    retained * (1 - clamp(Number(round.dilutionPct) || 0, 0, 0.70)), 1);
+  return Number(((1 - retention) * 100).toFixed(6));
 }
 
 export function baselineDilutionRounds(expected: number): FutureRoundInput[] {
@@ -302,7 +305,7 @@ export function evaluateWaterfallModel(input: WaterfallModelInput): WaterfallMod
       roundName: "Current Round (Post)",
       newRoundDilutionPct: round2((newInvPostFrac + otherRoundPostFrac) * 100),
       founderPct: round2(fFounders * 100),
-      newInvestorPct: round2(fNewInv * 100),
+      newInvestorPct: ownershipPct(fNewInv),
       esopPct: round2(fEsop * 100),
     },
   ];
@@ -321,7 +324,7 @@ export function evaluateWaterfallModel(input: WaterfallModelInput): WaterfallMod
       roundName: r.name || "Follow-on",
       newRoundDilutionPct: round2(d * 100),
       founderPct: round2(fFounders * 100),
-      newInvestorPct: round2(fNewInv * 100),
+      newInvestorPct: ownershipPct(fNewInv),
       esopPct: round2(fEsop * 100),
     });
   }
@@ -331,7 +334,7 @@ export function evaluateWaterfallModel(input: WaterfallModelInput): WaterfallMod
     { key: "existing_investors", label: "Existing Investors", preRoundPct: round2(existingPre * 100), postRoundPct: round2(existingPostFrac * 100), finalExitPct: round2(fExisting * 100) },
     ...(safePostFrac > 0 ? [{ key: "safe_holders" as const, label: "SAFE / Note Holders", preRoundPct: 0, postRoundPct: round2(safePostFrac * 100), finalExitPct: round2(fSafe * 100) }] : []),
     { key: "esop", label: "ESOP Pool", preRoundPct: 0, postRoundPct: round2(esopPostFrac * 100), finalExitPct: round2(fEsop * 100) },
-    { key: "new_investor", label: "New Investor (This Round)", preRoundPct: 0, postRoundPct: round2(newInvPostFrac * 100), finalExitPct: round2(fNewInv * 100) },
+    { key: "new_investor", label: "New Investor (This Round)", preRoundPct: 0, postRoundPct: ownershipPct(newInvPostFrac), finalExitPct: ownershipPct(fNewInv) },
     ...(otherRoundPostFrac > 0 ? [{ key: "other_current_investors" as const, label: "Other Investors (This Round)", preRoundPct: 0, postRoundPct: round2(otherRoundPostFrac * 100), finalExitPct: round2(fOtherRound * 100) }] : []),
     ...(fFuture > 0 ? [{ key: "future_investors" as const, label: "Future Round Investors", preRoundPct: 0, postRoundPct: 0, finalExitPct: round2(fFuture * 100) }] : []),
   ];
@@ -384,7 +387,7 @@ export function evaluateWaterfallModel(input: WaterfallModelInput): WaterfallMod
       founderPayoff,
       otherCommonAndPriorPayoff: money(Math.max(0, exitValue - newInvestorPayoff - founderPayoff)),
       newInvestorMoic: round2(newInvPay / investment),
-      newInvestorEffectivePct: X > 0 ? round2((newInvPay / X) * 100) : 0,
+      newInvestorEffectivePct: X > 0 ? ownershipPct(newInvPay / X) : 0,
       regime,
     };
   };
@@ -414,7 +417,7 @@ export function evaluateWaterfallModel(input: WaterfallModelInput): WaterfallMod
       code: capMult == null ? "uncapped_double_dip" : "capped_double_dip",
       title: capMult == null ? "Uncapped Participating Preferred (Double Dip)" : `Participating Preferred (${capMult}x Cap)`,
       detail: capMult == null
-        ? `Investor takes ${money(PT)}${input.currency}M off the top AND still claims ${round2(fInvExit * 100)}% of the residual after the whole preference tier.`
+        ? `Investor takes ${money(PT)}${input.currency}M off the top AND still claims ${ownershipPct(fInvExit)}% of the residual after the whole preference tier.`
         : `Investor double-dips until exit reaches ${money(X_CAP!)}${input.currency}M, then caps out until converting to common at ${money(X_COM!)}${input.currency}M.`,
     });
   }
@@ -443,8 +446,8 @@ export function evaluateWaterfallModel(input: WaterfallModelInput): WaterfallMod
     optionPoolShuffleFounderCostPct,
     safeConversionValuation: safeConversionVal == null ? null : money(safeConversionVal),
     safeOwnershipPct: round2(safePostFrac * 100),
-    newInvestorPostRoundPct: round2(newInvPostFrac * 100),
-    newInvestorFinalExitPct: round2(fNewInv * 100),
+    newInvestorPostRoundPct: ownershipPct(newInvPostFrac),
+    newInvestorFinalExitPct: ownershipPct(fNewInv),
     founderPostRoundPct: round2(founderPostFrac * 100),
     founderFinalExitPct: round2(fFounders * 100),
     capTable,

@@ -11,7 +11,9 @@ import type { VcRubricService } from "./rubric-service.js";
 import type { VcScreeningAgentService } from "./screening-agent-service.js";
 import type { VcCompanyWorkspaceService } from "./workspace-service.js";
 
+const RuntimeRevision = Type.Optional(Type.String({ minLength: 1, maxLength: 100 }));
 const DealInput = Type.Object({
+  revision: RuntimeRevision,
   fundId: Type.Optional(Type.String({ format: "uuid" })),
   existingCompanyId: Type.Optional(Type.String({ format: "uuid" })),
   name: Type.Optional(Type.String({ maxLength: 200 })),
@@ -32,7 +34,16 @@ function sendImportError(error: unknown, reply: FastifyReply) {
   throw error;
 }
 
-export function vcScreeningRoutes(repository: VcScreeningRepository, imports: VcImportService, evidence: VcEvidenceService, claims: VcClaimService, rubrics: VcRubricService, screeningAgent: VcScreeningAgentService, workspace: VcCompanyWorkspaceService, onEvidenceChanged?: (evidenceId: string, actor: string) => void): FastifyPluginAsyncTypebox {
+export function vcScreeningRoutes(repository: VcScreeningRepository, imports: VcImportService, evidence: VcEvidenceService, claims: VcClaimService, rubrics: VcRubricService, screeningAgent: VcScreeningAgentService, workspace: VcCompanyWorkspaceService, onEvidenceChanged?: (evidenceId: string, actor: string) => void,
+  checkBatch?: (dealId: string, expectedRevision: string) => void,
+  checkRevision?: (revision: string) => void): FastifyPluginAsyncTypebox {
+  // An individual action is bound to the mode shown when it was authorised.
+  // It does not inherit the batch template or batch-only eligibility rules.
+  const checkMode = (revision: string | undefined) => {
+    if (revision === undefined) return;
+    if (!checkRevision) throw new VcImportError("stale_config", 409);
+    checkRevision(revision);
+  };
   return async (app) => {
     app.get("/v1/vc/workspace", async () => repository.workspace());
     app.get("/v1/vc/dashboard", async () => ({ items: workspace.dashboard() }));
@@ -42,7 +53,7 @@ export function vcScreeningRoutes(repository: VcScreeningRepository, imports: Vc
     app.get("/v1/vc/deals/:id", {
       schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }) },
     }, async (request, reply) => {
-      const deal = repository.listDeals().find((item) => item.id === request.params.id);
+      const deal = repository.listDeals(request.params.id)[0];
       if (!deal) return reply.code(404).send({ error: "vc_deal_not_found", message: "VC deal not found", requestId: request.id });
       return { deal, materials: imports.listMaterials(deal.id), evidence: evidence.listDealEvidence(deal.id), timeline: repository.timeline(deal.id) };
     });
@@ -56,15 +67,24 @@ export function vcScreeningRoutes(repository: VcScreeningRepository, imports: Vc
       schema: { querystring: Type.Object({ name: Type.String({ minLength: 1, maxLength: 200 }) }) },
     }, async (request) => ({ items: imports.duplicates(request.query.name) }));
     app.post("/v1/vc/companies", { schema: { body: DealInput } }, async (request, reply) => {
-      try { return reply.code(201).send(imports.createCompanyDeal(request.body)); }
+      try {
+        const { revision, ...deal } = request.body;
+        checkMode(revision);
+        return reply.code(201).send(imports.createCompanyDeal(deal));
+      }
       catch (error) { return sendImportError(error, reply); }
     });
     app.get("/v1/vc/import-template.csv", async (_request, reply) => reply.type("text/csv; charset=utf-8").send(VC_COMPANY_CSV_TEMPLATE));
     app.post("/v1/vc/imports/profile-preview", {
       bodyLimit: 140 * 1024 * 1024,
-      schema: { body: Type.Object({ filename: Type.String({ minLength: 1, maxLength: 500 }), contentBase64: Type.String({ minLength: 1 }) }) },
+      schema: { body: Type.Object({ revision: RuntimeRevision, filename: Type.String({ minLength: 1, maxLength: 500 }), contentBase64: Type.String({ minLength: 1 }) }) },
     }, async (request, reply) => {
-      try { return await imports.previewProfile(request.body.filename, Buffer.from(request.body.contentBase64, "base64")); }
+      try {
+        checkMode(request.body.revision);
+        const preview = await imports.previewProfile(request.body.filename, Buffer.from(request.body.contentBase64, "base64"));
+        checkMode(request.body.revision);
+        return preview;
+      }
       catch (error) { return sendImportError(error, reply); }
     });
     app.post("/v1/vc/imports/csv", {
@@ -81,10 +101,11 @@ export function vcScreeningRoutes(repository: VcScreeningRepository, imports: Vc
       bodyLimit: 140 * 1024 * 1024,
       schema: {
         params: Type.Object({ id: Type.String({ format: "uuid" }) }),
-        body: Type.Object({ filename: Type.String({ minLength: 1, maxLength: 500 }), contentBase64: Type.String({ minLength: 1 }), mimeType: Type.Optional(Type.String({ maxLength: 200 })), uploadedBy: Type.String({ minLength: 1, maxLength: 200 }), aiTicket: Type.Optional(Type.String({format:"uuid"})), materialId: Type.Optional(Type.String({ format: "uuid" })) }),
+        body: Type.Object({ revision: RuntimeRevision, filename: Type.String({ minLength: 1, maxLength: 500 }), contentBase64: Type.String({ minLength: 1 }), mimeType: Type.Optional(Type.String({ maxLength: 200 })), uploadedBy: Type.String({ minLength: 1, maxLength: 200 }), aiTicket: Type.Optional(Type.String({format:"uuid"})), materialId: Type.Optional(Type.String({ format: "uuid" })) }),
       },
     }, async (request, reply) => {
       try {
+        checkMode(request.body.revision);
         const buffer = Buffer.from(request.body.contentBase64, "base64");
         const material = await imports.uploadMaterial({ ...(request.body.aiTicket?{aiTicket:request.body.aiTicket}:{}), dealId: request.params.id, filename: request.body.filename, buffer, uploadedBy: request.body.uploadedBy, ...(request.body.mimeType ? { mimeType: request.body.mimeType } : {}), ...(request.body.materialId ? { materialId: request.body.materialId } : {}) });
         // A revision immediately invalidates claims from the previous version. Only the deterministic
@@ -161,7 +182,24 @@ export function vcScreeningRoutes(repository: VcScreeningRepository, imports: Vc
     app.get("/v1/vc/deals/:id/fund-fit", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), querystring: Type.Object({ rubricVersionId: Type.Optional(Type.String({ format: "uuid" })) }) } }, async (request, reply) => { try { if (!request.query.rubricVersionId && !rubrics.hasTemplateForDeal(request.params.id)) return { status: "not_applicable", rubricVersionId: null, rubricContentHash: null, gates: [], note: "该阶段没有早期评分模板：只做数字抽取、原文核对和补件" }; return rubrics.fundFit(request.params.id, request.query.rubricVersionId); } catch (error) { return sendImportError(error, reply); } });
     app.post("/v1/vc/deals/:id/evaluation-runs", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({ rubricVersionId: Type.Optional(Type.String({ format: "uuid" })), criterionScores: Type.Array(Type.Object({ criterionKey: Type.String({ minLength: 1 }), rawScore: Type.Union([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]), confidence: Type.Optional(Type.Union([Type.Number({ minimum: 0, maximum: 1 }), Type.Null()])), rationale: Type.String({ minLength: 1 }), evidenceIds: Type.Array(Type.String({ format: "uuid" })) })), criticalRiskCount: Type.Optional(Type.Integer({ minimum: 0 })), actor: Type.String({ minLength: 1 }) }) } }, async (request, reply) => { try { return reply.code(201).send(rubrics.createEvaluation({ dealId: request.params.id, ...request.body })); } catch (error) { return sendImportError(error, reply); } });
     app.get("/v1/vc/evaluation-runs/:id/reproduce", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }) } }, async (request, reply) => { try { return rubrics.reproduce(request.params.id); } catch (error) { return sendImportError(error, reply); } });
-    app.post("/v1/vc/deals/:id/screening-runs", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({ actor: Type.String({ minLength: 1 }), rubricVersionId: Type.Optional(Type.String({ format: "uuid" })) }) } }, async (request, reply) => { try { return reply.code(202).send(screeningAgent.start({ dealId: request.params.id, ...request.body })); } catch (error) { return sendImportError(error, reply); } });
+    app.post("/v1/vc/deals/:id/screening-runs", {
+      schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({
+        actor: Type.String({ minLength: 1 }), rubricVersionId: Type.Optional(Type.String({ format: "uuid" })),
+        expectedRevision: RuntimeRevision, revision: RuntimeRevision,
+      }) },
+    }, async (request, reply) => {
+      try {
+        const dealId = request.params.id;
+        const { actor, expectedRevision, rubricVersionId } = request.body;
+        checkMode(request.body.revision);
+        if (expectedRevision !== undefined) {
+          if (!checkBatch || rubricVersionId) throw new VcImportError("vc_screening_ineligible", 409);
+          checkBatch(dealId, expectedRevision);
+          claims.analyzeDeal(dealId, actor);
+        }
+        return reply.code(202).send(screeningAgent.start({ dealId, actor, ...(rubricVersionId ? {rubricVersionId} : {}) }));
+      } catch (error) { return sendImportError(error, reply); }
+    });
     app.get("/v1/vc/deals/:id/screening-runs", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }) } }, async (request, reply) => { try { return { items: screeningAgent.list(request.params.id) }; } catch (error) { return sendImportError(error, reply); } });
     app.get("/v1/vc/screening-runs/:id", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }) } }, async (request, reply) => { try { return screeningAgent.get(request.params.id); } catch (error) { return sendImportError(error, reply); } });
     app.post("/v1/vc/screening-runs/:id/cancel", { schema: { params: Type.Object({ id: Type.String({ format: "uuid" }) }), body: Type.Object({ actor: Type.String({ minLength: 1 }) }) } }, async (request, reply) => { try { return screeningAgent.cancel(request.params.id, request.body.actor); } catch (error) { return sendImportError(error, reply); } });

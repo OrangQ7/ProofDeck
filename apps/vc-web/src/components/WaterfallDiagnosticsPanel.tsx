@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, FileSearch, Layers, Loader2, RefreshCw, Save, ShieldAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ApiRequestError,
   vcApi,
   type DealDiagnosticsReportDto,
   termEvidenceFields,
@@ -11,11 +12,12 @@ import {
 } from "../api";
 import type { Locale } from "../i18n";
 import { LoadFailure } from "./LoadFailure";
-import { describeDilution, waterfallTermsLabel } from "../waterfall-scenario";
+import { describeDilution, switchDilutionMode, waterfallTermsLabel } from "../waterfall-scenario";
 import { sourceLabel } from "../text";
-import { baselineDilutionRounds, evaluateWaterfallModel, waterfallDilutionPct } from "../../../gateway/src/modules/vc-screening/waterfall-engine";
+import { evaluateWaterfallModel, waterfallDilutionPct } from "../../../gateway/src/modules/vc-screening/waterfall-engine";
 
 const errors: Record<string, [string, string]> = {
+  vc_waterfall_stale: ["交易、条款或原文已变化。本页输入已保留，尚未保存。请记录需要保留的修改，重新载入后核对。", "The deal, terms or evidence changed. Your edits are still here and were not saved. Note the changes you want to keep before reloading."],
   vc_waterfall_term_evidence_required: ["请为每项条款选择有效原文，重新核对后再保存。", "Choose an active source for every term before saving."],
   vc_invalid_waterfall_transaction: ["请在估值页核对投前报价、整轮募资与本基金拟投金额。", "Check the pre-money, total raise and fund cheque in Valuation."],
   vc_waterfall_equity_exceeds_100: ["期权池和转换份额超过投前可分配股权，请降低期权池比例或改为投后预留。", "ESOP and conversion exceed available equity. Reduce the pool or switch to a post-money pool."],
@@ -57,6 +59,7 @@ export function WaterfallDiagnosticsPanel({
   const [hypotheticalMode, setHypotheticalMode] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [stale, setStale] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
@@ -83,6 +86,7 @@ export function WaterfallDiagnosticsPanel({
       setDraft(wRes.input);
       setOutput(wRes.output);
       setSaved(wRes);
+      setStale(false);
       setUpdatedAt(Date.now());
     } catch (error) {
       if (current === generation.current) setLoadError({ error });
@@ -104,12 +108,14 @@ export function WaterfallDiagnosticsPanel({
   }, [load]);
 
   const handleSave = async () => {
-    if (!draft) return;
+    if (!draft || loading || saving || stale) return;
+    setSavedToast(false);
     const current = generation.current;
     setSaving(true);
     setError(null);
     try {
-      const res = await vcApi.saveWaterfall(dealId, draft);
+      if (!saved?.version) throw new Error("vc_waterfall_stale");
+      const res = await vcApi.saveWaterfall(dealId, draft, saved.version);
       if (current !== generation.current) return;
       setSaved(res);
       setDraft(res.input);
@@ -118,8 +124,12 @@ export function WaterfallDiagnosticsPanel({
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 1800);
     } catch (e) {
-      const errorCode = e instanceof Error ? e.message : String(e);
-      if (current === generation.current) setError(errors[errorCode]?.[zh ? 0 : 1] ?? errorCode);
+      const errorCode = e instanceof ApiRequestError && e.code || (e instanceof Error ? e.message : String(e));
+      if (current === generation.current) {
+        const code = errorCode.includes("vc_waterfall_stale") ? "vc_waterfall_stale" : errorCode;
+        setStale(code === "vc_waterfall_stale");
+        setError(errors[code]?.[zh ? 0 : 1] ?? code);
+      }
     } finally {
       if (current === generation.current) setSaving(false);
     }
@@ -230,7 +240,7 @@ export function WaterfallDiagnosticsPanel({
     <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0, maxWidth: "100%", overflowX: "hidden" }}>
       {loadError && <LoadFailure error={loadError.error} locale={locale} retry={() => void load()} onBack={onBack} updatedAt={updatedAt} />}
       {error && (
-        <div className="banner-alert">
+        <div className="banner-alert" role="alert">
           <AlertTriangle size={14} /> {error}
         </div>
       )}
@@ -388,9 +398,9 @@ export function WaterfallDiagnosticsPanel({
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" className="btn-secondary" onClick={() => void load()} disabled={loading || saving}>
               <RefreshCw size={13} />
-              {zh ? "重新载入" : "Reload"}
+              {stale ? (zh ? "放弃草稿并重新载入" : "Discard draft and reload") : (zh ? "重新载入" : "Reload")}
             </button>
-            <button type="button" className="btn-primary" onClick={() => void handleSave()} disabled={!showWaterfallModel || !readyToSave || loading || saving}>
+            <button type="button" className="btn-primary" onClick={() => void handleSave()} disabled={!showWaterfallModel || !readyToSave || loading || saving || stale}>
               {saving ? <Loader2 size={13} className="spin" /> : savedToast ? <Check size={13} /> : <Save size={13} />}
               {savedToast ? (zh ? "已保存并重算" : "Saved") : (zh ? "保存当前情景并重算" : "Recalculate & Save")}
             </button>
@@ -471,11 +481,7 @@ export function WaterfallDiagnosticsPanel({
           <label className="field-label">
             <span>{zh ? "退出稀释情景" : "Exit dilution scenario"}</span>
             <select value={draft.dilutionMode ?? "baseline"} onChange={(e) => {
-              const next = e.target.value as "baseline" | "local";
-              const localRounds = draft.dilutionMode === "local" ? draft.futureRounds : draft.localFutureRounds ?? draft.futureRounds;
-              const baseline = saved?.input.dilutionMode === "baseline" ? saved.input.futureRounds
-                : baselineDilutionRounds((saved?.scenario.baselineDilutionPct ?? 0) / 100);
-              setDraft({ ...draft, dilutionMode: next, futureRounds: next === "baseline" ? baseline : localRounds, localFutureRounds: localRounds });
+              if (saved) setDraft(switchDilutionMode(draft, e.target.value as "baseline" | "local", saved));
             }}>
               <option value="baseline">{zh ? "跟随估值基准" : "Follow valuation baseline"}</option>
               <option value="local">{zh ? "使用瀑布局部情景" : "Use waterfall local scenario"}</option>

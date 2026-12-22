@@ -31,6 +31,9 @@
 .followup,.question-proof{border:1px solid #cbdfdd;background:white;border-radius:12px;margin:0 0 16px;padding:17px 20px}
 .followup label,.followup>div{justify-content:space-between;flex-wrap:wrap}
 .followup label{font-weight:650;font-size:15px}
+.followup .question-update{display:block;padding:12px 14px;border-left:3px solid #b57820;background:#fff9ed;line-height:1.5;font-size:13px}
+.question-update p{margin:8px 0 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.question-update>div{display:flex;gap:8px;flex-wrap:wrap}
 .followup small,.followup span{color:#496c6b;font-size:12px;font-weight:400}
 .followup textarea{display:block;width:100%;min-height:68px;padding:12px;margin:11px 0;border:1px solid #c3d2dc;border-radius:7px;line-height:1.5;resize:vertical;color:#173244;font-family:inherit}
 .question-proof{background:#edf9f4;color:#154c43;overflow-wrap:anywhere;white-space:pre-wrap;margin:0}
@@ -106,3 +109,21 @@
 @media(max-width:980px),(max-height:780px){
   .workspace .ws-tabs [role=menu]{position:fixed!important;inset:auto 12px 14px auto!important;max-width:calc(100vw - 24px);width:340px;min-width:0!important;z-index:120!important}
 }
+
+/* The native dialog keeps the workspace inert behind the evidence drawer. */
+dialog.drawer-backdrop {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  color: inherit;
+}
+dialog.drawer-backdrop:not([open]) { display: none; }
+dialog.drawer-backdrop::backdrop { background: transparent; }
+.drawer-head > div, .drawer-meta > span { min-width: 0; }
+.drawer-meta { max-width: 100%; }
+.drawer-meta > span { overflow-wrap: anywhere; }
+.drawer-head > button, .drawer-meta > svg { flex-shrink: 0; }

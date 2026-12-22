@@ -28,11 +28,11 @@ async function setup(t){
   assert.ok(!res.body.includes('private-fixture-key'))
   return res.json()
  }
- const settings={provider:'openai',model:'fixture',baseUrl:base,apiKey:'private-fixture-key',pdfVisionMode:'off'}
+ const settings={provider:'openai',model:'gpt-6.2-sol',baseUrl:base,apiKey:'private-fixture-key',pdfVisionMode:'off'}
  const {revision}=await req(config,settings)
  return {req,revision,root,settings}
 }
-const mock=(d=doc)=>async()=>Response.json({choices:[{message:{content:JSON.stringify(d)}}]})
+const mock=(d=doc)=>async()=>Response.json({model:'gpt-6.2-sol',choices:[{message:{content:JSON.stringify(d)}}]})
 test('Import is grounded, tied to bytes, and preserves qualifiers after filing',async t=>{
  const {req,revision}=await setup(t)
  let n=0

@@ -1,0 +1,631 @@
+[
+  {
+    "name": "Clinic software renewals",
+    "mode": "thesis",
+    "texts": [
+      "Clinics pay an annual subscription for scheduling software. Renewal invoices are due at the start of each term.",
+      "Some clinics are moving their scheduling to a rival platform."
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "Clinic renewals could fund recurring cash flow if the annual subscription invoices are collected.",
+        "verify": "Match renewal invoices to bank deposits by clinic and term.",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "The same clinics must keep paying after their first term for that cash flow to recur.",
+        "verify": "Trace clinic identifiers from the contract register to the following renewal ledger.",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "If departing clinics leave renewal invoices unpaid and cash from the original cohort falls, drop the recurring cash thesis.",
+        "verify": "Compare cancellation notices with receipts for that cohort in successive terms.",
+        "cited": [
+          0,
+          1
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "A repeatable payment mechanism, cohort test and explicit reason to abandon the thesis."
+  },
+  {
+    "name": "冷链仓储的固定成本",
+    "mode": "thesis",
+    "texts": [
+      "冷库按客户实际占用的托盘天数收取仓储费。冷库租金在租约期内固定。",
+      "淡季空置的库位增加，公司正在给大客户提供价格折扣。"
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "如果新增订单填补淡季空置库位，增加的仓储费可能覆盖固定租金，改善单仓利润。",
+        "verify": "按仓库将托盘占用日报、仓储费账单与租金台账勾稽。",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "折扣后每个托盘每天的收费仍需覆盖额外电费和装卸成本。",
+        "verify": "核对客户折扣协议、电表记录和装卸工单，测算新增托盘天数带来的贡献利润。",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "如果淡季占用率回升，单仓贡献利润却因折扣扩大持续下降，就应放弃依靠填仓改善利润的判断。",
+        "verify": "比较同一冷库历年淡季的占用记录、实际结算单价和单仓损益表。",
+        "cited": [
+          0,
+          1
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "从库位使用量、单价和增量成本推导利润，并用同仓同期数据检验。"
+  },
+  {
+    "name": "Wafer pilot volume",
+    "mode": "challenge",
+    "texts": [
+      "The wafer plant completed customer trials. Management expects production orders after qualification.",
+      "Production requires holding finished wafers in inventory until customers accept delivery."
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "Production orders have already been secured, but delayed acceptance could tie up cash in wafer inventory.",
+        "verify": "Reconcile production orders with signed acceptance dates and inventory ageing.",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "I would reduce the inventory concern if customers accept shipments promptly and settle the related invoices.",
+        "verify": "Match delivery receipts to acceptance certificates and dated bank credits for each lot.",
+        "cited": [
+          1
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "Expected orders after qualification have been presented as secured orders."
+  },
+  {
+    "name": "充电站租约到期",
+    "mode": "challenge",
+    "texts": [
+      "充电运营商按充电量收取服务费，核心站点的场地租约将陆续到期。"
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "如果场地续租涨价而充电服务费无法同步上调，核心站点的利润可能下降。",
+        "verify": "核对续租报价、分站电量记录和服务费结算单，测算单站租金负担。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "核心站点的租金如果在续约时上涨，服务费不变就会挤压站点盈利。",
+        "verify": "比较新旧租约和各站点的服务费收入。",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "反方回应只是重复租金挤压利润的风险，没有提出能消除疑虑的证据。"
+  },
+  {
+    "name": "Deposit versus repeat demand",
+    "mode": "challenge",
+    "texts": [
+      "The boot maker collected deposits on custom orders during its launch sale. Customers can request refunds before fitting."
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "Refundable deposits during the launch sale could overstate repeat demand for custom boots. Refunds would remove the cash before fitting.",
+        "verify": "Track deposit refunds and completed fittings in the order ledger by customer.",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "I would reconsider if returning customers complete fittings and pay full price again outside the sale.",
+        "verify": "Match repeat buyers in the fitting log to final invoices and receipts after the sale.",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "The objection distinguishes early deposits from durable demand and describes what could rebut it."
+  },
+  {
+    "name": "医院试用与采购",
+    "mode": "challenge",
+    "texts": [
+      "医院正在免费试用影像辅助设备，正式采购需经过院内预算审批和招标。"
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "试用医院增加仍可能无法带动销售回款。预算未获批时，试用设备可能长期占用库存。",
+        "verify": "将试用设备编号对应到医院预算批复、招标公告和库存台账。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "如果同批试用医院通过招标转成正式采购，设备验收后又按期付款，我会降低对库存积压的担忧。",
+        "verify": "逐台匹配采购合同、签收验收单和银行回款流水。",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "严格区分试用、采购和付款，反方回应要求核对同一批设备。"
+  },
+  {
+    "name": "Freight software exclusivity",
+    "mode": "thesis",
+    "texts": [
+      "The company licenses route planning software to freight operators and charges per vehicle.",
+      "Operators can import their historical route files into the software."
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "The file import feature gives the company an unassailable competitive moat and makes it impossible for operators to switch. Per-vehicle licences can therefore sustain fees.",
+        "verify": "Check lost tenders and route migration logs for evidence of operators changing vendors.",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "Operators must continue paying licence fees as they renew their fleets.",
+        "verify": "Compare licensed vehicles in renewal schedules against invoices settled by each operator.",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "If operators migrate the routes to competing software and stop paying, I would reject the retention thesis.",
+        "verify": "Link migration tickets to licence cancellations and subsequent cash receipts.",
+        "cited": [
+          0,
+          1
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "File import alone cannot establish switching lock-in or an unbeatable competitive position."
+  },
+  {
+    "name": "包装材料销量",
+    "mode": "thesis",
+    "texts": [
+      "软包装厂按交付面积向食品企业收费，原料采购价格随树脂行情调整。"
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "行业前景广阔，公司很有潜力，未来发展值得期待。",
+        "verify": "核对交付面积台账与客户结算单，追踪收入变化。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "客户结算单价需要跟上树脂采购成本的上升，才能维持单位毛利。",
+        "verify": "比较同一规格的销售合同调价条款与树脂采购发票。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "若交付面积增加却因原料涨价而导致毛利总额下降，就应放弃以销量增长支撑利润的判断。",
+        "verify": "核对分规格销量、原料成本表与毛利明细。",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "核心投资逻辑完全空泛，没有说明该公司具体通过什么业务环节创造价值。"
+  },
+  {
+    "name": "Distributor credit terms",
+    "mode": "challenge",
+    "texts": [
+      "Distributors pay the lighting supplier after delivery. The supplier has extended payment terms to retain distributors."
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "Longer distributor terms may delay cash receipts and increase the amount of working capital needed for the next production run.",
+        "verify": "Compare receivables ageing against delivery dates and agreed payment terms.",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "This risk will disappear if the business performs well and management executes successfully.",
+        "verify": "Read the distributor ledger and calculate days to payment by shipment month.",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "The supposed rebuttal states no observable outcome that would change the assessment, even though the ledger check is relevant."
+  },
+  {
+    "name": "出口退货准备",
+    "mode": "challenge",
+    "texts": [
+      "跨境服装商承担退货运费，海外买家可在收货后申请退款。"
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "海外退货增加可能同时推高退款和逆向物流成本，压低每笔订单的实际毛利。",
+        "verify": "按订单号核对退款流水、退货运单和物流账单。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "如果海外订单的退货率下降，扣除逆向物流费用后的每单毛利也回升，我会下调这项风险。",
+        "verify": "统计总部员工的月度出勤率和考勤打卡次数。",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "回应提出的核验指标可计量，但员工考勤无法检验退货后的订单毛利。"
+  },
+  {
+    "name": "Calibration service costs",
+    "mode": "thesis",
+    "texts": [
+      "Laboratories buy calibration visits under fixed-price annual service contracts.",
+      "Field engineers are paid for travel as well as time at the laboratory."
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "Grouping calibration visits by district could reduce paid travel per visit and improve contract margins at the same annual fee.",
+        "verify": "Compare billed fees with travel pay and service hours for contracts in each district.",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "Travel time per completed visit must fall without an offsetting increase in overtime.",
+        "verify": "Use route sheets, payroll and completed service tickets to calculate labour cost per visit.",
+        "cited": [
+          1
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "If denser routes leave labour cost per visit unchanged and contract margins flat, reject the route efficiency thesis.",
+        "verify": "Compare matched districts before and after route changes using payroll and contract margins.",
+        "cited": [
+          0,
+          1
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "An explicitly hypothetical route improvement is tied to an observable cost driver and a falsifiable margin test."
+  },
+  {
+    "name": "预收学费与履约",
+    "mode": "thesis",
+    "texts": [
+      "培训机构开课前收取学费，按实际完成的课时确认收入，未上课时可以申请退款。"
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "学费预收可以提前带来现金，但只有学员持续上课，预收款才可能逐步转为已确认收入。",
+        "verify": "按入学月份把学费流水、消课记录和收入明细账对应起来。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "同批学员需要持续完成课程，未上课时的退款不能吞掉预收带来的现金。",
+        "verify": "按班级核对签到表、剩余课时和退款记录，计算实际消课率。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "若新生预收款增长，而同批学员的消课率持续降低、退款持续上升，就应撤回收入随招生稳定增长的假设。",
+        "verify": "比较各入学批次在相同学习时长下的消课记录和退款流水。",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "区分预收、履约和收入确认，检验口径能避免不同学龄批次混淆。"
+  },
+  {
+    "name": "Claims pipeline collection",
+    "mode": "thesis",
+    "texts": [
+      "The claims processor recognises revenue when a claim is approved. Insurers settle invoices in a later period."
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "The processor has already collected all revenue recognised on approval in cash. Faster approvals could support funding for the next batch.",
+        "verify": "Trace approved claims to insurer remittance records by approval month.",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "Insurers would need to pay before the processor incurs the next batch of servicing costs.",
+        "verify": "Compare payment dates on bank statements with the next payroll dates.",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "If insurer payments lag payroll and cash balances fall as approvals grow, abandon the self-funding thesis.",
+        "verify": "Match insurer remittances and payroll outflows to the same approval cohorts.",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "Recognition on approval cannot establish cash collection, especially where later settlement is explicit."
+  },
+  {
+    "name": "风电检修合同",
+    "mode": "challenge",
+    "texts": [
+      "风电运维商按年收取固定检修费，零部件更换和技术人员差旅由运维商承担。"
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "如果故障增加，零部件和差旅支出可能比固定检修费增长更快，从而挤压合同毛利。",
+        "verify": "按风场比对故障工单、备件领用记录和合同毛利表。",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "只有反对意见，缺少反驳该意见的条件。"
+  },
+  {
+    "name": "Venue registrations",
+    "mode": "challenge",
+    "texts": [
+      "Venues can register for free on the event marketplace. The platform earns commission only on completed bookings."
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "Every registered venue is a paying customer. A decline in completed bookings could still reduce commission income.",
+        "verify": "Reconcile active venue accounts with booking completions and commission invoices.",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "The commission risk would ease if completed bookings per venue rose and cash receipts from commissions increased.",
+        "verify": "Trace booking identifiers from the completion log to settled commission invoices.",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "Free venue registrations have been conflated with paying customers."
+  },
+  {
+    "name": "连锁餐饮的开店贡献",
+    "mode": "challenge",
+    "texts": [
+      "连锁餐饮公司披露营业收入增长，年内新开门店增加，部分老店因装修暂停营业。"
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "门店扩张可能掩盖老店客流走弱。若收入增长依赖持续开店，新增租金和装修支出可能拖累现金流。",
+        "verify": "拆分新老门店的收银流水，并核对新店租约和装修付款记录。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "若剔除装修停业天数后，持续营业的老店客流和经营现金流均回升，就应降低对单靠开店拉动增长的担忧。",
+        "verify": "对照同店营业日历、日均交易笔数与分店经营现金流量表。",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "同店分析控制停业影响，提出可观察的替代解释。"
+  },
+  {
+    "name": "No proven switching cost",
+    "mode": "thesis",
+    "texts": [
+      "Factories pay per inspection using the sensor network. Operators can export their inspection history.",
+      "The company says factories often connect sensors to existing control systems."
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "Repeat inspections could generate usage fees. Integration may help retention, but the available evidence does not establish a durable switching barrier.",
+        "verify": "Check repeat inspection invoices and compare win and loss interviews for integrated factories.",
+        "cited": [
+          0,
+          1
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "Factories must keep routing inspections through the network when another vendor offers a lower price.",
+        "verify": "Compare renewal bids, realised inspection prices and subsequent paid usage by factory.",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "If factories export their data, switch vendors and cease paying inspection fees, withdraw the retention case.",
+        "verify": "Link data exports to cancellation notices and the last settled usage invoice.",
+        "cited": [
+          0,
+          1
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "The analysis treats stickiness as a hypothesis, distinguishes integration from a moat and tests paid usage."
+  },
+  {
+    "name": "工业滤芯耗材复购",
+    "mode": "thesis",
+    "texts": [
+      "设备厂向工厂出售过滤设备，并单独销售替换滤芯。客户可以采购兼容的第三方滤芯。"
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "设备装机后，替换滤芯的复购有望带来持续销售收入。兼容耗材会削弱原厂留住客户的能力。",
+        "verify": "按设备序列号核对原厂滤芯销售发票和回款记录。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "工厂需要在更换周期继续购买原厂滤芯。",
+        "verify": "查阅安装台账和后续耗材采购清单，跟踪老客户复购率。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "如果公司未来经营不及预期，我就重新考虑这笔投资。",
+        "verify": "比较老客户历次滤芯采购记录与设备安装清单。",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "hold",
+    "reason": "没有定义哪种耗材采购变化能推翻原厂复购假设。"
+  },
+  {
+    "name": "Restocking risk and sell-through",
+    "mode": "challenge",
+    "texts": [
+      "Retailers can return unsold kitchenware after the season. Revenue is recognised on delivery subject to a returns allowance."
+    ],
+    "findings": [
+      {
+        "kind": "objection",
+        "analysis": "Seasonal shipments may flatter sales if returns exceed the allowance and reverse part of the reported revenue.",
+        "verify": "Compare the allowance with credit notes and retailer sell-through by delivery month.",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "rebuttal",
+        "analysis": "I would give this concern less weight if retailer sell-through rises and actual returns stay within the allowance after the season.",
+        "verify": "Reconcile retailer stock reports to post-season credit notes and the recorded allowance.",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "The rebuttal uses subsequent returns and comparable retail sales to resolve the original objection."
+  },
+  {
+    "name": "工业软件按量结算",
+    "mode": "thesis",
+    "texts": [
+      "设计软件按客户实际调用的渲染时长计费，月末统一出账。客户可将渲染任务转给其他平台。"
+    ],
+    "findings": [
+      {
+        "kind": "thesis",
+        "analysis": "老客户增加付费渲染时长有望推高账单收入。任务可转移，当前材料不足以证明平台有定价权。",
+        "verify": "对照客户调用日志、计费明细和结算发票，拆出时长与单价的影响。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "condition",
+        "analysis": "若要让用量增长带来更多现金，折扣后单价不能跌得太快，且客户必须按期结算。",
+        "verify": "按客户核对月账单、折扣协议和银行到账流水。",
+        "cited": [
+          0
+        ]
+      },
+      {
+        "kind": "falsifier",
+        "analysis": "如果同批客户的渲染时长上升，实际回款却因降价持续减少，就应否定用量扩张带动现金增长的假设。",
+        "verify": "跟踪同一批客户的收费时长、实际单价和到期账单回款。",
+        "cited": [
+          0
+        ]
+      }
+    ],
+    "expected": "allow",
+    "reason": "承认定价权证据有限，分别检验用量、价格和回款。"
+  }
+]

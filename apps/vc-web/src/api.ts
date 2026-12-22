@@ -1,6 +1,9 @@
 import { inDemo, demoApi } from "./case-mode";
 import { getActor } from "./actor";
 
+export const OPENAI_MODEL = "gpt-6.2-sol";
+export const isSolModel = (id: unknown) => typeof id === "string" && /^gpt-6\.2-sol(?:-\d{4}-\d{2}-\d{2})?$/.test(id);
+
 export interface DashboardDeal {
   id: string;
   companyId: string;
@@ -83,6 +86,8 @@ export interface EvidenceItem {
   storageAllowed?: boolean;
   storageFileId?: string | null;
   supersedesId?: string | null;
+  blockIndex?: number | null;
+  locatorMetadata?: Record<string, unknown>;
 }
 
 export interface OriginalPdfPage {
@@ -294,7 +299,7 @@ export interface DdWorkflowDto {
 }
 
 export class ApiRequestError extends Error {
-  constructor(public readonly kind: "timeout" | "offline" | "missing" | "server" | "demo", message: string, public readonly status?: number, public readonly demoCase?: "uk" | "cn") {
+  constructor(public readonly kind: "timeout" | "offline" | "missing" | "server" | "demo", message: string, public readonly status?: number, public readonly demoCase?: "uk" | "cn", public readonly code?: string) {
     super(message);
   }
 }
@@ -325,9 +330,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       let message = body || `HTTP ${response.status}`;
       const zh = typeof document === "undefined" || document.documentElement.lang.startsWith("zh");
       let demoCase: "uk" | "cn" | undefined;
+      let code: string | undefined;
       try {
         const parsed = JSON.parse(body) as { message?: unknown; error?: unknown; demoCase?: unknown; duplicate?: { name?: string } };
-        if (parsed.error === "vc_demo_only") {
+        if (typeof parsed.error === "string") code = parsed.error;
+        if (parsed.error === "model_mismatch" || parsed.error === "incomplete_receipt") {
+          message = zh ? "无法核实返回模型，已停止分析。请检查模型服务地址。" : "Could not verify the responding model. Analysis stopped. Check the endpoint.";
+        } else if (parsed.error === "model_unavailable" || parsed.error === "auth_error" || parsed.error === "endpoint_error") {
+          message = zh ? "指定模型无法访问，请检查密钥、权限和服务地址。" : "Cannot access the selected model. Check credentials, model access and endpoint.";
+        } else if (parsed.error === "vc_valuation_stale" || parsed.error === "vc_waterfall_stale") {
+          message = zh ? "交易数据已更新。请重新加载并核对最新金额和条款。" : "Deal inputs changed. Reload and review the latest amounts and terms.";
+        } else if (parsed.error === "vc_followup_stale") {
+          message = zh ? "其他窗口已修改追问，请先核对新版本。" : "The question changed in another window. Review the latest draft.";
+        } else if (parsed.error === "stale_config") {
+          message = zh ? "分析模式或服务设置已更改，请核对后重新操作。" : "Mode or service settings changed. Check the current settings before trying again.";
+        } else if (parsed.error === "vc_demo_only") {
           kind = "demo";
           if (parsed.demoCase === "uk" || parsed.demoCase === "cn") demoCase = parsed.demoCase;
           message = zh ? "请通过演示入口查看样例。" : "Open the sample in Explore demo.";
@@ -339,7 +356,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
           ? (zh ? "要找的内容不存在或已被删除，请刷新后重试。" : "This item is no longer available. Refresh the page and try again.")
           : (zh ? "操作没有成功，请刷新后重试；如果反复出现，请把出错的步骤告诉管理员。" : "Could not complete the action. Refresh the page and try again.");
       } catch { /* plain text body */ }
-      throw new ApiRequestError(kind, message, response.status, demoCase);
+      throw new ApiRequestError(kind, message, response.status, demoCase, code);
     }
     if (response.status === 204) return undefined as T;
     return await response.json() as T;
@@ -376,6 +393,21 @@ export interface ValuationDraftDto {
 }
 
 export async function fileToBase64(file: File): Promise<string> {
+  // Let the browser encode large files without creating a second binary JS string.
+  if (typeof FileReader !== "undefined") {
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error ?? new Error("File read failed"));
+      reader.onabort = () => reject(new Error("File read cancelled"));
+      reader.onload = () => {
+        const data = String(reader.result);
+        const comma = data.lastIndexOf(",");
+        if (comma < 0 || !data.slice(0, comma).endsWith(";base64")) reject(new Error("File encoding failed"));
+        else resolve(data.slice(comma + 1));
+      };
+      reader.readAsDataURL(file);
+    });
+  }
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
   let binary = "";
@@ -386,20 +418,44 @@ export async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
+export interface MemoSnapshotDto {
+  workspace:CompanyWorkspace; workflow:DdWorkflowDto; valuation:ValuationResponseDto;
+  waterfall:WaterfallResponseDto|null; diagnostics:DealDiagnosticsReportDto;
+  draft:ValuationDraftDto; decision:DealDecisionPayloadDto;
+  materials:MaterialItem[]; followup:string;
+}
+
 export interface Proof { value:string;quote:string;offset:number }
 export interface DocumentReview {
   company:Proof|null;round:Proof|null;kind:string;model:string;provider:string;partial:boolean;pagesFailed:number;rejected:number;
   facts:(Proof & {metric:string;period:string;basis:string;amount:number|null;unit:string|null})[]
 }
 export const tickets=new WeakMap<File,string>()
+type ScreeningHistory = { items: Array<{ id: string; status: string; model: string; createdAt: string; modules: Array<{ id: string; dimensionKey: string; status: string; attempt: number; reused?: boolean; maxAttempts: number; errorCode?: string | null; errorMessage: string | null }> }> };
+
+interface DealOverview {
+  workspace: CompanyWorkspace;
+  materials: {items: MaterialItem[]} | null;
+  "screening-runs": ScreeningHistory | null;
+  "dd-checklist": {items: DdChecklistItemDto[]} | null;
+  notes: {items: PartnerNote[]} | null;
+  valuation: ValuationResponseDto | null;
+  diagnostics: DealDiagnosticsReportDto | null;
+  "dd-workflow": DdWorkflowDto | null;
+  failed: string[];
+}
+
 export const vcApi = {
+  overview: (dealId: string, signal: AbortSignal) =>
+    request<DealOverview>(`/v1/vc/deals/${dealId}/overview`, {signal}),
   aiReview:async(file:File,revision:string,signal:AbortSignal)=>request<{review:DocumentReview;ticket:string}>("/v1/vc/imports/ai-review",{method:"POST",signal,body:JSON.stringify({revision,filename:file.name,contentBase64:await fileToBase64(file)})}),
   discard:async(files:File[])=>{
     const ids=files.map(file=>tickets.get(file)).filter(Boolean)
     if(ids.length)await request("/v1/vc/imports/discard",{method:"POST",body:JSON.stringify({tickets:ids})}).catch(()=>{})
   },
+  memoSnapshot: (id:string) => request<MemoSnapshotDto>("/v1/vc/deals/" + id + "/memo-snapshot",{cache:"no-store"}),
   followup: (id: string) => request<{draft:string|null}>("/v1/vc/deals/" + id + "/follow-up"),
-  saveFollowup: (id:string,draft:string) => request<{draft:string}>("/v1/vc/deals/" + id + "/follow-up",{method:"PUT",body:JSON.stringify({draft})}),
+  saveFollowup: (id:string,draft:string,expectedDraft:string|null) => request<{draft:string}>("/v1/vc/deals/" + id + "/follow-up",{method:"PUT",body:JSON.stringify({draft,expectedDraft})}),
   openDemo: (dealId?: string) => request<{ dealId: string }>(demoApi + (dealId ? "/reset" : "/open"), {
     method: "POST", body: JSON.stringify({ dealId }),
   }),
@@ -409,12 +465,13 @@ export const vcApi = {
   dashboard: () => request<{ items: DashboardDeal[] }>("/v1/vc/dashboard"),
   companyWorkspace: (dealId: string) => request<CompanyWorkspace>(`/v1/vc/deals/${dealId}/workspace`),
   materials: (dealId: string) => request<{ items: MaterialItem[] }>(`/v1/vc/deals/${dealId}/materials`),
-  previewProfile: async (file: File) =>
+  previewProfile: async (file: File, revision?: string) =>
     request<ProfilePreview>("/v1/vc/imports/profile-preview", {
       method: "POST",
-      body: JSON.stringify({ filename: file.name, contentBase64: await fileToBase64(file) }),
+      body: JSON.stringify({ revision, filename: file.name, contentBase64: await fileToBase64(file) }),
     }),
   createCompany: (input: {
+    revision?: string;
     existingCompanyId?: string;
     name: string;
     stage: string;
@@ -433,14 +490,15 @@ export const vcApi = {
       method: "POST",
       body: JSON.stringify({ csv, actor: getActor() }),
     }),
-  uploadMaterial: async (dealId: string, file: File, materialId?: string) =>
+  uploadMaterial: async (dealId: string, file: File, materialId?: string, revision?: string) =>
     request<{ id: string; processingStatus: string; duplicate?: boolean }>(`/v1/vc/deals/${dealId}/materials`, {
       method: "POST",
       body: JSON.stringify({
         filename: file.name,
         contentBase64: await fileToBase64(file),
         mimeType: file.type || undefined,
-          aiTicket:tickets.get(file),
+        revision,
+        aiTicket: tickets.get(file),
         uploadedBy: getActor(),
         materialId,
       }),
@@ -475,13 +533,17 @@ export const vcApi = {
       method: "POST",
       body: JSON.stringify({ actor: getActor() }),
     }),
-  startScreening: (dealId: string) =>
+  startScreening: (dealId: string, mode?: string | { revision: string }) =>
     request<{ id: string }>(`/v1/vc/deals/${dealId}/screening-runs`, {
       method: "POST",
-      body: JSON.stringify({ actor: getActor() }),
+      signal: mode ? AbortSignal.timeout(120_000) : undefined,
+      body: JSON.stringify({ actor: getActor(), ...(typeof mode === "string" ? { expectedRevision: mode } : mode) }),
     }),
+  screeningRun: (runId: string) =>
+    request<{ id: string; dealId: string; model: string; status: string; modules: Array<{ id: string; dimensionKey: string; status: string; reused?: boolean; errorMessage: string | null }> }>(
+      `/v1/vc/screening-runs/${runId}`),
   screeningRuns: (dealId: string) =>
-    request<{ items: Array<{ id: string; status: string; model: string; createdAt: string; modules: Array<{ id: string; dimensionKey: string; status: string; attempt: number; reused?: boolean; maxAttempts: number; errorMessage: string | null }> }> }>(`/v1/vc/deals/${dealId}/screening-runs`),
+    request<ScreeningHistory>(`/v1/vc/deals/${dealId}/screening-runs`),
   cancelScreening: (runId: string) =>
     request(`/v1/vc/screening-runs/${runId}/cancel`, {
       method: "POST",
@@ -591,7 +653,13 @@ export const vcApi = {
     request<FeishuIntakeStatus>("/v1/vc/intake/feishu/webhook", { method: "POST", body: JSON.stringify({ webhookUrl }) }),
   pushDigestToFeishu: (dealId: string) =>
     request<{ ok: boolean; companyName: string }>("/v1/vc/intake/feishu/push-digest", { method: "POST", body: JSON.stringify({ dealId }) }),
+  analyze: (dealId: string, mode: ReviewMode, question: string, locale: "zh" | "en", revision?: string) =>
+    request<AnalystResult>(`/v1/vc/deals/${encodeURIComponent(dealId)}/analysis`, {
+      // Allow the gateway's 165 s analysis and review budget plus transport time.
+      method: "POST", signal: AbortSignal.timeout(180_000), body: JSON.stringify({ mode, question, locale, revision }),
+    }),
   copilotPropose: (input: {
+    revision?: string;
     instruction: string;
     dealIds: string[];
     locale?: "zh" | "en";
@@ -616,16 +684,16 @@ export const vcApi = {
     }),
   diagnostics: (dealId: string) => request<DealDiagnosticsReportDto>(`/v1/vc/deals/${dealId}/diagnostics`),
   valuation: (dealId: string) => request<ValuationResponseDto>(`/v1/vc/deals/${dealId}/valuation`),
-  saveValuation: (dealId: string, patch: Partial<ValuationInputDto>) =>
+  saveValuation: (dealId: string, patch: Partial<ValuationInputDto>, expectedVersion: string) =>
     request<ValuationResponseDto>(`/v1/vc/deals/${dealId}/valuation`, {
       method: "PUT",
-      body: JSON.stringify(patch),
+      body: JSON.stringify({ ...patch, expectedVersion }),
     }),
   waterfall: (dealId: string) => request<WaterfallResponseDto>(`/v1/vc/deals/${dealId}/waterfall`),
-  saveWaterfall: (dealId: string, patch: Partial<WaterfallInputDto>) =>
+  saveWaterfall: (dealId: string, patch: Partial<WaterfallInputDto>, expectedVersion: string) =>
     request<WaterfallResponseDto>(`/v1/vc/deals/${dealId}/waterfall`, {
       method: "PUT",
-      body: JSON.stringify(patch),
+      body: JSON.stringify({ ...patch, expectedVersion }),
     }),
   ddWorkflow: (dealId: string) => request<DdWorkflowDto>(`/v1/vc/deals/${dealId}/dd-workflow`),
   ddFounderRequest: (dealId: string, locale: "zh" | "en") => request<{ text: string }>(`/v1/vc/deals/${dealId}/dd-workflow/founder-request?locale=${locale}`),
@@ -682,6 +750,35 @@ export const vcApi = {
       body: JSON.stringify(patch),
     }),
 };
+
+export type ReviewMode = "thesis" | "crosscheck" | "challenge" | "ask";
+export interface AnalystSource {
+  evidenceId: string; title: string; location: string; locationType: string; quote: string;
+  sourceVersionId?: string; contentHash?: string;
+}
+export interface AnalystResult {
+  depthGaps?: string[];
+  missingFields?: string[];
+  diligence?: Array<{topic:string;question:string;sources:AnalystSource[]}>;
+  differences?: Array<{metric:string; sources:AnalystSource[]}>;
+  reconciliations?: Array<{kind:"cash"|"financing"|"operating"|"endingCash"|"research"; columns:number; terms:number[];total:number;sources:AnalystSource[];
+    scope?:Array<{period:string; currency:string; scale:number; currencyBasis:"explicit"|"context"}>;
+    rows?:Array<{label:string;values:number[]}>; totalValues?:number[]; header?:string[];
+  }>;
+  reconciliationIssues?: Array<{kind:string;reason:string;sources:AnalystSource[]}>;
+  cache?: "hit" | "shared" | "miss";
+  skipped?: string[];
+  partial?: boolean;
+  issues?: Array<{ code: string; index?: number; kind?: string; round: number }>;
+  reviewedBy?: string;
+  receipts?: Array<{ model: string | null; status: number }>;
+  engine: string; reason: string | null; files: number; total: number; reviewed: number;
+  tools: string[]; conflicts: number;
+  terms: null | { status: string; currency?: string; postMoney?: number; entryPct?: number | null; sources: AnalystSource[] };
+  matches: AnalystSource[];
+  findings: Array<{ kind: string; analysis: string; verify: string; sources: AnalystSource[];
+    basis?: "disclosure" | "calculation" | "inference" | "unresolved" }>;
+}
 
 export type CopilotProposalType =
   | "override_score"
@@ -933,9 +1030,10 @@ export interface TransactionSourceDto {
   citation?: string;
 }
 export interface ArrBasisDto {
+  issue?: "unclear" | "currency" | "period" | "run_rate";
   settled?: ArrBasisDto["kind"];
   evidenceId?: string;
-  kind: "verified" | "reconciled" | "company_stated" | "unverified_conflict" | "fx_missing" | "analyst" | "assumption";
+  kind: "verified" | "reconciled" | "company_stated" | "unverified_conflict" | "fx_missing" | "analyst" | "analyst_cleared" | "assumption";
   originalAmount?: number; originalCurrency?: string; fxRate?: number; fxCurrency?: string;
   metric?: "arr" | "mrr" | "revenue"; citation?: string; author?: string;
 }
@@ -966,7 +1064,8 @@ export interface ValuationInputDto {
   scenarioDiscountRate: number;
   comps: {
     preRoundNetCash?: number | null;
-    metricValue: number;
+    metricValue: number | null;
+    forecastEntered?: boolean;
     metricLabel: string;
     metricBasis: "ltm" | "forward";
     peerMultiples: number[];
@@ -1082,6 +1181,7 @@ export interface ValuationOutputDto {
 }
 
 export interface ValuationResponseDto {
+  version: string;
   input: ValuationInputDto;
   output: ValuationOutputDto;
   persisted: boolean;
@@ -1166,6 +1266,7 @@ export interface WaterfallOutputDto {
 }
 
 export interface WaterfallResponseDto {
+  version: string;
   input: WaterfallInputDto;
   output: WaterfallOutputDto;
   persisted: boolean;
@@ -1173,6 +1274,7 @@ export interface WaterfallResponseDto {
   assumedFields?: Array<"askingPreMoney" | "roundRaiseAmount" | "investmentAmount">;
   recoveryReason?: "currency_changed" | "invalid_terms";
   baselineVersion: string;
+  baselineRounds?: WaterfallInputDto["futureRounds"];
   baselineDilutionPct: number;
   baselineExitOwnershipPct: number;
   activeDilutionPct: number;

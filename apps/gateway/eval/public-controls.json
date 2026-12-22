@@ -1,0 +1,188 @@
+[
+  {
+    "company": "GitLab",
+    "refs": [
+      "E7"
+    ],
+    "ok": "GAAP 经营利润率为-20%。",
+    "wrong": "GAAP 经营利润率为20%。",
+    "quoteHash": "7b265410bf2652c9b5f8852bdfd4f5deb8755bce56f48e5965f4490dda3c101d"
+  },
+  {
+    "company": "GitLab",
+    "refs": [
+      "E7"
+    ],
+    "ok": "非 GAAP 经营利润率为15%。",
+    "wrong": "GAAP 经营利润率为15%。",
+    "quoteHash": "7b265410bf2652c9b5f8852bdfd4f5deb8755bce56f48e5965f4490dda3c101d"
+  },
+  {
+    "company": "GitLab",
+    "refs": [
+      "E420"
+    ],
+    "ok": "GAAP operating margin was -14%.",
+    "wrong": "GAAP operating margin was positive 14%.",
+    "quoteHash": "47df23fa5ac0cb727e518240eb5c164496439c014ba20fa1b8056fb7c9e4b79a"
+  },
+  {
+    "company": "GitLab",
+    "refs": [
+      "E6",
+      "E418"
+    ],
+    "ok": "收入从 $286.3 million 上升至 $293.6 million。",
+    "wrong": "收入从 $293.6 million 上升至 $286.3 million。",
+    "quoteHash": "dde89f3dda1a9f54df92b8da72140ef2c188f5e44625e9d282a44cb536a240a4"
+  },
+  {
+    "company": "GitLab",
+    "refs": [
+      "E6",
+      "E418"
+    ],
+    "ok": "Revenue growth slowed from 21% to 20.2%.",
+    "wrong": "Revenue growth accelerated from 21% to 20.2%.",
+    "quoteHash": "dde89f3dda1a9f54df92b8da72140ef2c188f5e44625e9d282a44cb536a240a4"
+  },
+  {
+    "company": "Hesai",
+    "refs": [
+      "E544"
+    ],
+    "ok": "147 名员工获授股权激励。",
+    "wrong": "公司共有147名员工。",
+    "quoteHash": "6e8faac36dc4353b3bd4d504a854548855f507a1310990fcd744f3e34c4e3996"
+  },
+  {
+    "company": "Hesai",
+    "refs": [
+      "E544"
+    ],
+    "ok": "Awards were granted to 147 employees.",
+    "wrong": "The company has a total headcount of 147 employees.",
+    "quoteHash": "6e8faac36dc4353b3bd4d504a854548855f507a1310990fcd744f3e34c4e3996"
+  },
+  {
+    "company": "Hesai",
+    "refs": [
+      "E4",
+      "E7"
+    ],
+    "ok": "季度净利润为人民币80.8百万。",
+    "wrong": "季度净利润为人民币1,068.3百万。",
+    "quoteHash": "382026a3e8dafa8e298ef5e165678829bce07f5355a25bb755507231f75e97b1"
+  },
+  {
+    "company": "Hesai",
+    "refs": [
+      "E5"
+    ],
+    "ok": "激光雷达出货量为729,673台。",
+    "wrong": "激光雷达订单量为729,673台。",
+    "quoteHash": "144782fa993e1553d0752b39941198f44b52660bb70a94d6c0a6416905d24281"
+  },
+  {
+    "company": "a-",
+    "refs": [
+      "E126"
+    ],
+    "ok": "经营现金净流出15,589美元。",
+    "wrong": "经营现金净流入15,589美元。",
+    "quoteHash": "899657f4c583a4e23af2aa042819383ec7e9aa5a2f2b8d97c65e1af93d93bf85"
+  },
+  {
+    "company": "a-",
+    "refs": [
+      "E132"
+    ],
+    "ok": "筹资现金净流入15,589美元。",
+    "wrong": "筹资现金净流出15,589美元。",
+    "quoteHash": "e625ee0e4aa6e42d88284cf00fb864e187c5a57f12ad546950c49ff40dc115f4"
+  },
+  {
+    "company": "a-",
+    "refs": [
+      "E143"
+    ],
+    "ok": "股东借款15,089美元以普通股结清。",
+    "wrong": "股东借款15,089美元以现金偿还。",
+    "quoteHash": "5b37cc38db20f1518bd6a2076d0e4944dc405e6d84f22fe88871271659a017d0"
+  },
+  {
+    "company": "a-",
+    "refs": [
+      "E181"
+    ],
+    "ok": "已确认收入为0美元。",
+    "wrong": "已确认利润为0美元。",
+    "quoteHash": "e69d9d2dbe897bb24e8935d69547954a10dd3687d370cbb415e92f09cdc0f775"
+  },
+  {
+    "company": "CrowdStrike",
+    "refs": [
+      "E5"
+    ],
+    "ok": "净新增 ARR 同比增长58%。",
+    "wrong": "客户数同比增长58%。",
+    "quoteHash": "30241ed6b46abc1de66c9049a3d511b68882032b0e5251da2b6eb84b24f076fb"
+  },
+  {
+    "company": "CrowdStrike",
+    "refs": [
+      "E5",
+      "E6"
+    ],
+    "ok": "期末 ARR 同比增长27%。",
+    "wrong": "期末 ARR 同比增长58%。",
+    "quoteHash": "76c71b1285e273fcf8e30c70275ab4c5fc84886d366b520ffea5c3971aa19487"
+  },
+  {
+    "company": "CrowdStrike",
+    "refs": [
+      "E5",
+      "E6"
+    ],
+    "ok": "Net new ARR grew 58% year over year.",
+    "wrong": "Net new ARR grew 27% year over year.",
+    "quoteHash": "76c71b1285e273fcf8e30c70275ab4c5fc84886d366b520ffea5c3971aa19487"
+  },
+  {
+    "company": "CrowdStrike",
+    "refs": [
+      "E5"
+    ],
+    "ok": "净新增 ARR 为 $419 million。",
+    "wrong": "期末 ARR 为 $419 million。",
+    "quoteHash": "30241ed6b46abc1de66c9049a3d511b68882032b0e5251da2b6eb84b24f076fb"
+  },
+  {
+    "company": "Li_Auto",
+    "refs": [
+      "E19",
+      "E25"
+    ],
+    "ok": "整体毛利率为16.7%。",
+    "wrong": "整体毛利率为15.3%。",
+    "quoteHash": "81b3c57ab5b476ccc20988efcc3bf8f3705755a338d63969c3fcdde4e617e874"
+  },
+  {
+    "company": "Li_Auto",
+    "refs": [
+      "E37"
+    ],
+    "ok": "净亏损为人民币309.7百万。",
+    "wrong": "净利润为正，达到人民币309.7百万。",
+    "quoteHash": "c15c12540d28a94b063b2f294b0d597a53777d97351cb2c9b6b235360b4d13eb"
+  },
+  {
+    "company": "Li_Auto",
+    "refs": [
+      "E48"
+    ],
+    "ok": "自由现金流为正，达到人民币2.0十亿。",
+    "wrong": "自由现金流为负，达到人民币2.0十亿。",
+    "quoteHash": "3405f9cd6eb95017da2a8557f40abd5a17fbd6680a40562f73e31cbbfd7782b8"
+  }
+]

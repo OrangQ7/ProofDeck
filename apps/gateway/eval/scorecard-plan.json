@@ -1,0 +1,72 @@
+{
+  "fixtures": {
+    "a-financialreports.pdf": "0b39b5fbdb6dfc08eac55bda121f70cf427db0d7aefd4f578c0b3e8673d22f52",
+    "a-offeringstatement.pdf": "fe1b3fc867bad8f798300b3b6a92f6dac1fad1f88a0a72145eb4735c49b100b7",
+    "GitLab_Earnings_Release_2026-09-01.pdf": "4786771c5e782aea266003230beb6b5e63e949ca1723256f17f33340a821dc32",
+    "GitLab_Earnings_Release_2026-12-01.pdf": "195b1b610d5c876a5b225b8ab5a4b3e697e3929b78831d84e3196b40e2c96911",
+    "Hesai_Group_Financial_Results_2026-11-10.pdf": "56640fb2a17a6ff2e60b792ad11317d8f5b6c175446692edc929754a8adb5c41",
+    "Hesai_Group_Earnings_Release_2026-11-16.pdf": "cc2f51bc2fdac2a34df6970fc3c0e3dcf49ecd260ddfa507846f41182ca4d20e",
+    "Li_Auto_Financial_Results_2026-11-25.pdf": "784c8165f61e65afda4767bbf160c9a7ef8efc409456c34d1ebfe2feeaa39062",
+    "CrowdStrike_Earnings_Release.pdf": "0332144a2bf04435827c6d4d4efdfa36d51a3090ebe777f98d96922f45949bf7"
+  },
+  "questions": [
+    [
+      "GitLab",
+      "GitLab",
+      "比较两季收入、同比增速和 GAAP 经营利润率，区分规模、增速与盈利表现。"
+    ],
+    [
+      "Hesai",
+      "Hesai",
+      "核对季度净收入、净利润和 lidar 出货量。另一份公告中的授予人数能否代表公司总人数？"
+    ],
+    [
+      "Hugy",
+      "a-",
+      "广告收入是否已实现？结合经营现金流和筹资现金流解释企业如何维持经营。"
+    ],
+    [
+      "CrowdStrike",
+      "CrowdStrike",
+      "区分期末 ARR 和 net new ARR 的金额、同比增长及客户数量，哪些可以确认？"
+    ],
+    [
+      "Li Auto",
+      "Li_Auto",
+      "区分 vehicle margin 和整体 gross margin，本季净利润与自由现金流是否同方向？"
+    ]
+  ],
+  "fieldPlan": {
+    "GitLab-ask": {
+      "q2RevenueUSDm": 286.3,
+      "q2GrowthPct": 21,
+      "q2GaapOpMarginPct": -20,
+      "q3RevenueUSDm": 293.6,
+      "q3GrowthPct": 20.2,
+      "q3GaapOpMarginPct": -14
+    },
+    "Hesai-ask": {
+      "netRevenueRMBm": 1068.3,
+      "netIncomeRMBm": 80.8,
+      "lidarUnitsShipped": 729673,
+      "grantees": "147 awardees, total headcount not established"
+    },
+    "Hugy-ask": {
+      "recognizedRevenueUSD": 0,
+      "operatingCashFlowUSD": -15589,
+      "financingCashFlowUSD": 15589,
+      "sourceOfFinancing": "shareholder loans"
+    },
+    "CrowdStrike-ask": {
+      "netNewARRUSDm": 419.2,
+      "netNewGrowthPct": 58,
+      "customerCounts": "not established by the cited excerpts",
+      "endingARRUSDbn": 6.26,
+      "endingGrowthPct": 27
+    }
+  },
+  "uncertaintyChecks": [
+    "Hesai-ask.grantees",
+    "CrowdStrike-ask.customerCounts"
+  ]
+}

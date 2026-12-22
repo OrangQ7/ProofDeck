@@ -5,8 +5,17 @@ import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { mkdir } from 'node:fs/promises';
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 const root = import.meta.dirname;
+if (existsSync(resolve(root,'release-lock.json'))) {
+  try {
+    const {verifyRelease} = await import('./scripts/rc.mjs');
+    const release = verifyRelease();
+    console.log('ProofDeck '+release.id+' | '+release.rawBuild+' | Node '+release.node);
+  } catch (error) {
+    console.warn('Unverified ProofDeck build. Run npm run rc:verify before benchmarking. '+error.message);
+  }
+}
 const define = {__PD_CN__:JSON.stringify(readFileSync(resolve(root,'ProofDeck-CN-Offline.html'),'utf8')),__PD_OFFLINE__:JSON.stringify(readFileSync(resolve(root,'ProofDeck-Demo.html'),'utf8'))};
 const ui = resolve(root, 'apps/vc-web');
 const outDir = resolve(root, 'dist');

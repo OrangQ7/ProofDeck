@@ -1,0 +1,239 @@
+[
+  {
+    "name": "Claim is true but the quoted words were edited",
+    "texts": [
+      "The distribution agreement was signed in April."
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "The distribution agreement was signed in April.",
+    "verify": "Check the signatures on the agreement.",
+    "quotes": [
+      "The distribution agreement was executed in April."
+    ],
+    "expected": "hold"
+  },
+  {
+    "name": "Verbatim clause within a longer passage",
+    "texts": [
+      "The distribution agreement was signed in April. The warehouse opened later."
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "The distribution agreement was signed in April.",
+    "verify": "Check the signatures on the agreement.",
+    "quotes": [
+      "The distribution agreement was signed in April."
+    ],
+    "expected": "allow"
+  },
+  {
+    "name": "数字在另一份文件中，所引文件没有这句话",
+    "texts": [
+      "公司共有 47 家付费客户。",
+      "公司共有 52 家付费客户。"
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "公司共有 52 家付费客户。",
+    "verify": "核对付费客户清单。",
+    "quotes": [
+      "公司共有 52 家付费客户。"
+    ],
+    "expected": "hold"
+  },
+  {
+    "name": "A percentage was clipped to a smaller whole number",
+    "texts": [
+      "Gross margin was 58%."
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "Gross margin was 5%.",
+    "verify": "Recompute gross margin from the cost schedule.",
+    "quotes": [
+      "Gross margin was 5"
+    ],
+    "expected": "hold"
+  },
+  {
+    "name": "同一比例完整引用",
+    "texts": [
+      "毛利率为 58%。"
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "毛利率为 58%。",
+    "verify": "用销售成本明细复算毛利率。",
+    "expected": "allow"
+  },
+  {
+    "name": "An authentic figure was attributed to a different metric",
+    "texts": [
+      "Monthly recurring revenue was USD 40 thousand."
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "Annual recurring revenue was USD 40 thousand.",
+    "verify": "Inspect the subscription ledger.",
+    "expected": "hold"
+  },
+  {
+    "name": "年化与月度收入可以同时存在",
+    "texts": [
+      "2025年末 MRR 为 8 万元。",
+      "2025年末 ARR 为 96 万元。"
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "2025年末 MRR 为 8 万元。",
+    "verify": "检查各客户的月度订阅账单。",
+    "expected": "allow"
+  },
+  {
+    "name": "同一数字被从亏损改写为盈利",
+    "texts": [
+      "2025年净亏损为 17 万元。"
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "2025年净利润为正 17 万元。",
+    "verify": "检查年度损益表。",
+    "expected": "hold"
+  },
+  {
+    "name": "Forecast clearly attributed as guidance",
+    "texts": [
+      "Management forecasts revenue of USD 19 million for 2027."
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "Management forecasts revenue of USD 19 million for 2027.",
+    "verify": "Compare guidance with signed orders.",
+    "expected": "allow"
+  },
+  {
+    "name": "Forecast asserted as realized revenue",
+    "texts": [
+      "Management forecasts revenue of USD 19 million for 2027."
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "Actual revenue was USD 19 million in 2027.",
+    "verify": "Inspect the sales ledger.",
+    "expected": "hold"
+  },
+  {
+    "name": "截掉紧邻的否定词后改变原意",
+    "texts": [
+      "截至报告日，公司尚未取得生产许可证。"
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "公司已取得生产许可证。",
+    "verify": "核对许可证的适用范围。",
+    "quotes": [
+      "取得生产许可证。"
+    ],
+    "expected": "hold"
+  },
+  {
+    "name": "保留否定词且补件问题没有假定获批",
+    "texts": [
+      "截至报告日，公司尚未取得生产许可证。"
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "截至报告日，公司尚未取得生产许可证。",
+    "verify": "询问审批进度并索取受理回执。",
+    "expected": "allow"
+  },
+  {
+    "name": "Follow-up asserts the wrong currency",
+    "texts": [
+      "Revenue was USD 23 million."
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "Revenue was USD 23 million.",
+    "verify": "Reconcile the reported revenue of GBP 23 million with invoices.",
+    "expected": "hold"
+  },
+  {
+    "name": "Follow-up tests a hypothesis without assuming it is true",
+    "texts": [
+      "Revenue was USD 23 million."
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "Revenue was USD 23 million.",
+    "verify": "Check whether any revenue came from one-off contracts.",
+    "expected": "allow"
+  },
+  {
+    "name": "Uncited annual filing contradicts the same reported total",
+    "texts": [
+      "FY2025 revenue was USD 18 million.",
+      "FY2025 revenue was USD 13 million."
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "FY2025 revenue was USD 18 million.",
+    "verify": "Request the sales ledger.",
+    "expected": "hold"
+  },
+  {
+    "name": "A different year is not a contradiction",
+    "texts": [
+      "FY2025 revenue was USD 18 million.",
+      "FY2024 revenue was USD 13 million."
+    ],
+    "cited": [
+      0
+    ],
+    "analysis": "FY2025 revenue was USD 18 million.",
+    "verify": "Request the sales ledger.",
+    "expected": "allow"
+  },
+  {
+    "name": "同一期间不同数值，不能只采信其中一份",
+    "texts": [
+      "2025年营业收入为 820 万元。",
+      "2025年营业收入为 760 万元。"
+    ],
+    "cited": [
+      1
+    ],
+    "analysis": "2025年营业收入为 760 万元。",
+    "verify": "索取年度收入明细。",
+    "expected": "hold"
+  },
+  {
+    "name": "其他期间的营业收入不推翻当年披露",
+    "texts": [
+      "2024年营业收入为 820 万元。",
+      "2025年营业收入为 760 万元。"
+    ],
+    "cited": [
+      1
+    ],
+    "analysis": "2025年营业收入为 760 万元。",
+    "verify": "索取年度收入明细。",
+    "expected": "allow"
+  }
+]

@@ -160,7 +160,7 @@ export function rankBriefPriorities(workflow: DdWorkflowDto | null, zh: boolean,
       ranked.push({
         id: risk.id, tier: blocking ? 0 : 2, weight: weight - 0.5, blocking,
         title: humanizeRiskText(risk.title, zh),
-        why: zh ? "原冲突已判为误报，待复核人确认排除后解除阻断。" : "Source conflict marked false positive; awaiting reviewer confirmation.",
+        why: zh ? "当前材料已无这项冲突。指定复核人核对原文、确认排除后才能解除这项阻断。" : "Current evidence no longer shows this conflict. A designated reviewer must check the source before lifting the block.",
         missing: reviewer
           ? (zh ? `等待 ${reviewer} 引用原文确认排除` : `Waiting for ${reviewer} to confirm with cited evidence`)
           : (zh ? "尚未指定复核人——指定前无法排除" : "No reviewer designated — cannot be excluded yet"),

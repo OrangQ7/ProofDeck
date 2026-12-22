@@ -11,13 +11,14 @@
  * Also manages per-deal persisted Valuation & Waterfall assumptions in SQLite.
  */
 
+import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import { conflictValues, rawConflictValue } from "../../../../shared/conflict-values.js";
 import type { VcCompanyWorkspaceService } from "./workspace-service.js";
 import { CLAIM_STANDS, extractAllClaimFields, reportedStep } from "./claim-service.js";
 import { citationsStand, independentEvidence } from "./evidence-service.js";
 import type { VcClaimItem, VcEvidenceItem } from "./types.js";
-import { currentRunRates, extractQuotedTransaction, quotedAmounts, quotedFields, type ArrBasis, type TransactionSources } from "./transaction-terms.js";
+import { includesSecondary, mixedActiveRounds, currentRunRates, extractQuotedTransaction, primaryRoundAmounts, quotedAmounts, quotedFields, transactionClauses, type ArrBasis, type TransactionSources } from "./transaction-terms.js";
 import {
   buildDefaultValuationInput,
   evaluateValuationModel,
@@ -34,6 +35,12 @@ import {
   evaluateWaterfallModel,
   type WaterfallModelInput,
 } from "./waterfall-engine.js";
+
+type ValuationSnapshot = { input: ValuationModelInput; output: ValuationModelOutput; persisted: boolean; version: string };
+
+// A valuation and a waterfall share a timestamp, but have different dependencies.
+// Compare the effective inputs and their source revisions, not elapsed time.
+const pricingVersion = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
 export type DiagnosticSeverity = "critical" | "warning" | "info";
 export type SanityTier = "impossible" | "implausible" | "improbable" | "reconcile";
@@ -199,7 +206,7 @@ export function runDealDiagnostics(params: {
   dealId: string;
   requestedCheckSize: number | null;
   evidence: VcEvidenceItem[];
-  claims: VcClaimItem[];
+  claims: Array<Pick<VcClaimItem,"id" | "metricKey" | "normalizedValueNumeric" | "evidence">>;
   openConflicts: Array<{ id: string; metricKey: string; periodLabel?: string; summary: string; conflictKind: string; values?: string[]; verified?: { stated: string; independent: boolean } | null }>;
   latestRunCriteria: Array<{ criterionKey: string; label: string; rawScore: number | null; verified: boolean }>;
   /** Explicit foreign-currency units per USD. The legacy scalar supports only CNY. */
@@ -436,8 +443,13 @@ export function runDealDiagnostics(params: {
       collect(/现金余额|账面现金|cash balance|cash position|cash and cash equivalents/gi, cashFigures);
     }
     collect(/月均净现金消耗|月净现金消耗|月均净消耗|月烧钱|monthly (?:net )?burn/gi, burnFigures);
-    for (const quote of quotedAmounts(ev.quotedText, quotedFields.roundRaiseAmount)) {
-      add(roundFigures, { value: quote.amount, currency: quote.currency, ev });
+    if (quotedFields.roundRaiseAmount.test(ev.quotedText) || /\b(?:seed|series\s+[a-l])\b/i.test(ev.quotedText)) {
+      for (const {clause, scope} of transactionClauses(ev.quotedText)) {
+        if (scope !== "current") continue;
+        for (const quote of primaryRoundAmounts(clause)) {
+          add(roundFigures, { value: quote.amount, currency: quote.currency, ev });
+        }
+      }
     }
     if (/(?:盈亏平衡|break-?even|ebitda\s*positive|净利转正)/i.test(ev.quotedText) && !/(?:operating\s+cash\s+flow|自由现金流|经营现金流|working\s+capital|应收账款)/i.test(ev.quotedText)) {
       conflatesProfitWithCash = true;
@@ -446,7 +458,8 @@ export function runDealDiagnostics(params: {
   }
   const cash = unique(cashFigures);
   const burn = unique(burnFigures);
-  const raise = params.openConflicts.some((c) => c.metricKey === "funding_raised") ? undefined : unique(roundFigures);
+  const raise = params.openConflicts.some((c) => c.metricKey === "funding_raised") ||
+    (roundFigures.size && (includesSecondary(primaryEvidence) || mixedActiveRounds(primaryEvidence))) ? undefined : unique(roundFigures);
   const reportYear = (figure: Figure | undefined) => {
     const text = figure?.ev.quotedText ?? "";
     const dated = [...text.matchAll(/(?:\b(?:as\s+(?:of|at)|in|for|FY|ended|ending|at|on)\s+|截至\s*)(20\d{2})(?!\d|\.\d)|\b(20\d{2})(?=\s*年)/gi)];
@@ -601,16 +614,22 @@ export class VcDealAnalyticsService {
    */
   private dealArr(dealId: string, currency: string): { millions: number | null; basis: ArrBasis } {
     type Row = { id: string; quote: string; source: string | null; metric_key: "arr" | "mrr" | "revenue"; value: number; unit: string | null; period: string | null };
-    const rows = this.sqlite.prepare(
+    const live = this.sqlite.prepare(
       `SELECT id,metric_key,normalized_value_numeric value,normalized_unit unit,period_label period,claim_text quote,
+        normalized_value_text marker,
         (SELECT ei.source_version_id FROM claim_evidence_links cel JOIN evidence_items ei ON ei.id=cel.evidence_item_id
            WHERE cel.claim_id=c.id AND cel.deleted_at IS NULL AND ei.disabled_at IS NULL ORDER BY cel.created_at LIMIT 1) source
        FROM claims c
-       WHERE deal_id=? AND metric_key IN ('arr','mrr','revenue') AND normalized_value_numeric>0 AND ${CLAIM_STANDS} AND claim_type<>'inference' ORDER BY created_at DESC`,
-    ).all(dealId) as Row[];
+       WHERE deal_id=? AND ((metric_key IN ('arr','mrr','revenue') AND normalized_value_numeric IS NOT NULL)
+         OR (metric_key IS NULL AND verification_state='unknown' AND normalized_value_text LIKE '待核实 [%'))
+         AND ${CLAIM_STANDS} AND claim_type<>'inference' ORDER BY created_at DESC`,
+    ).all(dealId) as Array<Omit<Row, "metric_key" | "value"> & { metric_key: Row["metric_key"] | null; value: number | null; marker: string | null }>;
+    const rows = live.filter((r): r is Row & { marker: string | null } => r.metric_key !== null && r.value !== null);
     const code = (unit: string | null) => /^(USD|CNY|SGD|GBP|EUR)\b/.exec(unit ?? "")?.[1];
     const year = (period: string | null) => Number(/20\d{2}/.exec(period ?? "")?.[0] ?? 0);
     const none = { millions: null, basis: { kind: "assumption" as const } };
+    const pending = (metric: Row["metric_key"], issue: ArrBasis["issue"], conflict = false) =>
+      ({ millions: null, basis: { kind: conflict ? "unverified_conflict" : "assumption", metric, issue } as ArrBasis });
     const build = (amount: number, original: string | undefined, basis: ArrBasis) => {
       const model = currency.toUpperCase() === "RMB" ? "CNY" : currency.toUpperCase();
       const fxCurrency = original === "USD" ? model : original;
@@ -621,18 +640,31 @@ export class VcDealAnalyticsService {
       return { millions: amount / rate / 1_000_000, basis: { ...basis, originalAmount: amount, originalCurrency: original!, ...(original === model ? {} : { fxRate: rate, fxCurrency: fxCurrency! }) } };
     };
     for (const metric of ["arr", "mrr", "revenue"] as const) {
-      // Only consider claims carrying an explicit currency code so unitless table fragments cannot mask stated figures.
-      const all = rows.filter((r) => r.metric_key === metric && Boolean(code(r.unit)));
-      if (!all.length) continue;
+      // Select the observation date before filtering currencies. Otherwise a
+      // newer, unreadable amount silently resurrects an older priced snapshot.
+      const all = rows.filter(r => r.metric_key === metric);
+      const unclear = live.filter(r => !r.metric_key && r.marker?.startsWith(`待核实 [${metric}]`));
+      if (!all.length) {
+        if (unclear.length) return pending(metric, "unclear");
+        continue;
+      }
       const latest = Math.max(...all.map((r) => year(r.period)));
+      const pendingCurrent = metric === "revenue" ? unclear.some(r => !year(r.period) || year(r.period) >= latest)
+        : unclear.length > 0 && currentRunRates([...all, ...unclear]).some(r => !r.metric_key);
+      if (pendingCurrent) return pending(metric, "unclear");
       const dated = all.filter((r) => year(r.period) === latest);
       // A partial period must not silently stand in for annual revenue.
-      const group = metric === "revenue" ? dated.filter(r => /^(?:FY)?20\d{2}(?:-FY)?$/i.test(r.period ?? "")) : currentRunRates(dated);
-      if (!group.length) continue;
+      const group = metric === "revenue" ? dated.filter(r => /^(?:FY)?20\d{2}(?:-FY)?$/i.test(r.period ?? "")) : currentRunRates(all);
+      if (!group.length) return pending(metric, "period");
+      if (group.some(r => !Number.isFinite(r.value) || r.value <= 0)) return pending(metric, "unclear");
+      if (!group.some(r => code(r.unit))) return pending(metric, "currency");
       const times = metric === "mrr" ? 12 : 1;
       const verified = metric === "arr" ? this.verifiedArr(dealId, group) : null;
       const currencies = new Set(group.map((r) => code(r.unit)));
       if (verified && (verified.currency || currencies.size === 1)) return build(verified.amount, verified.currency ?? code(group[0]!.unit), { kind: verified.independent ? "verified" : "reconciled", metric, author: verified.author });
+      if (metric !== "revenue" && group.some(r => !code(r.unit))) return pending(metric, "currency", true);
+      if (new Set(group.map(r => r.period)).size > 1 && new Set(group.map(r => r.value)).size > 1)
+        return pending(metric, "period", true);
       let conflicted = new Set(group.map((r) => `${r.unit}:${r.value}`)).size > 1;
       // The same filing may restate exact annual revenue in a rounded headline
       // without a currency. Never use that headline as the price-model input.
@@ -653,6 +685,16 @@ export class VcDealAnalyticsService {
       // Both values remain available in the evidence comparison; the calculation has no default winner.
       if (conflicted) return { millions: null, basis: { kind: "unverified_conflict", metric } };
       const selected = exactRevenue ?? [...group].sort((x, y) => x.value - y.value)[0]!;
+      // ARR and annualised MRR are distinct quantities. Only test a common
+      // monthly snapshot, in its own currency, allowing for display rounding.
+      if (metric === "arr" && selected.period && /^20\d{2}-(?:0[1-9]|1[0-2])$/.test(selected.period)) {
+        const monthly = rows.filter(r => r.metric_key === "mrr" && r.period === selected.period);
+        const mismatch = monthly.some(r => {
+          const tolerance = (reportedStep(selected.quote, selected.value) + 12 * reportedStep(r.quote, r.value)) / 2;
+          return code(r.unit) !== code(selected.unit) || Math.abs(selected.value - r.value * 12) > tolerance;
+        });
+        if (mismatch) return pending(metric, "run_rate", true);
+      }
       const source = this.sqlite.prepare("SELECT dm.title,ei.id evidenceId,ei.location_value loc FROM claim_evidence_links cel JOIN evidence_items ei ON ei.id=cel.evidence_item_id JOIN source_versions sv ON sv.id=ei.source_version_id JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE cel.claim_id=? AND cel.deleted_at IS NULL AND cel.relationship='supports' AND dm.deleted_at IS NULL AND ei.disabled_at IS NULL ORDER BY ei.block_index LIMIT 1").get(selected.id) as { title: string; loc: string; evidenceId: string } | undefined;
       return build(selected.value * times, code(selected.unit), { kind: "company_stated", metric, ...(source ? { evidenceId: source.evidenceId, citation: `${source.title} · ${source.loc}` } : {}) });
     }
@@ -685,8 +727,7 @@ export class VcDealAnalyticsService {
     return { amount: parsed.normalizedValueNumeric, currency: /^(USD|CNY|SGD|GBP|EUR)\b/.exec(parsed.normalizedUnit ?? "")?.[1], author: note.author, stated: note.value, independent };
   }
 
-  private buildScorecardDimensions(dealId: string): ScorecardDimensionInput[] | undefined {
-    const comp = this.workspace.company(dealId);
+  private buildScorecardDimensions(comp: ReturnType<VcCompanyWorkspaceService["company"]>): ScorecardDimensionInput[] | undefined {
     const latestRun = comp.runs[0];
     if (!latestRun || latestRun.criteria.length === 0) return undefined;
 
@@ -718,33 +759,15 @@ export class VcDealAnalyticsService {
     }));
   }
 
-  getDiagnostics(dealId: string): DealDiagnosticsReport {
-    const comp = this.workspace.company(dealId);
-    const claimRows = this.sqlite
-      .prepare(`SELECT id, deal_id, claim_text, claim_type, verification_state, confidence, entity_key, dimension_key, criterion_key, metric_key, value_type, normalized_value_numeric, normalized_value_text, normalized_unit, period_label, extraction_method, source_fingerprint, created_by FROM claims c WHERE deal_id=? AND ${CLAIM_STANDS}`)
-      .all(dealId) as Array<Record<string, unknown>>;
-
-    const claims: VcClaimItem[] = claimRows.map((r) => ({
-      id: String(r.id),
-      dealId: String(r.deal_id),
-      claimText: String(r.claim_text ?? ""),
-      claimType: (r.claim_type as VcClaimItem["claimType"]) ?? "founder_claim",
-      verificationState: (r.verification_state as VcClaimItem["verificationState"]) ?? "unknown",
-      confidence: r.confidence == null ? null : Number(r.confidence),
-      entityKey: r.entity_key == null ? null : String(r.entity_key),
-      dimensionKey: r.dimension_key == null ? null : String(r.dimension_key),
-      criterionKey: r.criterion_key == null ? null : String(r.criterion_key),
-      metricKey: r.metric_key == null ? null : String(r.metric_key),
-      valueType: r.value_type == null ? null : String(r.value_type),
-      normalizedValueNumeric: r.normalized_value_numeric == null ? null : Number(r.normalized_value_numeric),
-      normalizedValueText: r.normalized_value_text == null ? null : String(r.normalized_value_text),
-      normalizedUnit: r.normalized_unit == null ? null : String(r.normalized_unit),
-      periodLabel: r.period_label == null ? null : String(r.period_label),
-      extractionMethod: String(r.extraction_method ?? "rule"),
-      sourceFingerprint: r.source_fingerprint == null ? null : String(r.source_fingerprint),
-      createdBy: String(r.created_by ?? "system"),
-      evidence: [],
-    }));
+  getDiagnostics(dealId: string, comp = this.workspace.company(dealId)): DealDiagnosticsReport {
+    // The sanity rules only inspect measured values. Don't hydrate text-only
+    // claims or run a support lookup for each paragraph of a long filing.
+    const rows = this.sqlite.prepare(`SELECT id, metric_key AS metricKey,
+        normalized_value_numeric AS normalizedValueNumeric
+      FROM claims c WHERE deal_id=? AND normalized_value_numeric IS NOT NULL
+        AND metric_key IS NOT NULL AND ${CLAIM_STANDS}`).all(dealId) as
+        Array<Pick<VcClaimItem,"id" | "metricKey" | "normalizedValueNumeric">>;
+    const claims = rows.map(row => ({ ...row, evidence: [] }));
 
     const latestRun = comp.runs[0];
     return runDealDiagnostics({
@@ -775,8 +798,7 @@ export class VcDealAnalyticsService {
     return this.sqlite.prepare("SELECT id,occurred_at occurredAt FROM audit_events WHERE deal_id=? AND action='deal.check_size_updated' ORDER BY occurred_at DESC,rowid DESC LIMIT 1").get(dealId) as { id: string; occurredAt: number } | undefined ?? null;
   }
 
-  getValuation(dealId: string): { input: ValuationModelInput; output: ValuationModelOutput; persisted: boolean } {
-    const comp = this.workspace.company(dealId);
+  getValuation(dealId: string, comp = this.workspace.company(dealId)): ValuationSnapshot {
     const fundRow = this.sqlite.prepare("SELECT f.base_currency,f.fund_size FROM funds f JOIN deals d ON d.fund_id=f.id WHERE d.id=? AND f.deleted_at IS NULL").get(dealId) as { base_currency?: string; fund_size?: number | null } | undefined;
     // Fund Settings stores full currency units; the valuation card works in millions.
     const fundSize = fundRow?.fund_size != null && fundRow.fund_size > 0 ? fundRow.fund_size / 1_000_000 : null;
@@ -784,7 +806,7 @@ export class VcDealAnalyticsService {
       .prepare("SELECT valuation_input_json,updated_at FROM vc_deal_financial_models WHERE deal_id=?")
       .get(dealId) as { valuation_input_json: string | null; updated_at: number } | undefined;
 
-    const scorecardDimensions = this.buildScorecardDimensions(dealId);
+    const scorecardDimensions = this.buildScorecardDimensions(comp);
     const currency = fundRow?.base_currency?.toUpperCase().trim() || "UNKNOWN";
     const arr = this.dealArr(dealId, currency);
 
@@ -797,7 +819,7 @@ export class VcDealAnalyticsService {
       scorecardDimensions,
     });
 
-    const quoted = extractQuotedTransaction(comp.evidence, defaults.currency);
+    const quoted = extractQuotedTransaction(comp.evidence, defaults.currency, comp.deal.stage);
     const assumption = { kind: "assumption" } as const;
     const requested = comp.deal.requestedCheckSize != null && comp.deal.requestedCheckSize > 0;
     // An assumed cheque must never displace a smaller round disclosed by the company.
@@ -819,23 +841,34 @@ export class VcDealAnalyticsService {
       },
     };
     defaults.arrBasis = arr.basis;
+    // Stage estimates seed illustrative exit scenarios only. They are never a
+    // reported current metric, including in downstream API consumers.
+    defaults.currentArr = arr.millions;
+    defaults.comps.metricValue = arr.millions;
     if (arr.basis.metric === "revenue") defaults.comps.metricLabel = "Revenue";
     let input: ValuationModelInput = { ...defaults, ...shared, fundSize };
     let persisted = false;
+    const latestCheque = this.projectChequeAudit(dealId);
+    const snapshot = (): ValuationSnapshot => ({
+      input, output:evaluateValuationModel(input), persisted,
+      version:pricingVersion(dealId, input, saved?.valuation_input_json, latestCheque?.id, arr,
+        comp.deal.stage, comp.deal.requestedCheckSize,
+        comp.evidence.map(e => [e.id, e.sourceVersionId, e.sourceVersion, e.contentHash, e.disabledAt,
+          e.publicLead, e.evidenceType, e.rightsClass, e.aiProcessingAllowed, e.storageAllowed])),
+    });
     if (saved?.valuation_input_json) {
       try {
         const { projectChequeAtSave, projectChequeAuditId, ...parsed } = JSON.parse(saved.valuation_input_json) as Partial<ValuationModelInput> & { projectChequeAtSave?: number | null; projectChequeAuditId?: string | null };
         // Preserve a deliberate valuation adjustment until the deal card itself changes.
         // Compare the edit identity as well as the amount: an edit back to the original
         // value must not resurrect an override made before that decision.
-        const latestCheque = this.projectChequeAudit(dealId);
         const chequeChanged = (projectChequeAtSave !== undefined && projectChequeAtSave !== comp.deal.requestedCheckSize) ||
           (projectChequeAuditId !== undefined ? (latestCheque?.id ?? null) !== projectChequeAuditId : Boolean(latestCheque && latestCheque.occurredAt > saved.updated_at));
         if (parsed.currency !== defaults.currency) {
           // Never carry over nominal amounts, projected exits or an analyst’s cheque after a currency change.
           input.modelWarning = "currency_changed";
           input.transactionSources = { ...shared.transactionSources, investmentAmount: assumption };
-          return { input, output: evaluateValuationModel(input), persisted: false };
+          return snapshot();
         }
         const sources: TransactionSources = { ...shared.transactionSources };
         input = {
@@ -844,6 +877,7 @@ export class VcDealAnalyticsService {
           ...shared,
           // Old snapshots used one cheque for both amounts. Prefer explicit BP terms over a legacy anchor.
           askingPreMoney: parsed.currency === defaults.currency && sources.askingPreMoney.kind === "assumption"
+            && parsed.transactionSources?.askingPreMoney?.kind !== "company_stated"
             && typeof parsed.askingPreMoney === "number" && parsed.askingPreMoney > 0 ? parsed.askingPreMoney : shared.askingPreMoney,
           investmentAmount: defaults.investmentAmount,
           transactionSources: sources,
@@ -856,11 +890,24 @@ export class VcDealAnalyticsService {
           scorecardDimensions,
           fundSize,
         };
-        // ARR follows the evidence and the verified judgment unless an analyst typed their own figure.
-        if (parsed.arrBasis?.kind !== "analyst" || arr.basis.kind === "fx_missing" || arr.basis.kind === "unverified_conflict") {
+        // An explicitly cleared metric stays empty, including its LTM and forecast
+        // inputs. A live conflict or missing FX still blocks any new amount.
+        const blocked = arr.basis.kind === "fx_missing" || arr.basis.kind === "unverified_conflict";
+        if (parsed.arrBasis?.kind === "analyst_cleared" && parsed.currentArr === null) {
+          input.currentArr = null;
+          input.arrBasis = blocked ? arr.basis : parsed.arrBasis;
+          input.comps = { ...input.comps, metricValue:null, forecastEntered:false };
+        } else if (parsed.arrBasis?.kind !== "analyst" || blocked) {
           input.currentArr = defaults.currentArr;
           input.arrBasis = arr.basis;
-          if (parsed.comps?.metricValue === parsed.currentArr) input.comps = { ...input.comps, metricValue: defaults.comps.metricValue, metricLabel: defaults.comps.metricLabel };
+          if (input.comps.metricBasis === "forward") {
+            // A saved forecast belongs to its own metric. A change from ARR
+            // to revenue or withdrawal of the source requires a new forecast.
+            if (!arr.millions || input.comps.metricLabel !== defaults.comps.metricLabel || !input.comps.forecastEntered)
+              input.comps = { ...input.comps, metricValue: null, metricLabel: defaults.comps.metricLabel, forecastEntered: false };
+          } else if (parsed.comps?.metricValue === parsed.currentArr || !arr.millions || parsed.currentArr == null) {
+            input.comps = { ...input.comps, metricValue: defaults.comps.metricValue, metricLabel: defaults.comps.metricLabel };
+          }
         }
         if (parsed.currency === defaults.currency) {
           if (!chequeChanged && !chequeConflict && sources.investmentAmount.kind === "assumption" && typeof parsed.investmentAmount === "number" && parsed.investmentAmount > 0) {
@@ -894,11 +941,16 @@ export class VcDealAnalyticsService {
 
     if (chequeConflict && input.transactionSources?.investmentAmount.kind !== "analyst" && !input.modelWarning)
       input.modelWarning = "oversized_cheque";
-    return { input, output: evaluateValuationModel(input), persisted };
+    return snapshot();
   }
 
-  saveValuation(dealId: string, patch: Partial<ValuationModelInput>): { input: ValuationModelInput; output: ValuationModelOutput; persisted: boolean } {
-    const current = this.getValuation(dealId).input;
+  saveValuation(dealId: string, request: Partial<ValuationModelInput> & { expectedVersion?: string }): ValuationSnapshot {
+    return this.sqlite.transaction(() => this.writeValuation(dealId, request)).immediate();
+  }
+
+  private writeValuation(dealId: string, {expectedVersion, ...patch}: Partial<ValuationModelInput> & { expectedVersion?: string }): ValuationSnapshot {
+    const { input:current, version } = this.getValuation(dealId);
+    if (expectedVersion !== undefined && expectedVersion !== version) throw new Error("vc_valuation_stale");
     if ((patch.currency !== undefined && patch.currency !== current.currency)
       || !["CNY", "RMB", "USD", "SGD", "EUR", "GBP"].includes(current.currency)) throw new Error("vc_valuation_currency_invalid");
     if (patch.scenarios !== undefined && !Array.isArray(patch.scenarios)) throw new Error("vc_valuation_inputs_invalid");
@@ -934,13 +986,25 @@ export class VcDealAnalyticsService {
       if (current.arrBasis?.kind === "unverified_conflict" || current.arrBasis?.kind === "fx_missing") {
         throw new Error("vc_valuation_reconcile_required");
       }
-      merged.arrBasis = merged.currentArr == null ? { kind: "assumption" }
+      merged.arrBasis = merged.currentArr == null ? { kind: "analyst_cleared", metric:current.arrBasis?.metric ?? "arr" }
         : { kind: "analyst", metric: current.arrBasis?.metric === "revenue" ? "revenue" : "arr" };
       // One ARR per model: comps follow unless they were given a different metric.
-      if (current.comps.metricValue === current.currentArr && merged.comps.metricValue === current.comps.metricValue && merged.currentArr) merged.comps.metricValue = merged.currentArr;
+      if (merged.comps.metricBasis !== "forward" && (current.currentArr == null || current.comps.metricValue === current.currentArr) &&
+        merged.comps.metricValue === current.comps.metricValue && merged.currentArr) merged.comps.metricValue = merged.currentArr;
     } else if (current.arrBasis) merged.arrBasis = current.arrBasis;
+    if (merged.currentArr == null) merged.comps = { ...merged.comps, metricValue: null, forecastEntered: false };
     if (!validValuationAssumptions(merged)) throw new Error("vc_valuation_inputs_invalid");
 
+    // An unrelated edit during a temporary FX or conflict hold must not
+    // erase the instruction to keep the model empty once the hold is lifted.
+    if (merged.currentArr === null && (merged.arrBasis?.kind === "fx_missing" || merged.arrBasis?.kind === "unverified_conflict")) {
+      const prior = this.sqlite.prepare("SELECT valuation_input_json FROM vc_deal_financial_models WHERE deal_id=?")
+        .get(dealId) as {valuation_input_json:string|null}|undefined;
+      if (prior?.valuation_input_json && current.modelWarning !== "invalid_snapshot" && current.modelWarning !== "currency_changed") {
+        const saved = JSON.parse(prior.valuation_input_json);
+        if (saved.arrBasis?.kind === "analyst_cleared") merged.arrBasis = saved.arrBasis;
+      }
+    }
     const now = Date.now();
     this.sqlite
       .prepare(
@@ -950,11 +1014,10 @@ export class VcDealAnalyticsService {
       )
       .run(dealId, JSON.stringify({ ...merged, projectChequeAtSave: this.workspace.company(dealId).deal.requestedCheckSize, projectChequeAuditId: this.projectChequeAudit(dealId)?.id ?? null }), now);
 
-    return { input: merged, output: evaluateValuationModel(merged), persisted: true };
+    return this.getValuation(dealId);
   }
 
-  getWaterfall(dealId: string) {
-    const val = this.getValuation(dealId);
+  getWaterfall(dealId: string, val = this.getValuation(dealId), evidence?: VcEvidenceItem[]) {
     const saved = this.sqlite
       .prepare("SELECT waterfall_input_json FROM vc_deal_financial_models WHERE deal_id=?")
       .get(dealId) as { waterfall_input_json: string | null } | undefined;
@@ -1021,17 +1084,19 @@ export class VcDealAnalyticsService {
       }
     }
 
-    if (input.termsStatus === "verified" && !this.hasTermEvidence(dealId, input)) {
+    if (input.termsStatus === "verified" && !this.hasTermEvidence(dealId, input, evidence)) {
       input = { ...input, termsStatus: "entered" };
     }
     return {
       input,
+      version: pricingVersion(val.version, input, saved?.waterfall_input_json),
       output: evaluateWaterfallModel(input),
       persisted,
       scenario: {
         assumedFields,
         ...(recoveryReason ? { recoveryReason } : {}),
-        baselineVersion: [val.input.currency, val.input.askingPreMoney, val.output.roundRaiseAmount, val.input.investmentAmount, waterfallDilutionPct(baselineRounds)].join("/"),
+        baselineVersion: [val.input.currency, val.input.askingPreMoney, val.output.roundRaiseAmount, val.input.investmentAmount, baseline * 100].join("/"),
+        baselineRounds,
         baselineDilutionPct: waterfallDilutionPct(baselineRounds),
         baselineExitOwnershipPct: val.output.reverseAsk.dilutedOwnershipAtExitPct,
         activeDilutionPct: waterfallDilutionPct(input.futureRounds),
@@ -1039,8 +1104,8 @@ export class VcDealAnalyticsService {
     };
   }
 
-  private hasTermEvidence(dealId: string, input: WaterfallModelInput): boolean {
-    const evidence = new Set(this.workspace.company(dealId).evidence
+  private hasTermEvidence(dealId: string, input: WaterfallModelInput, items = this.workspace.company(dealId).evidence): boolean {
+    const evidence = new Set(items
       .filter((item) => !item.disabledAt && !item.publicLead && item.evidenceType !== "analyst_note")
       .map((item) => item.id));
     const citations = input.termEvidence;
@@ -1050,9 +1115,14 @@ export class VcDealAnalyticsService {
     }));
   }
 
-  saveWaterfall(dealId: string, patch: Partial<WaterfallModelInput>) {
-    const current = this.getWaterfall(dealId).input;
-    if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("vc_invalid_waterfall_terms");
+  saveWaterfall(dealId: string, request: Partial<WaterfallModelInput> & { expectedVersion?: string }) {
+    if (!request || typeof request !== "object" || Array.isArray(request)) throw new Error("vc_invalid_waterfall_terms");
+    return this.sqlite.transaction(() => this.writeWaterfall(dealId, request)).immediate();
+  }
+
+  private writeWaterfall(dealId: string, {expectedVersion, ...patch}: Partial<WaterfallModelInput> & { expectedVersion?: string }) {
+    const { input:current, version } = this.getWaterfall(dealId);
+    if (expectedVersion !== undefined && expectedVersion !== version) throw new Error("vc_waterfall_stale");
     if (patch.currency !== undefined && patch.currency !== current.currency) throw new Error("vc_waterfall_currency_changed");
     if (patch.futureRounds !== undefined && !Array.isArray(patch.futureRounds)) throw new Error("vc_invalid_waterfall_schedule");
     const merged: WaterfallModelInput = {

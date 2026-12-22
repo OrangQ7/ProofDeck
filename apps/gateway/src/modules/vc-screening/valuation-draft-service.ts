@@ -5,7 +5,7 @@ import { extractAllClaimFields } from "./claim-service.js";
 import type { VcDealAnalyticsService } from "./deal-diagnostics-service.js";
 import { citationsStand } from "./evidence-service.js";
 import { VcImportError } from "./import-service.js";
-import { currentRunRates, quotedAmounts, quotedFields, type ArrBasis } from "./transaction-terms.js";
+import { currentRunRates, primaryRoundAmounts, quotedAmounts, quotedFields, transactionClauses, type ArrBasis } from "./transaction-terms.js";
 import type { VcEvidenceItem } from "./types.js";
 import type { VcCompanyWorkspaceService } from "./workspace-service.js";
 
@@ -71,7 +71,6 @@ const FIELD_PATTERNS: Record<"preMoney" | "postMoney" | "roundSize" | "investmen
   investment: /(?:本基金(?:拟|计划)?(?:投资|投)(?:金额)?|\b(?:our|fund) (?:cheque|check|investment)\b)/i,
 };
 // Keep interpretation within the actual financing / multiple sentence, including decimal-point amounts.
-const reportClauses = (text: string) => text.split(/[;；。！？\n]|[.!?](?=\s+\S)/);
 const previousRound = /\b(?:last (?:year|round)|(?:previous|prior|preceding) (?:funding |financing )?round|previously|historical)\b|上一?轮|去年|往轮|历史估值/i;
 const currentRound = /\b(?:current|this|proposed) (?:round|(?:pre[- ]money|post[- ]money) valuation)\b|本轮|当前/i;
 const NET_CASH_PATTERN = /(?:净现金|净负债|\bnet (?:cash|debt)\b)/i;
@@ -105,7 +104,11 @@ function templateRow(item: VcEvidenceItem) {
     return [part.slice(0, at).trim(), part.slice(at + 2).trim()];
   }));
   const field = TEMPLATE_FIELDS[cells["字段"] ?? ""];
-  const amount = Number((cells["数值"] ?? "").replace(/,/g, "") || NaN);
+  const raw = cells["数值"] ?? "";
+  // A malformed thousands separator, an accounting negative or pasted
+  // percentage cannot be made into a positive ARR by dropping punctuation.
+  if (!/^[+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(raw)) return null;
+  const amount = Number(raw.replace(/,/g, "").replace("−", "-"));
   if (!field || !Number.isFinite(amount) || (amount <= 0 && field !== "netCash")) return null;
   const currency = (cells["币种"] ?? "").toUpperCase();
   return {
@@ -143,11 +146,15 @@ export function draftCandidates(item: VcEvidenceItem, origin: "report" | "projec
     if (f.metricKey !== "arr" || !f.normalizedValueNumeric) continue;
     found.push({ field: "arr", amount: f.normalizedValueNumeric, currency: /^[A-Z]{3}(?=\/|$)/.exec(f.normalizedUnit ?? "")?.[0] ?? null, period: f.periodLabel === "unspecified" ? null : f.periodLabel, nature: "stated" });
   }
-  for (const clause of reportClauses(item.quotedText)) {
+  for (const { clause, scope } of transactionClauses(item.quotedText)) {
     const historical = previousRound.test(clause) && !currentRound.test(clause);
-    const nature = /\b(?:assum(?:e|ed|es|ing|ption)|illustrat(?:ive|ion)|hypothetical)\b|假设|情景试算|仅供试算/i.test(clause) ? "assumption" as const : "stated" as const;
-    for (const [field, label] of Object.entries(FIELD_PATTERNS) as Array<[keyof typeof FIELD_PATTERNS, RegExp]>) {
-      for (const q of quotedAmounts(clause, label)) found.push({ field, amount: q.amount, currency: q.currency, period: null, nature, ...(historical ? { historical } : {}) });
+    const nature = scope === "assumption" ? "assumption" as const : "stated" as const;
+    if (scope !== "excluded") {
+      const prior = scope === "historical" || scope === "completed";
+      for (const [field, label] of Object.entries(FIELD_PATTERNS) as Array<[keyof typeof FIELD_PATTERNS, RegExp]>) {
+        const amounts = field === "roundSize" && scope === "current" ? primaryRoundAmounts(clause) : quotedAmounts(clause, label);
+        for (const q of amounts) found.push({ field, amount: q.amount, currency: q.currency, period: null, nature, ...(prior ? { historical: true } : {}) });
+      }
     }
     for (const m of clause.matchAll(new RegExp(NET_CASH_PATTERN.source, "gi"))) {
       const sign = /负债|debt/i.test(m[0]) ? -1 : 1;
@@ -164,7 +171,7 @@ export function draftCandidates(item: VcEvidenceItem, origin: "report" | "projec
   const seen = new Set<string>();
   return found
     .filter((f) => {
-      const key = `${f.field}:${f.amount}:${f.currency}:${f.basis ?? ""}:${f.period ?? ""}:${Boolean(f.historical)}`;
+      const key = `${f.field}:${f.amount}:${f.currency}:${f.basis ?? ""}:${f.period ?? ""}:${Boolean(f.historical)}:${f.nature}`;
       if ((f.amount <= 0 && f.field !== "netCash") || seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -194,10 +201,9 @@ export class VcValuationDraftService {
     this.sqlite.exec("CREATE TABLE IF NOT EXISTS vc_valuation_drafts (deal_id TEXT PRIMARY KEY, state_json TEXT NOT NULL, approval_json TEXT, updated_at INTEGER NOT NULL)");
   }
 
-  get(dealId: string) {
-    const comp = this.workspace.company(dealId);
+  get(dealId: string, comp = this.workspace.company(dealId),
+      model = this.analytics.getValuation(dealId, comp).input) {
     const { state, approval } = this.read(dealId);
-    const model = this.analytics.getValuation(dealId).input;
     const evidence = comp.evidence.filter((e) => !e.disabledAt);
     const reports = state.reports.filter((id) => evidence.some((e) => e.materialId === id));
     const candidates = evidence.flatMap((e) => reports.includes(e.materialId) ? draftCandidates(e, "report") : state.project ? draftCandidates(e, "project") : []);
@@ -213,8 +219,21 @@ export class VcValuationDraftService {
     const fx = rate?.currency && CURRENCIES.has(rate.currency) && rate.currency !== "USD" && Number.isFinite(rate.amount) && rate.amount > 0 ? rate : null;
     const [arr, multiple, cash, pre, post, round] = [of("arr"), of("multiple"), of("netCash"), of("preMoney"), of("postMoney"), of("roundSize")];
     const basis_ = multiple.effective?.basis ?? null;
-    const rows = this.arrRows(arr);
-    const scenarios = multiple.effective ? this.scenarios(rows, arr, multiple.effective, cash.effective, pre.effective, fx) : [];
+    const selected = arr.effective?.kind === "confirmed" ? arr.confirmed?.candidateId :
+      arr.effective?.kind === "assumption" ? arr.assumed?.candidateId : null;
+    const picked = selected ? arr.candidates.find(c => c.id === selected) : undefined;
+    const candidatesByPeriod = this.arrRows(arr, picked);
+    const matching = candidatesByPeriod.filter(r => arr.effective && valueKey(r) === valueKey(arr.effective));
+    const ambiguousPeriod = matching.length > 1 && !picked;
+    // An unreadable new amount must invalidate a formerly approved quotation;
+    // preserve the user's independent, explicitly typed what-if scenarios.
+    const unclear = basis?.metric === "arr" && basis.issue && !arr.conflict &&
+      (!arr.effective || arr.effective.kind === "stated" || (basis.issue !== "currency" && Boolean(picked)));
+    // Preserve candidate rows and citations for inspection, but never price
+    // disputed, stale or ambiguous inputs, even as a per-source ask ratio.
+    const rows = !arr.effective || !arr.effective.currency || unclear || ambiguousPeriod ? [] :
+      picked ? matching.filter(r => r.period === picked.period) : candidatesByPeriod;
+    const scenarios = multiple.effective && basis_ ? this.scenarios(rows, arr, multiple.effective, cash.effective, pre.effective, fx) : [];
     // A stated pre-money ask is already equity. Show its direct multiple for each ARR
     // source without inventing a peer multiple, applying a net-cash bridge or resolving a conflict.
     const askRatios = rows.flatMap((row) => {
@@ -227,7 +246,9 @@ export class VcValuationDraftService {
     const crossCurrency = currencies.length > 1;
 
     const missing: string[] = [];
-    if (arr.conflict && !arr.effective) missing.push("ARR 有冲突：先到「尽调」对账，再回来复算");
+    if (basis?.issue === "run_rate" && !arr.effective) missing.push("ARR 与同月 MRR 年化值口径待核实，请核对原文");
+    else if (arr.conflict && !arr.effective) missing.push("ARR 有冲突：先到「尽调」对账，再回来复算");
+    else if (unclear) missing.push("ARR 金额、期间或币种待核实");
     else if (!arr.effective) missing.push("缺 ARR");
     if (arr.effective && !arr.effective.currency) missing.push("ARR 没写币种，请人工确认");
     if (arr.effective?.kind === "stated") missing.push("ARR 还没有人确认");
@@ -247,7 +268,7 @@ export class VcValuationDraftService {
     else if (pre.effective.kind === "stated") missing.push("投前估值还没有人确认");
     if (crossCurrency && (currencies.length > 2 || !currencies.includes("USD") || currencies.some((c) => !CURRENCIES.has(c)))) missing.push(`一次只支持一种外币与美元互换，当前有 ${currencies.join("、")}`);
     else if (crossCurrency && (!fx || !currencies.includes(fx.currency!))) missing.push(`缺汇率：${[["ARR", arr], ["投前", pre], ...(basis_ === "ev" ? [["净现金", cash]] : [])].flatMap(([name, f]) => { const c = (f as DraftFieldView).effective?.currency; return c ? [`${name as string}是 ${c}`] : []; }).join("，")}，请填假设`);
-    if (arr.effective && arr.effective.kind !== "stated" && scenarios.length && !scenarios.some(s => s.adopted)) {
+    if (ambiguousPeriod || (arr.effective && arr.effective.kind !== "stated" && scenarios.length && !scenarios.some(s => s.adopted))) {
       missing.push("多个期间的 ARR 金额相同，请选择对应期间的原文");
     }
     const warnings: string[] = [];
@@ -262,7 +283,7 @@ export class VcValuationDraftService {
       dealId, reports: reports.map((id) => ({ id, title: evidence.find((e) => e.materialId === id)!.materialTitle })), project: state.project,
       fields, fxRate: fx, scenarios, askRatios, missing, warnings, modelCurrency: model.currency, metricCurrency: model.arrBasis?.originalCurrency,
       ready: missing.length === 0 && scenarios.some((s) => s.adopted && s.versusAskPct != null),
-      approval: approval ? { ...approval, stale: approval.fingerprint !== fingerprint || approval.scenarios.some((s) => s.citations.some((c) => !this.stands(c.evidenceId))) } : null,
+      approval: approval ? { ...approval, stale: missing.length > 0 || approval.fingerprint !== fingerprint || approval.scenarios.some((s) => s.citations.some((c) => !this.stands(c.evidenceId))) } : null,
       fingerprint,
     };
   }
@@ -326,7 +347,7 @@ export class VcValuationDraftService {
       if (!Number.isFinite(amount) || (amount <= 0 && field !== "netCash") || Math.abs(amount) > 1e13 || (field === "multiple" && amount > 1000) || (field === "fxRate" && (amount < 0.05 || amount > 500 || currency === "USD")) || (!unitless && !CURRENCIES.has(currency ?? ""))) throw new VcImportError("vc_draft_value_invalid", 422);
       // What the document says about its own multiple wins over the picker.
       const basis = field === "multiple" ? { basis: picked?.basis ?? (input.basis === "ev" || input.basis === "equity" ? input.basis : null) } : {};
-      const value: HumanValue = { amount, currency, ...basis, author, at: new Date().toISOString(), evidenceId: picked?.evidenceId ?? null };
+      const value: HumanValue = { amount, currency, ...basis, author, at: new Date().toISOString(), evidenceId: picked?.evidenceId ?? null, candidateId: picked?.id ?? null };
       // Choosing a figure a document itself calls an assumption does not turn it into a fact.
       const assume = input.action === "assume" || (input.action === "confirm" && picked?.nature === "assumption");
       if (assume) {
@@ -360,21 +381,28 @@ export class VcValuationDraftService {
     // The same multiple quoted once with its basis and once without is one figure, not two.
     const usable = all.filter((c) => !c.lead && !c.historical && !(key === "multiple" && !c.basis && all.some((o) => !o.lead && !o.historical && o.basis && o.amount === c.amount)));
     // Figures for different years are a history, not a disagreement.
-    const current = key === "arr" ? currentRunRates(usable) : usable;
+    // An illustrative term stays selectable as an assumption. It must not set the
+    // default price, create a conflict with a real quote, or count as a new disclosure.
+    const isTerm = key in FIELD_PATTERNS;
+    const current = key === "arr" ? currentRunRates(usable) : isTerm ? usable.filter(c => c.nature === "stated") : usable;
     const eligible = new Set(current);
     const candidates = key === "arr" ? all.map(c => c.lead || eligible.has(c) ? c : { ...c, historical: true }) : all;
     const confirmed = state.confirmed[key] ?? null;
     const assumed = state.assumed[key] ?? null;
-    const settled = key === "arr" && basis && (basis.kind === "verified" || basis.kind === "reconciled") && basis.originalAmount
+    const settled = key === "arr" && basis?.metric === "arr" && (basis.kind === "verified" || basis.kind === "reconciled") && basis.originalAmount
       ? { amount: basis.originalAmount, currency: basis.originalCurrency ?? null, kind: basis.kind, ...(basis.author ? { author: basis.author } : {}) } : null;
     // Already-saved selections must not resurrect an older quote which is now correctly identified as historical.
-    const scoped = (value: HumanValue | null) => {
+    const scoped = (value: HumanValue | null, allowAssumption = false) => {
       if (!value?.evidenceId) return true;
       const represents = (c: DraftCandidate) => c.evidenceId === value.evidenceId && c.amount === value.amount;
+      // Recheck older saved choices when a passage has been reclassified. A manual
+      // amount with no citation is still the analyst's independent decision.
+      if (isTerm) return (allowAssumption ? usable : current).some(c =>
+        represents(c) && (!c.currency || c.currency === value.currency));
       return !candidates.some(c => c.historical && represents(c)) || current.some(represents);
     };
     const confirmedStands = this.stands(confirmed?.evidenceId) && scoped(confirmed);
-    const assumedStands = this.stands(assumed?.evidenceId) && scoped(assumed);
+    const assumedStands = this.stands(assumed?.evidenceId) && scoped(assumed, true);
     const withdrawn = Boolean((confirmed && !confirmedStands) || (assumed && !assumedStands));
     const conflict = new Set(current.map(valueKey)).size > 1
       || (key === "arr" && basis?.kind === "unverified_conflict" && (!basis.metric || basis.metric === "arr"));
@@ -391,13 +419,15 @@ export class VcValuationDraftService {
   /** Typed-in values cite nothing and always stand. */
   private stands(evidenceId: string | null | undefined): boolean { return !evidenceId || citationsStand(this.sqlite, [evidenceId]); }
 
-  private arrRows(arr: DraftFieldView): DraftArrRow[] {
+  private arrRows(arr: DraftFieldView, picked?: DraftCandidate): DraftArrRow[] {
     const rows = new Map<string, DraftArrRow>();
     for (const c of arr.candidates) {
-      if (c.lead || c.historical || !c.currency) continue;
-      const row = rows.get(rowKey(c)) ?? { amount: c.amount, currency: c.currency, period: c.period, citations: [] };
+      const currency = c.currency ?? (picked === c ? arr.effective?.currency : null);
+      if (c.lead || c.historical || !currency) continue;
+      const key = rowKey({ ...c, currency });
+      const row = rows.get(key) ?? { amount: c.amount, currency, period: c.period, citations: [] };
       row.citations.push({ label: `${c.materialTitle} · ${c.location}`, evidenceId: c.evidenceId });
-      rows.set(rowKey(c), row);
+      rows.set(key, row);
     }
     const chosen = arr.effective;
     const result = [...rows.values()];

@@ -6,6 +6,8 @@
  * investment-case components); no course text or case data is embedded.
  */
 
+import { rawConflictValue } from "../../../../shared/conflict-values.js";
+
 export type DdLine = "commercial" | "financial" | "legal" | "hr" | "technology";
 export type DdPriority = "P0" | "P1";
 export type DrlStatus = "not_requested" | "requested" | "received" | "verified" | "discrepancy" | "not_applicable";
@@ -234,6 +236,45 @@ export function conflictIsSendable(metricKey: string | null, sources: Array<{ va
   if (!words || withValue.length < 2) return false;
   if (new Set(withValue.map((s) => s.materialTitle ?? "")).size < 2) return false;
   return withValue.every((s) => words.test((s.quote ?? "").normalize("NFKC")));
+}
+
+// Construct outgoing text from the current, permitted passages only. The saved
+// checklist title is a historical snapshot and can contain a withdrawn amount.
+type SourceRef = {
+  id: string; materialTitle: string; quotedText: string; sourceVersion: number;
+  locationType: string; locationValue: string;
+};
+type RequestConflict = {
+  id: string; metricKey: string | null; periodLabel: string; summary: string;
+  members: {normalizedValueNumeric: number | null; normalizedUnit: string | null; evidence: SourceRef[]}[];
+};
+export function supportedRequests(conflicts: RequestConflict[], active: Map<string, SourceRef>) {
+  const result = new Map<string,DrlTemplateItem>();
+  for (const conflict of conflicts) {
+    const sources = conflict.members.flatMap(member => {
+      const ref = member.evidence.find(r => {
+        const e = active.get(r.id);
+        return e && e.materialTitle === r.materialTitle && e.quotedText === r.quotedText &&
+          e.locationType === r.locationType && e.locationValue === r.locationValue && e.sourceVersion === r.sourceVersion;
+      });
+      return ref && member.normalizedValueNumeric != null ? [{materialTitle: ref.materialTitle,
+        value: rawConflictValue(member).replace(/ count$/, ""), quote: ref.quotedText}] : [];
+    });
+    if (new Set(sources.map(s => s.value)).size < 2 || !conflictIsSendable(conflict.metricKey,sources)) continue;
+    const item = conflictRequest({...conflict, sources});
+    result.set(item.itemKey,item);
+  }
+  return result;
+}
+
+export function currentRequests<T extends { itemKey:string; source:string; titleEn:string; titleZh:string }>(
+  requests: T[], supported: Map<string,DrlTemplateItem>): T[] {
+  return requests.map(r => {
+    if(r.source !== "conflict")return r;
+    const item=supported.get(r.itemKey);
+    return {...r, titleZh:item?.titleZh ?? "原冲突已关闭或缺少可用原文，请先复核历史补件。",
+      titleEn:item?.titleEn ?? "The original discrepancy is closed or lacks current sources. Review the earlier request."};
+  });
 }
 
 export function conflictRequest(conflict: { id: string; metricKey: string | null; summary: string; periodLabel?: string; sources?: Array<{ value: string | null; materialTitle: string | null }> }): DrlTemplateItem {

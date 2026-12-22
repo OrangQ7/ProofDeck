@@ -1,0 +1,21 @@
+.compare-float-bar { flex-wrap: wrap; }
+dialog.batch-screening {
+  width: min(540px, calc(100vw - 28px));
+  max-height: calc(100dvh - 36px);
+  margin: auto;
+  overflow: auto;
+  font: 13px/1.55 var(--font-sans);
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+.batch-screening::backdrop { background: rgba(16, 24, 40, .42); }
+.batch-screening p { margin: 14px 0; color: var(--ink-secondary); }
+.batch-screening .batch-notice { background: var(--watch-bg); border-radius: var(--radius-sm); padding: 12px; }
+.batch-screening ul { margin: 0; padding: 0; list-style: none; }
+.batch-screening li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; }
+.batch-screening small { display: block; color: var(--ink-secondary); font-size: 12px; }
+.batch-screening li + li { border-top: 1px solid var(--border-rule); }
+.batch-screening li span { color: var(--ink-secondary); text-align: right; min-width: 40%; }
+.batch-screening [data-state=running] span { color: var(--navy-700); font-weight: 600; }
+.batch-screening :is([data-state=completed], [data-state=reused]) span { color: var(--proceed-fg); }
+.batch-screening :is([data-state=partial], [data-state=failed], [data-state=changed], [data-state=unknown]) span { color: var(--reject-fg); }

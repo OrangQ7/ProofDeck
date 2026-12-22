@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { outsideEarlyTemplate } from "../../shared/screening-scope.js";
 import {reviewDocument} from "../src/modules/vc-screening/ai-import.js";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -19,6 +20,8 @@ import { VcReportService } from "../src/modules/vc-screening/report-service.js";
 import { VcExternalDdService } from "../src/modules/vc-screening/external-dd-service.js";
 import { VcIntakeService } from "../src/modules/vc-screening/intake-service.js";
 import { VcCopilotService, type CopilotProposal } from "../src/modules/vc-screening/copilot-service.js";
+import { VcAnalystService, type AnalystRequest } from "../src/modules/vc-screening/analyst-service.js";
+import { VC_OPENAI_MODEL } from "../src/modules/vc-screening/openai-model.js";
 import { VcDealAnalyticsService } from "../src/modules/vc-screening/deal-diagnostics-service.js";
 import { VcDdWorkflowService } from "../src/modules/vc-screening/dd-workflow-service.js";
 import { VcValuationDraftService, valuationTemplate } from "../src/modules/vc-screening/valuation-draft-service.js";
@@ -53,29 +56,15 @@ interface WebRuntimeConfig {
 
 
 
-function buildRuntime(cfg?: WebRuntimeConfig) {
-  if (cfg?.provider === "openai" && cfg.apiKey && cfg.baseUrl && cfg.model) {
-    return new OpenAiStructuredScreeningRuntime({ apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: cfg.model });
+function buildRuntime(cfg: WebRuntimeConfig) {
+  if (cfg.provider === "openai" && cfg.apiKey && cfg.baseUrl) {
+    return new OpenAiStructuredScreeningRuntime({ apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: VC_OPENAI_MODEL });
   }
   if (cfg?.provider === "anthropic" && cfg.apiKey) {
     return new AnthropicStructuredScreeningRuntime({ apiKey: cfg.apiKey, baseUrl: cfg.baseUrl || undefined, model: cfg.model || undefined });
   }
-  if (cfg?.provider === "local") return new LocalEvidenceScreeningRuntime();
-  if (process.env.NXCORE_AI_API_KEY && process.env.NXCORE_AI_BASE_URL && process.env.NXCORE_AI_MODEL) {
-    return new OpenAiStructuredScreeningRuntime({
-      apiKey: process.env.NXCORE_AI_API_KEY,
-      baseUrl: process.env.NXCORE_AI_BASE_URL,
-      model: process.env.NXCORE_AI_MODEL,
-    });
-  }
-  if (process.env.ANTHROPIC_API_KEY) {
-    return new AnthropicStructuredScreeningRuntime({
-      apiKey: process.env.ANTHROPIC_API_KEY,
-      baseUrl: process.env.NXCORE_AI_BASE_URL || undefined,
-      model: process.env.NXCORE_AI_MODEL || undefined,
-    });
-  }
-  return new LocalEvidenceScreeningRuntime();
+  if (cfg.provider === "local") return new LocalEvidenceScreeningRuntime();
+  throw new Error("Invalid active model configuration");
 }
 
 function buildVisionParser(cfg?: WebRuntimeConfig) {
@@ -86,7 +75,7 @@ function buildVisionParser(cfg?: WebRuntimeConfig) {
   return createPdfVisionParserFromEnv(
     cfg.provider === "anthropic"
       ? { api: "anthropic-messages", apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: cfg.model }
-      : { api: "openai-completions", apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: cfg.model }
+      : { api: "openai-completions", apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: VC_OPENAI_MODEL }
   );
 }
 
@@ -106,16 +95,29 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
   filesService.initializeCatalog();
 
   sqlite.exec("CREATE TABLE IF NOT EXISTS web_followup (deal_id TEXT PRIMARY KEY REFERENCES deals(id) ON DELETE CASCADE, draft TEXT NOT NULL)");
-  app.get("/v1/vc/deals/:id/follow-up",async (req) => {
-    const id=(req.params as {id:string}).id;
-    return sqlite.prepare("SELECT draft FROM web_followup WHERE deal_id=?").get(id) ?? {draft:null};
+  const readFollowup = (id: string) =>
+    (sqlite.prepare("SELECT draft FROM web_followup WHERE deal_id=?").get(id) as {draft:string}|undefined)?.draft ?? null;
+  app.get("/v1/vc/deals/:id/follow-up",async (req,reply) => {
+    reply.header("Cache-Control","no-store");
+    return {draft:readFollowup((req.params as {id:string}).id)};
   });
-  app.put("/v1/vc/deals/:id/follow-up", async (req,reply) => {
-    const id=(req.params as {id:string}).id;
-    const draft=(req.body as {draft?:string})?.draft;
-    if(typeof draft !== "string" || draft.length>2000)return reply.code(400).send({error:"Invalid draft"});
-    if(!sqlite.prepare("SELECT id FROM deals WHERE id=? AND deleted_at IS NULL").get(id))return reply.code(404).send({error:"Deal not found"});
+  const saveFollowup = sqlite.transaction((id:string,draft:string,expected:string|null|undefined)=>{
+    if(!sqlite.prepare("SELECT id FROM deals WHERE id=? AND deleted_at IS NULL").get(id))return "missing";
+    const current=readFollowup(id);
+    if(current===draft)return "ok";
+    if(expected!==undefined && current!==expected)return "changed";
     sqlite.prepare("INSERT INTO web_followup(deal_id,draft) VALUES(?,?) ON CONFLICT(deal_id) DO UPDATE SET draft=excluded.draft").run(id,draft);
+    return "ok";
+  });
+  app.put("/v1/vc/deals/:id/follow-up",async (req,reply)=>{
+    const id=(req.params as {id:string}).id;
+    const {draft,expectedDraft}=(req.body??{}) as {draft?:string;expectedDraft?:string|null};
+    if(typeof draft!=="string" || draft.length>2000 ||
+      (expectedDraft!=null && (typeof expectedDraft!=="string" || expectedDraft.length>2000)))
+      return reply.code(400).send({error:"Invalid draft"});
+    const result=saveFollowup.immediate(id,draft,expectedDraft);
+    if(result==="missing")return reply.code(404).send({error:"Deal not found"});
+    if(result==="changed")return reply.code(409).send({error:"vc_followup_stale"});
     return {draft};
   });
   const repository = new VcScreeningRepository(sqlite);
@@ -148,9 +150,6 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
   const imports = new VcImportService(sqlite, filesService, reserved);
   const evidence = new VcEvidenceService(sqlite, filesService);
   const claims = new VcClaimService(sqlite);
-  // Re-derive stored claims once per extractor version, so rule fixes (e.g. "58%" is not a customer count) reach saved deals.
-  const reextracted = claims.reextractIfStale("system-reextract");
-  if (reextracted) console.log(`Re-extracted claims for ${reextracted.deals} deals (extractor ${reextracted.version})`);
   imports.setEvidencePipeline(evidence);
   if (!demo && !web) imports.setPdfVisionParser(buildVisionParser(runtimeCfg));
 
@@ -160,8 +159,12 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
   const intake = new VcIntakeService(directory, imports, claims, agent, workspace, web ? "" : undefined);
   intake.requireReview=()=>Boolean(runtimeCfg.apiKey);
   const copilot = new VcCopilotService(sqlite, workspace, () => runtimeCfg);
+  const analyst = new VcAnalystService(sqlite, workspace, () => runtimeCfg);
   const analytics = new VcDealAnalyticsService(sqlite, workspace);
   const ddWorkflow = new VcDdWorkflowService(sqlite, workspace, analytics);
+  // Re-derive stored claims once per extractor version, so rule fixes (e.g. "58%" is not a customer count) reach saved deals.
+  const reextracted = claims.reextractIfStale("system-reextract", (id, actor) => ddWorkflow.reconcileUpgradedRequests(id, actor));
+  if (reextracted) console.log(`Re-extracted claims for ${reextracted.deals} deals (extractor ${reextracted.version})`);
   const valuationDraft = new VcValuationDraftService(sqlite, workspace, analytics);
   const forensics = new VcFinancialForensicsService(sqlite, workspace, analytics);
   const decisionPortfolio = new VcDecisionPortfolioService(sqlite, workspace);
@@ -243,18 +246,25 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
       }catch{return reply.code(400).send({message:"请使用 HTTPS 或本机地址 · Use HTTPS or loopback."})}
       const same=runtimeCfg.provider===b.provider&&runtimeCfg.baseUrl===baseUrl
       const apiKey=String(b.apiKey||"").trim()||(same?runtimeCfg.apiKey:"")
-      const model=String(b.model||"").trim()
+      const model=b.provider==="openai" ? VC_OPENAI_MODEL : String(b.model||"").trim()
       if(!apiKey||!model||model.length>140||/[\r\n]/.test(apiKey))return reply.code(400).send({message:"请输入模型 ID 和该地址的密钥 · Enter a model and key for this endpoint."})
       next={provider:b.provider,apiKey,baseUrl,model,pdfVisionMode:b.pdfVisionMode==="all"||b.pdfVisionMode==="auto"?b.pdfVisionMode:"off"}
     }
     if(next.apiKey&&(await intake.feishuStatus()).running)return reply.code(409).send({message:"请先停止飞书自动监听 · Stop the Feishu listener before enabling AI."})
     if(version!==revision)return stale()
+    // Do not swap the PDF reader underneath a queued upload or an in-flight disk write.
+    if(imports.hasActiveUploads)return reply.code(409).send({error:"vc_import_busy",message:"材料仍在导入，请完成后再切换模式。 · Finish the import before switching modes."})
     const runtime=buildRuntime(next),vision=buildVisionParser(next)
+    // Keep the revision, credentials and actual runtime together if an active run refuses a switch.
+    try { agent.replaceRuntime(runtime) }
+    catch (error) {
+      if (error instanceof VcImportError) return reply.code(error.statusCode).send({error:error.code});
+      throw error;
+    }
     imports.clearReviews()
     paused=keep
     runtimeCfg=next
     revision=randomUUID()
-    agent.replaceRuntime(runtime)
     imports.setPdfVisionParser(vision)
     return publicConfig()
   })
@@ -283,6 +293,8 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
         const code=e instanceof Error?e.message:""
         if(e instanceof VcImportError&&e.code==="vc_demo_only")return reply.code(409).send({error:e.code,...e.details})
         const map:Record<string,string>={
+          model_mismatch:"返回的模型身份不符，已停止导入 · Unexpected or missing model identity. Import stopped.",
+          model_unavailable:"当前账号无法使用指定模型 · Model unavailable. Check model access.",
           auth:"请核对密钥和权限 · Check key and permissions.",
           rate:"配额或频率受限 · Check quota or rate limits.",
           changed:"配置已变更 · Settings changed.",
@@ -299,7 +311,34 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
       return {ok:true}
     })
   }
-  await app.register(vcScreeningRoutes(repository, imports, evidence, claims, rubrics, agent, workspace, (id, actor) => ddWorkflow.evidenceChanged(id, actor)));
+  // Check again immediately before each item, not just when the queue was opened.
+  // Keep the guard, local extraction and start synchronous so another tab cannot
+  // swap providers between consent and the first module.
+  function checkRevision(expected: string) {
+    if (revision !== expected) throw new VcImportError("stale_config", 409);
+  }
+  function checkBatch(dealId: string, expectedRevision: string) {
+    checkRevision(expectedRevision);
+    const deal = repository.listDeals(dealId)[0];
+    if (!deal || demo || outsideEarlyTemplate(deal) || !rubrics.hasTemplateForDeal(dealId) ||
+        /核验样本|\[DEMO\]/i.test(deal.companyName) ||
+        sqlite.prepare("SELECT 1 FROM screening_runs WHERE deal_id=? AND deleted_at IS NULL AND model LIKE '%回测导入%' LIMIT 1").get(dealId)) {
+      throw new VcImportError("vc_screening_ineligible", 409);
+    }
+    if (sqlite.prepare("SELECT 1 FROM screening_runs WHERE deal_id=? AND deleted_at IS NULL AND status IN ('queued','running') LIMIT 1").get(dealId))
+      throw new VcImportError("vc_screening_active", 409);
+    const ready = sqlite.prepare(`SELECT 1 FROM deal_materials m
+      JOIN source_versions sv ON sv.deal_material_id=m.id AND sv.version=m.current_version
+      JOIN evidence_items e ON e.source_version_id=sv.id AND e.disabled_at IS NULL
+      WHERE m.deal_id=? AND m.deleted_at IS NULL AND m.ai_processing_allowed=1 AND m.storage_allowed=1
+        AND m.processing_status='ready' AND NOT EXISTS (
+          SELECT 1 FROM deal_materials sibling WHERE sibling.deal_id=m.deal_id
+          AND sibling.deleted_at IS NULL AND (sibling.processing_status<>'ready' OR sibling.ai_processing_allowed=0 OR sibling.storage_allowed=0)
+        ) LIMIT 1`).get(dealId);
+    if (!ready) throw new VcImportError("vc_screening_ineligible", 409);
+  }
+  await app.register(vcScreeningRoutes(repository, imports, evidence, claims, rubrics, agent, workspace,
+    (id, actor) => ddWorkflow.evidenceChanged(id, actor), checkBatch, checkRevision));
   // Only this local web app supplies a display identity; never use the body as a reviewer.
   await app.register(vcMemoryRoutes(new VcInstitutionalMemoryService(sqlite), (req) =>
     req.headers["x-proofdeck-actor"] ? actorOf({ headers: req.headers }) : "local-user"
@@ -327,8 +366,7 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
     })();
     return { dealId: id, owner: nextOwner };
   });
-  app.get("/v1/vc/deals/:id/notes", async (req) => {
-    const id = (req.params as { id: string }).id;
+  function partnerNotes(id: string) {
     const rows = sqlite.prepare("SELECT id,actor,after_value,occurred_at FROM audit_events WHERE deal_id=? AND action='deal.partner_note' ORDER BY occurred_at DESC,id DESC LIMIT 50").all(id) as Array<{ id: string; actor: string; after_value: string; occurred_at: number }>;
     return {
       items: rows.map((r) => {
@@ -337,7 +375,8 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
         return { id: r.id, author: parsed.author || r.actor, text: parsed.text ?? "", tag: parsed.tag ?? "note", createdAt: new Date(r.occurred_at).toISOString() };
       }),
     };
-  });
+  }
+  app.get("/v1/vc/deals/:id/notes", async req => partnerNotes(dealParam(req)));
   app.post("/v1/vc/deals/:id/notes", async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const body = req.body as { author?: string; text?: string; tag?: string };
@@ -393,8 +432,26 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
     try { return await intake.pushDigestToFeishuWebhook(body.dealId); }
     catch (e) { return reply.code(e instanceof VcImportError ? e.statusCode : 400).send({ error: "vc_webhook_failed" }); }
   });
+  app.post<{ Params: { dealId: string }; Body: AnalystRequest & {revision?:string} }>("/v1/vc/deals/:dealId/analysis", async (req, reply) => {
+    if(req.headers["x-proofdeck-client"]!=="vc-web") return reply.code(403).send({error:"vc_client_header_required"});
+    const b=req.body;
+    if(!b || typeof b.mode!=="string" || (b.question!==undefined && typeof b.question!=="string"))
+      return reply.code(422).send({error:"invalid_analysis_request"});
+    const active=revision;
+    if((runtimeCfg.apiKey || b.revision!==undefined) && active!==b.revision)
+      return reply.code(409).send({error:"stale_config",message:"Settings changed. Check the active model and retry."});
+    try {
+      const result = await analyst.review(req.params.dealId,b);
+      if(active!==revision) return reply.code(409).send({error:"stale_config"});
+      return result;
+    } catch (e) {
+      if(e instanceof VcImportError) return reply.code(e.statusCode).send({error:e.code});
+      throw e;
+    }
+  });
   app.post("/v1/vc/copilot/propose", async (req, reply) => {
     const body = req.body as {
+      revision?: string;
       instruction?: string;
       dealIds?: string[];
       locale?: "zh" | "en";
@@ -403,7 +460,9 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
       focusDimensions?: string[];
     };
     try {
-      return await copilot.propose({
+      const active = revision;
+      if (body.revision !== undefined) checkRevision(body.revision);
+      const result = await copilot.propose({
         instruction: body.instruction ?? "",
         dealIds: body.dealIds ?? [],
         locale: body.locale,
@@ -411,7 +470,10 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
         hiddenDealIds: body.hiddenDealIds,
         focusDimensions: body.focusDimensions,
       });
+      checkRevision(active);
+      return result;
     } catch (e) {
+      if(e instanceof VcImportError) return reply.code(e.statusCode).send({error:e.code});
       const status = typeof (e as { statusCode?: number })?.statusCode === "number" ? (e as { statusCode: number }).statusCode : 400;
       return reply.code(status).send({ error: e instanceof Error ? e.message : String(e) });
     }
@@ -456,7 +518,12 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
   });
   app.put("/v1/vc/deals/:id/valuation", async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    try { return analytics.saveValuation(id, (req.body ?? {}) as Partial<ValuationModelInput>); } catch (e) { return reply.code(400).send({ error: e instanceof Error ? e.message : String(e) }); }
+    try {
+      return analytics.saveValuation(id, (req.body ?? {}) as Partial<ValuationModelInput> & {expectedVersion?:string});
+    } catch (e) {
+      const error=e instanceof Error ? e.message : String(e);
+      return reply.code(error==="vc_valuation_stale" ? 409 : 400).send({error});
+    }
   });
   app.get("/v1/vc/deals/:id/waterfall", async (req, reply) => {
     const id = (req.params as { id: string }).id;
@@ -467,7 +534,12 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
   });
   app.put("/v1/vc/deals/:id/waterfall", async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    try { return analytics.saveWaterfall(id, (req.body ?? {}) as Partial<WaterfallModelInput>); } catch (e) { return reply.code(400).send({ error: e instanceof Error ? e.message : String(e) }); }
+    try {
+      return analytics.saveWaterfall(id, (req.body ?? {}) as Partial<WaterfallModelInput> & {expectedVersion?:string});
+    } catch (e) {
+      const error=e instanceof Error ? e.message : String(e);
+      return reply.code(error==="vc_waterfall_stale" ? 409 : 400).send({error});
+    }
   });
   app.get("/v1/vc/deals/:id/forensics", async (req, reply) => {
     const id = (req.params as { id: string }).id;
@@ -500,6 +572,59 @@ async function registerWorkspace(app: FastifyInstance, directory: string, demo: 
   };
   type Body = Record<string, unknown>;
   const dealParam = (req: { params: unknown }) => (req.params as { id: string }).id;
+  // A single, synchronous snapshot for the initial project screen. Keep
+  // optional panels independent and never retain data after the request.
+  const readOverview = sqlite.transaction((id:string) => {
+    const company = workspace.company(id);
+    const failed: string[] = [];
+    function panel<T>(name:string, read:()=>T):T|null {
+      try { return read(); }
+      catch { failed.push(name); return null; }
+    }
+    const valuation = panel("valuation", () => analytics.getValuation(id, company));
+    const workflow = valuation
+      ? panel("dd-workflow", () => ddWorkflow.workflow(id, company, valuation))
+      : null;
+    if (!valuation) failed.push("dd-workflow");
+    return {
+      workspace: company, valuation, "dd-workflow": workflow,
+      diagnostics: panel("diagnostics", () => analytics.getDiagnostics(id, company)),
+      materials: panel("materials", () => ({items:imports.listMaterials(id)})),
+      "screening-runs": panel("screening-runs", () => ({items:agent.list(id)})),
+      "dd-checklist": panel("dd-checklist", () => ({items:externalDd.checklist(id)})),
+      notes: panel("notes", () => partnerNotes(id)),
+      failed,
+    };
+  });
+  app.get("/v1/vc/deals/:id/overview", async (req,reply) => {
+    reply.header("Cache-Control","no-store");
+    try { return readOverview(dealParam(req)); }
+    catch (error) {
+      if (error instanceof VcImportError) return reply.code(error.statusCode).send({error:error.code});
+      return reply.code(500).send({error:"vc_overview_unavailable"});
+    }
+  });
+  // All memo sources share one SQLite read snapshot, including changes on a second
+  // connection. Keep the callback synchronous so the transaction covers every read.
+  const readMemo = sqlite.transaction((id:string) => {
+    const company = workspace.company(id);
+    const valuation = analytics.getValuation(id, company);
+    const waterfall = analytics.getWaterfall(id, valuation, company.evidence);
+    return {
+      workspace:company, workflow:ddWorkflow.workflow(id, company, valuation, waterfall), valuation,
+      waterfall, diagnostics:analytics.getDiagnostics(id, company),
+      draft:valuationDraft.get(id, company, valuation.input), decision:decisionPortfolio.getDealDecision(id, company),
+      materials:imports.listMaterials(id), followup:readFollowup(id) ?? "",
+    };
+  });
+  app.get("/v1/vc/deals/:id/memo-snapshot",async(req,reply)=>{
+    reply.header("Cache-Control","no-store");
+    try {return readMemo(dealParam(req));}
+    catch(error){
+      if(error instanceof VcImportError)return reply.code(error.statusCode).send({error:error.code});
+      return reply.code(500).send({error:"vc_memo_unavailable"});
+    }
+  });
   app.get("/v1/vc/deals/:id/dd-workflow", async (req, reply) => { try { return ddWorkflow.workflow(dealParam(req)); } catch (e) { return ddFail(reply, e); } });
   app.get("/v1/vc/deals/:id/dd-workflow/founder-request", async (req, reply) => {
     const locale = (req.query as { locale?: string }).locale === "en" ? "en" : "zh";
@@ -584,7 +709,7 @@ function registerCaseProxy(app: FastifyInstance, uk = false) {
     const url = "/v1" + req.url.slice(prefix.length);
     const result = await active.api.inject({
       url, method: req.method as "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
-      headers: { "x-proofdeck-actor": "Demo%20Analyst" },
+        headers: { "x-proofdeck-actor": "Demo%20Analyst", "x-proofdeck-client": "vc-web" },
       ...(req.body != null ? { payload: req.body as Record<string, unknown> } : {}),
     });
     reply.code(result.statusCode);

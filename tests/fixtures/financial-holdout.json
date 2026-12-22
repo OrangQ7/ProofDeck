@@ -1,0 +1,797 @@
+{
+  "cases": [
+    {
+      "company": "Frostvale Optics Ltd",
+      "pages": [
+        [
+          "Frostvale Optics Ltd",
+          "Consolidated Statements of Operations",
+          "(in thousands, except per share data)",
+          "(unaudited)",
+          "Three Months Ended September 30, Nine Months Ended September 30,",
+          "2026 2025 2026 2025",
+          "USD USD USD USD",
+          "Net revenues 12,946 10,351 34,088 28,173",
+          "Cost of revenues (8,199) (6,143) (20,942) (17,219)",
+          "Gross profit 4,747 4,208 13,146 10,954"
+        ]
+      ],
+      "facts": [
+        {
+          "page": 1,
+          "label": "Net revenues",
+          "column": 1,
+          "value": 12946,
+          "scale": 1000,
+          "amount": 12946000,
+          "period": "2026-07-01/2026-09-30",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Net revenues",
+          "column": 2,
+          "value": 10351,
+          "scale": 1000,
+          "amount": 10351000,
+          "period": "2025-07-01/2025-09-30",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Net revenues",
+          "column": 3,
+          "value": 34088,
+          "scale": 1000,
+          "amount": 34088000,
+          "period": "2026-01-01/2026-09-30",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Net revenues",
+          "column": 4,
+          "value": 28173,
+          "scale": 1000,
+          "amount": 28173000,
+          "period": "2025-01-01/2025-09-30",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Cost of revenues",
+          "column": 1,
+          "value": -8199,
+          "scale": 1000,
+          "amount": -8199000,
+          "period": "2026-07-01/2026-09-30",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Cost of revenues",
+          "column": 2,
+          "value": -6143,
+          "scale": 1000,
+          "amount": -6143000,
+          "period": "2025-07-01/2025-09-30",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Cost of revenues",
+          "column": 3,
+          "value": -20942,
+          "scale": 1000,
+          "amount": -20942000,
+          "period": "2026-01-01/2026-09-30",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Cost of revenues",
+          "column": 4,
+          "value": -17219,
+          "scale": 1000,
+          "amount": -17219000,
+          "period": "2025-01-01/2025-09-30",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Gross profit",
+          "column": 1,
+          "value": 4747,
+          "scale": 1000,
+          "amount": 4747000,
+          "period": "2026-07-01/2026-09-30",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Gross profit",
+          "column": 2,
+          "value": 4208,
+          "scale": 1000,
+          "amount": 4208000,
+          "period": "2025-07-01/2025-09-30",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Gross profit",
+          "column": 3,
+          "value": 13146,
+          "scale": 1000,
+          "amount": 13146000,
+          "period": "2026-01-01/2026-09-30",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Gross profit",
+          "column": 4,
+          "value": 10954,
+          "scale": 1000,
+          "amount": 10954000,
+          "period": "2025-01-01/2025-09-30",
+          "currency": "USD"
+        }
+      ]
+    },
+    {
+      "company": "Dovewick Medtech plc",
+      "pages": [
+        [
+          "Dovewick Medtech plc",
+          "Condensed Consolidated Statements of Cash Flows",
+          "(in millions, GBP)",
+          "Three Months Ended June 30,",
+          "2026 2025",
+          "Net cash provided by operating activities 7.125 2.609",
+          "Net cash used in investing activities (1.918) (4.309)",
+          "Net cash used in financing activities (0.057) (0.198)",
+          "Net increase (decrease) in cash 5.150 (1.898)"
+        ]
+      ],
+      "facts": [
+        {
+          "page": 1,
+          "label": "Net cash provided by operating activities",
+          "column": 1,
+          "value": 7.125,
+          "scale": 1000000,
+          "amount": 7125000,
+          "period": "2026-04-01/2026-06-30",
+          "currency": "GBP"
+        },
+        {
+          "page": 1,
+          "label": "Net cash provided by operating activities",
+          "column": 2,
+          "value": 2.609,
+          "scale": 1000000,
+          "amount": 2609000,
+          "period": "2025-04-01/2025-06-30",
+          "currency": "GBP"
+        },
+        {
+          "page": 1,
+          "label": "Net cash used in investing activities",
+          "column": 1,
+          "value": -1.918,
+          "scale": 1000000,
+          "amount": -1918000,
+          "period": "2026-04-01/2026-06-30",
+          "currency": "GBP"
+        },
+        {
+          "page": 1,
+          "label": "Net cash used in investing activities",
+          "column": 2,
+          "value": -4.309,
+          "scale": 1000000,
+          "amount": -4309000,
+          "period": "2025-04-01/2025-06-30",
+          "currency": "GBP"
+        },
+        {
+          "page": 1,
+          "label": "Net cash used in financing activities",
+          "column": 1,
+          "value": -0.057,
+          "scale": 1000000,
+          "amount": -57000,
+          "period": "2026-04-01/2026-06-30",
+          "currency": "GBP"
+        },
+        {
+          "page": 1,
+          "label": "Net cash used in financing activities",
+          "column": 2,
+          "value": -0.198,
+          "scale": 1000000,
+          "amount": -198000,
+          "period": "2025-04-01/2025-06-30",
+          "currency": "GBP"
+        },
+        {
+          "page": 1,
+          "label": "Net increase (decrease) in cash",
+          "column": 1,
+          "value": 5.15,
+          "scale": 1000000,
+          "amount": 5150000,
+          "period": "2026-04-01/2026-06-30",
+          "currency": "GBP"
+        },
+        {
+          "page": 1,
+          "label": "Net increase (decrease) in cash",
+          "column": 2,
+          "value": -1.898,
+          "scale": 1000000,
+          "amount": -1898000,
+          "period": "2025-04-01/2025-06-30",
+          "currency": "GBP"
+        }
+      ]
+    },
+    {
+      "company": "Orchardpath Systems",
+      "pages": [
+        [
+          "Orchardpath Systems",
+          "Condensed Consolidated Balance Sheets",
+          "(all amounts in thousands)",
+          "As of",
+          "December 31, 2025 December 31, 2024",
+          "HKD HKD",
+          "Total assets 91,713 82,044",
+          "Total liabilities 29,260 33,155",
+          "Total equity 62,453 48,889"
+        ]
+      ],
+      "facts": [
+        {
+          "page": 1,
+          "label": "Total assets",
+          "column": 1,
+          "value": 91713,
+          "scale": 1000,
+          "amount": 91713000,
+          "period": "2025-12-31",
+          "currency": "HKD"
+        },
+        {
+          "page": 1,
+          "label": "Total assets",
+          "column": 2,
+          "value": 82044,
+          "scale": 1000,
+          "amount": 82044000,
+          "period": "2024-12-31",
+          "currency": "HKD"
+        },
+        {
+          "page": 1,
+          "label": "Total liabilities",
+          "column": 1,
+          "value": 29260,
+          "scale": 1000,
+          "amount": 29260000,
+          "period": "2025-12-31",
+          "currency": "HKD"
+        },
+        {
+          "page": 1,
+          "label": "Total liabilities",
+          "column": 2,
+          "value": 33155,
+          "scale": 1000,
+          "amount": 33155000,
+          "period": "2024-12-31",
+          "currency": "HKD"
+        },
+        {
+          "page": 1,
+          "label": "Total equity",
+          "column": 1,
+          "value": 62453,
+          "scale": 1000,
+          "amount": 62453000,
+          "period": "2025-12-31",
+          "currency": "HKD"
+        },
+        {
+          "page": 1,
+          "label": "Total equity",
+          "column": 2,
+          "value": 48889,
+          "scale": 1000,
+          "amount": 48889000,
+          "period": "2024-12-31",
+          "currency": "HKD"
+        }
+      ]
+    },
+    {
+      "company": "Thistleharbor Energy",
+      "pages": [
+        [
+          "Thistleharbor Energy",
+          "GAAP to Non-GAAP Reconciliation",
+          "(in thousands, USD)",
+          "Three Months Ended March 31,",
+          "2026",
+          "GAAP loss from operations (451)",
+          "Stock-based compensation expense 697",
+          "Restructuring charges 83",
+          "Non-GAAP income from operations 329"
+        ]
+      ],
+      "facts": [
+        {
+          "page": 1,
+          "label": "GAAP loss from operations",
+          "column": 1,
+          "value": -451,
+          "scale": 1000,
+          "amount": -451000,
+          "period": "2026-01-01/2026-03-31",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Stock-based compensation expense",
+          "column": 1,
+          "value": 697,
+          "scale": 1000,
+          "amount": 697000,
+          "period": "2026-01-01/2026-03-31",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Restructuring charges",
+          "column": 1,
+          "value": 83,
+          "scale": 1000,
+          "amount": 83000,
+          "period": "2026-01-01/2026-03-31",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Non-GAAP income from operations",
+          "column": 1,
+          "value": 329,
+          "scale": 1000,
+          "amount": 329000,
+          "period": "2026-01-01/2026-03-31",
+          "currency": "USD"
+        }
+      ]
+    },
+    {
+      "company": "Blueglen Microdevices",
+      "pages": [
+        [
+          "Blueglen Microdevices",
+          "Consolidated Statements of Comprehensive Income",
+          "(All amounts in thousands)",
+          "For the Three Months Ended",
+          "March 31,",
+          "2025",
+          "December 31,",
+          "2025",
+          "March 31,",
+          "2026",
+          "March 31,",
+          "2026",
+          "RMB RMB RMB US$",
+          "Revenue 36,660 42,884 50,342 7,039",
+          "Operating profit 4,925 6,198 5,842 817",
+          "Net income (loss) (83) 1,111 3,672 513"
+        ]
+      ],
+      "facts": [
+        {
+          "page": 1,
+          "label": "Revenue",
+          "column": 1,
+          "value": 36660,
+          "scale": 1000,
+          "amount": 36660000,
+          "period": "2025-01-01/2025-03-31",
+          "currency": "CNY"
+        },
+        {
+          "page": 1,
+          "label": "Revenue",
+          "column": 2,
+          "value": 42884,
+          "scale": 1000,
+          "amount": 42884000,
+          "period": "2025-10-01/2025-12-31",
+          "currency": "CNY"
+        },
+        {
+          "page": 1,
+          "label": "Revenue",
+          "column": 3,
+          "value": 50342,
+          "scale": 1000,
+          "amount": 50342000,
+          "period": "2026-01-01/2026-03-31",
+          "currency": "CNY"
+        },
+        {
+          "page": 1,
+          "label": "Revenue",
+          "column": 4,
+          "value": 7039,
+          "scale": 1000,
+          "amount": 7039000,
+          "period": "2026-01-01/2026-03-31",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Operating profit",
+          "column": 1,
+          "value": 4925,
+          "scale": 1000,
+          "amount": 4925000,
+          "period": "2025-01-01/2025-03-31",
+          "currency": "CNY"
+        },
+        {
+          "page": 1,
+          "label": "Operating profit",
+          "column": 2,
+          "value": 6198,
+          "scale": 1000,
+          "amount": 6198000,
+          "period": "2025-10-01/2025-12-31",
+          "currency": "CNY"
+        },
+        {
+          "page": 1,
+          "label": "Operating profit",
+          "column": 3,
+          "value": 5842,
+          "scale": 1000,
+          "amount": 5842000,
+          "period": "2026-01-01/2026-03-31",
+          "currency": "CNY"
+        },
+        {
+          "page": 1,
+          "label": "Operating profit",
+          "column": 4,
+          "value": 817,
+          "scale": 1000,
+          "amount": 817000,
+          "period": "2026-01-01/2026-03-31",
+          "currency": "USD"
+        },
+        {
+          "page": 1,
+          "label": "Net income (loss)",
+          "column": 1,
+          "value": -83,
+          "scale": 1000,
+          "amount": -83000,
+          "period": "2025-01-01/2025-03-31",
+          "currency": "CNY"
+        },
+        {
+          "page": 1,
+          "label": "Net income (loss)",
+          "column": 2,
+          "value": 1111,
+          "scale": 1000,
+          "amount": 1111000,
+          "period": "2025-10-01/2025-12-31",
+          "currency": "CNY"
+        },
+        {
+          "page": 1,
+          "label": "Net income (loss)",
+          "column": 3,
+          "value": 3672,
+          "scale": 1000,
+          "amount": 3672000,
+          "period": "2026-01-01/2026-03-31",
+          "currency": "CNY"
+        },
+        {
+          "page": 1,
+          "label": "Net income (loss)",
+          "column": 4,
+          "value": 513,
+          "scale": 1000,
+          "amount": 513000,
+          "period": "2026-01-01/2026-03-31",
+          "currency": "USD"
+        }
+      ]
+    },
+    {
+      "company": "Jasperfen Networks SA",
+      "pages": [
+        [
+          "Jasperfen Networks SA",
+          "Consolidated Statements of Operations",
+          "(in millions)",
+          "Year Ended December 31,",
+          "2025 2024",
+          "EUR EUR",
+          "Revenue 189.703 149.154",
+          "Operating income 20.321 15.604",
+          "Net income 15.808 12.409"
+        ]
+      ],
+      "facts": [
+        {
+          "page": 1,
+          "label": "Revenue",
+          "column": 1,
+          "value": 189.703,
+          "scale": 1000000,
+          "amount": 189703000,
+          "period": "2025-01-01/2025-12-31",
+          "currency": "EUR"
+        },
+        {
+          "page": 1,
+          "label": "Revenue",
+          "column": 2,
+          "value": 149.154,
+          "scale": 1000000,
+          "amount": 149154000,
+          "period": "2024-01-01/2024-12-31",
+          "currency": "EUR"
+        },
+        {
+          "page": 1,
+          "label": "Operating income",
+          "column": 1,
+          "value": 20.321,
+          "scale": 1000000,
+          "amount": 20321000,
+          "period": "2025-01-01/2025-12-31",
+          "currency": "EUR"
+        },
+        {
+          "page": 1,
+          "label": "Operating income",
+          "column": 2,
+          "value": 15.604,
+          "scale": 1000000,
+          "amount": 15604000,
+          "period": "2024-01-01/2024-12-31",
+          "currency": "EUR"
+        },
+        {
+          "page": 1,
+          "label": "Net income",
+          "column": 1,
+          "value": 15.808,
+          "scale": 1000000,
+          "amount": 15808000,
+          "period": "2025-01-01/2025-12-31",
+          "currency": "EUR"
+        },
+        {
+          "page": 1,
+          "label": "Net income",
+          "column": 2,
+          "value": 12.409,
+          "scale": 1000000,
+          "amount": 12409000,
+          "period": "2024-01-01/2024-12-31",
+          "currency": "EUR"
+        }
+      ]
+    },
+    {
+      "company": "Willoweave Robotics",
+      "pages": [
+        [
+          "Willoweave Robotics",
+          "Statements of Operations",
+          "(in millions)",
+          "Three Months Ended June 30,",
+          "2026 2025",
+          "CNY CNY",
+          "Net revenues 45.9 30.2",
+          "Operating loss (4.5) (1.7)"
+        ],
+        [
+          "Willoweave Robotics",
+          "Statements of Operations",
+          "(in thousands)",
+          "Six Months Ended June 30,",
+          "2026 2025",
+          "CNY CNY",
+          "Net revenues 81,409 56,624",
+          "Operating loss (8,033) (4,408)"
+        ]
+      ],
+      "facts": [
+        {
+          "page": 1,
+          "label": "Net revenues",
+          "column": 1,
+          "value": 45.9,
+          "scale": 1000000,
+          "amount": 45900000,
+          "period": "2026-04-01/2026-06-30",
+          "currency": "CNY"
+        },
+        {
+          "page": 1,
+          "label": "Net revenues",
+          "column": 2,
+          "value": 30.2,
+          "scale": 1000000,
+          "amount": 30200000,
+          "period": "2025-04-01/2025-06-30",
+          "currency": "CNY"
+        },
+        {
+          "page": 1,
+          "label": "Operating loss",
+          "column": 1,
+          "value": -4.5,
+          "scale": 1000000,
+          "amount": -4500000,
+          "period": "2026-04-01/2026-06-30",
+          "currency": "CNY"
+        },
+        {
+          "page": 1,
+          "label": "Operating loss",
+          "column": 2,
+          "value": -1.7,
+          "scale": 1000000,
+          "amount": -1700000,
+          "period": "2025-04-01/2025-06-30",
+          "currency": "CNY"
+        },
+        {
+          "page": 2,
+          "label": "Net revenues",
+          "column": 1,
+          "value": 81409,
+          "scale": 1000,
+          "amount": 81409000,
+          "period": "2026-01-01/2026-06-30",
+          "currency": "CNY"
+        },
+        {
+          "page": 2,
+          "label": "Net revenues",
+          "column": 2,
+          "value": 56624,
+          "scale": 1000,
+          "amount": 56624000,
+          "period": "2025-01-01/2025-06-30",
+          "currency": "CNY"
+        },
+        {
+          "page": 2,
+          "label": "Operating loss",
+          "column": 1,
+          "value": -8033,
+          "scale": 1000,
+          "amount": -8033000,
+          "period": "2026-01-01/2026-06-30",
+          "currency": "CNY"
+        },
+        {
+          "page": 2,
+          "label": "Operating loss",
+          "column": 2,
+          "value": -4408,
+          "scale": 1000,
+          "amount": -4408000,
+          "period": "2025-01-01/2025-06-30",
+          "currency": "CNY"
+        }
+      ]
+    }
+  ],
+  "exceptions": [
+    {
+      "company": "Opalglass Material Co",
+      "pages": [
+        [
+          "Opalglass Material Co",
+          "Consolidated Statements of Operations",
+          "(in thousands)",
+          "Three Months Ended May 31,",
+          "2026 2025",
+          "Revenue 9,840 6,711"
+        ]
+      ],
+      "reason": "missing_currency"
+    },
+    {
+      "company": "Prairieforge Logistics",
+      "pages": [
+        [
+          "Prairieforge Logistics",
+          "Consolidated Statements of Operations",
+          "(Amounts in [unreadable])",
+          "Three Months Ended June 30,",
+          "2026 2025",
+          "USD USD",
+          "Total revenue 6,303 2,482"
+        ]
+      ],
+      "reason": "missing_scale"
+    },
+    {
+      "company": "Lanternreef Mobility",
+      "pages": [
+        [
+          "Lanternreef Mobility",
+          "Consolidated Statements of Operations",
+          "(in thousands)",
+          "Three Months Ended September 30,",
+          "2026 2025",
+          "RMB RMB",
+          "Operating loss (55)"
+        ]
+      ],
+      "reason": "missing_cell"
+    },
+    {
+      "company": "Seagray Dynamics",
+      "pages": [
+        [
+          "Seagray Dynamics",
+          "Consolidated Statements of Operations",
+          "(in millions)",
+          "Three Months Ended June 30,",
+          "USD USD",
+          "Gross profit 3.4 2.6"
+        ]
+      ],
+      "reason": "missing_year"
+    },
+    {
+      "company": "Dewcape Semiconductor",
+      "pages": [
+        [
+          "Dewcape Semiconductor",
+          "Consolidated Statements of Operations",
+          "(in thousands)",
+          "Nine Months Ended September 30,",
+          "2026 2025",
+          "HKD HKD",
+          "Revenue US$51,271 US$43,704"
+        ]
+      ],
+      "reason": "conflicting_currency"
+    },
+    {
+      "company": "Pinebriar Labs",
+      "pages": [
+        [
+          "Pinebriar Labs",
+          "Consolidated Statements of Operations",
+          "(in thousands)",
+          "Three Months Ended June 30,",
+          "2026 2025",
+          "CAD CAD",
+          "Net loss (132 (225)"
+        ]
+      ],
+      "reason": "damaged_sign"
+    }
+  ]
+}

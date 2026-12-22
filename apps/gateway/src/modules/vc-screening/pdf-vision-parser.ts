@@ -5,6 +5,7 @@ import { extractText } from "unpdf";
 
 import { destroyPdfDocument, openPdfDocument, renderPdfPage } from "../document-understanding/pdf.js";
 import { DEFAULT_ANTHROPIC_SCREENING_MODEL } from "./anthropic-screening-runtime.js";
+import { vcTransportModel, verifiedChat, VcOpenAIError } from "./openai-model.js";
 
 export type PdfVisionMode = "auto" | "all" | "off";
 
@@ -24,21 +25,22 @@ const SLIDE_VISION_PROMPT = [
 
 export class OpenAiPdfVisionProvider implements PdfVisionProvider {
   constructor(private readonly config: { baseUrl: string; apiKey: string; model: string; maxTokens?: number }) {}
-  get model(): string { return this.config.model; }
+  get model(): string { return vcTransportModel(this.config); }
 
   async extractSlide(input: { pageNo: number; pngBuffer: Buffer; nativeText: string; filename: string }): Promise<string> {
     const endpoint = `${this.config.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-    const isReasoning = /^(?:gpt-[56]|o1|o3|o4)/iu.test(this.config.model);
+    const isReasoning = /^(?:gpt-[56]|o1|o3|o4)/iu.test(this.model);
     const tokenLimit = this.config.maxTokens ?? (isReasoning ? 4_000 : 1_800);
     const dataUrl = `data:image/png;base64,${input.pngBuffer.toString("base64")}`;
     const userPrompt = input.nativeText
       ? `File: ${input.filename}, Page ${input.pageNo}.\nNative PDF text layer (may miss charts/images):\n${input.nativeText.slice(0, 1_500)}\n\nTranscribe complete page content including charts/tables:`
       : `File: ${input.filename}, Page ${input.pageNo}. Transcribe all text, tables, and chart data visible on this slide:`;
-    const response = await fetch(endpoint, {
+    const payload = await verifiedChat(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${this.config.apiKey}` },
       body: JSON.stringify({
-        model: this.config.model,
+        model: this.model,
+        ...(new URL(endpoint).hostname === "api.openai.com" ? {store:false} : {}),
         ...(isReasoning ? { max_completion_tokens: tokenLimit } : { temperature: 0, max_tokens: tokenLimit }),
         messages: [
           { role: "system", content: SLIDE_VISION_PROMPT },
@@ -51,9 +53,7 @@ export class OpenAiPdfVisionProvider implements PdfVisionProvider {
           },
         ],
       }),
-    });
-    if (!response.ok) throw new Error(`pdf vision provider HTTP ${response.status}: ${(await response.text().catch(() => "")).slice(0, 200)}`);
-    const payload = await response.json() as { choices?: Array<{ message?: { content?: string | null } }> };
+    }, this.model);
     return payload.choices?.[0]?.message?.content?.trim() ?? "";
   }
 }
@@ -150,7 +150,8 @@ export class VcPdfVisionParser {
             finalText = visionText;
             usedVisionForPage = true;
           }
-        } catch {
+        } catch (error) {
+          if (error instanceof VcOpenAIError) throw error;
           // Graceful degradation: retain native PDF text layer if a single page vision call fails.
           if (report) report.failedPages += 1;
         }
@@ -187,8 +188,9 @@ export function createPdfVisionParserFromEnv(config?: {
   if (config?.api === "anthropic-messages" && config.apiKey) {
     return new VcPdfVisionParser(new AnthropicPdfVisionProvider({ apiKey: config.apiKey, baseUrl: config.baseUrl || undefined, model: config.model || undefined }), { mode });
   }
-  if (config?.api === "openai-completions" && config.apiKey && config.baseUrl && config.model) {
-    return new VcPdfVisionParser(new OpenAiPdfVisionProvider({ apiKey: config.apiKey, baseUrl: config.baseUrl, model: config.model }), { mode });
+  if (config?.api === "openai-completions") {
+    if (!config.apiKey) throw new VcOpenAIError("auth");
+    return new VcPdfVisionParser(new OpenAiPdfVisionProvider({ apiKey: config.apiKey, baseUrl: config.baseUrl || "https://api.openai.com/v1", model: config.model || "" }), { mode });
   }
   const openaiKey = process.env.NXCORE_AI_API_KEY?.trim();
   const openaiUrl = process.env.NXCORE_AI_BASE_URL?.trim();

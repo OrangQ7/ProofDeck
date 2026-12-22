@@ -7,6 +7,15 @@
     "node": ">=22.16"
   },
   "scripts": {
+    "eval:recovery": "node --import tsx --require ./scripts/offline-only.cjs apps/gateway/eval/recovery.ts",
+    "eval:diagnose": "node --import tsx --require ./scripts/offline-only.cjs scripts/eval-diagnose.mjs",
+    "rc:verify": "node scripts/rc.mjs",
+    "rc:smoke": "node --import tsx start.mjs --build-only && node scripts/rc-smoke.mjs",
+    "eval:scorecard": "node --import tsx --require ./scripts/offline-only.cjs scripts/scorecard.mjs",
+    "eval:controls": "node --import tsx --require ./scripts/offline-only.cjs scripts/controls.mjs",
+    "p0:version": "node scripts/version.mjs",
+    "test:p0": "node --import tsx --require ./scripts/offline-only.cjs --test --test-isolation=none tests/p0-analyst.test.mjs tests/p0-transports.test.mjs",
+    "p0:bench": "node --import tsx apps/gateway/eval/public-analyst.ts",
     "start": "node --import tsx start.mjs",
     "uk": "node --import tsx start.mjs --uk",
     "share": "node --import tsx scripts/build-uk-share.mjs ProofDeck-Demo.html",

@@ -85,8 +85,7 @@ export class VcDecisionPortfolioService {
     `);
   }
 
-  private extractSignals(dealId: string): DealContextSignals {
-    const comp = this.workspace.company(dealId);
+  private extractSignals(dealId: string, comp: ReturnType<VcCompanyWorkspaceService["company"]>): DealContextSignals {
     const activeEvidence = comp.evidence.filter((e) => !e.disabledAt);
     const publicLeadCount = activeEvidence.filter((e) => e.publicLead).length;
     const verifiedEvidenceCount = activeEvidence.filter(
@@ -213,8 +212,8 @@ export class VcDecisionPortfolioService {
     return merged;
   }
 
-  getDealDecision(dealId: string): DealDecisionPayload {
-    const signals = this.extractSignals(dealId);
+  getDealDecision(dealId: string, comp = this.workspace.company(dealId)): DealDecisionPayload {
+    const signals = this.extractSignals(dealId, comp);
     const defaults = buildDefaultDecisionModel(signals);
     const saved = this.sqlite
       .prepare("SELECT decision_input_json,updated_at FROM vc_deal_decision_models WHERE deal_id=?")

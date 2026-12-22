@@ -120,6 +120,7 @@ const STAGE_ZH: Record<string, string> = {
   listed: "已上市",
   "late stage": "中后期",
   unknown: "待确认",
+  unspecified: "待确认",
   unconfirmed: "待确认",
 };
 export function stageLabel(stage: string | null | undefined, zh = true): string {

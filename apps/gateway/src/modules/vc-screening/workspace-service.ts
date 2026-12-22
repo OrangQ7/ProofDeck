@@ -1,3 +1,4 @@
+import { calendarSpan } from "./statement-claims.js";
 import { originalTransaction } from "./transaction-terms.js";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -16,15 +17,45 @@ const textOrNull = (value: unknown): string | null => value == null ? null : Str
 export class VcCompanyWorkspaceService {
   constructor(private readonly sqlite: Database.Database, private readonly repository: VcScreeningRepository, private readonly claims: VcClaimService, private readonly evidence: VcEvidenceService) {}
 
-  dashboard() {
-    return this.repository.listDeals().map((deal) => {
-      const run = this.sqlite.prepare("SELECT sr.id,sr.model,sr.created_at,rv.status rubric_status FROM screening_runs sr JOIN rubric_versions rv ON rv.id=sr.rubric_version_id WHERE sr.deal_id=? AND sr.status='completed' AND sr.deleted_at IS NULL ORDER BY sr.completed_at DESC,sr.id DESC LIMIT 1").get(deal.id) as { id: string; model: string | null; created_at: number; rubric_status: string } | undefined;
-      const count = (sql: string, id: string) => (this.sqlite.prepare(sql).get(id) as { n: number }).n;
+  dashboard(dealId?: string) {
+    // Loading a detail view must not calculate every other company's scores.
+    // Prepare each statement only once per list, even for a long pipeline.
+    const statements = new Map<string, Database.Statement>();
+    const query = (sql: string) => {
+      let stmt = statements.get(sql);
+      if (!stmt) { stmt = this.sqlite.prepare(sql); statements.set(sql, stmt); }
+      return stmt;
+    };
+    return this.repository.listDeals(dealId).map((deal) => {
+      const run = query("SELECT sr.id,sr.model,sr.created_at,rv.status rubric_status FROM screening_runs sr JOIN rubric_versions rv ON rv.id=sr.rubric_version_id WHERE sr.deal_id=? AND sr.status='completed' AND sr.deleted_at IS NULL ORDER BY sr.completed_at DESC,sr.id DESC LIMIT 1").get(deal.id) as { id: string; model: string | null; created_at: number; rubric_status: string } | undefined;
+      const count = (sql: string, id: string) => (query(sql).get(id) as { n: number }).n;
+      // The last successful score remains in history. Do not present it as a
+      // current investment signal after a blocked refresh or a status edit.
+      const blocked = query(`SELECT 1 FROM screening_runs sr JOIN screening_module_runs sm ON sm.screening_run_id=sr.id
+        WHERE sr.deal_id=? AND sr.deleted_at IS NULL AND sr.status='failed' AND sr.created_at>=?
+          AND sm.error_code IN ('vc_screening_business_mismatch','vc_screening_evidence_changed') LIMIT 1`)
+        .get(deal.id,run?.created_at??0);
+      const changed = run && query(`SELECT 1 FROM screening_module_runs sm,
+          json_each(CASE WHEN json_valid(sm.input_snapshot) THEN sm.input_snapshot ELSE '{}' END,'$.evidence') j
+        LEFT JOIN evidence_items ei ON ei.id=json_extract(j.value,'$.id')
+        LEFT JOIN source_versions sv ON sv.id=ei.source_version_id
+        LEFT JOIN deal_materials dm ON dm.id=sv.deal_material_id
+        WHERE sm.screening_run_id=? AND sm.status='completed' AND json_extract(j.value,'$.quotedText') IS NOT NULL
+          AND (ei.id IS NULL OR ei.disabled_at IS NOT NULL OR ei.quoted_text<>json_extract(j.value,'$.quotedText')
+            OR dm.deleted_at IS NOT NULL OR dm.current_version<>sv.version OR dm.deal_id<>?
+            OR dm.ai_processing_allowed=0 OR dm.storage_allowed=0 OR dm.processing_status<>'ready') LIMIT 1`).get(run.id,deal.id);
+      if (changed || blocked) {
+        const reason = changed ? "初筛引用失效或材料已更新，请重新核对" : "最新初筛未通过业务核验，请核对原文";
+        return { ...deal, screeningScore:null, evidenceCoverage:null, fundFit:"unknown" as const,
+          suggestedResult:"watch_requires_review" as const, mandateStale:false, latestRunId:null, model:null,
+          unknownCount:0, incompleteModules:0, openConflicts:count("SELECT COUNT(*) n FROM claim_conflicts WHERE deal_id=? AND status='open'",deal.id),
+          spikes:[],dealBreakers:[],isOutlierSpike:false,attention:[reason],redFlags:[],suggestionReason:reason };
+      }
       const unknownCount = run ? count("SELECT COUNT(*) n FROM dimension_scores WHERE screening_run_id=? AND raw_score IS NULL", run.id) : 0;
       const incompleteModules = run ? count("SELECT COUNT(*) n FROM screening_module_runs WHERE screening_run_id=? AND status<>'completed'", run.id) : 0;
       const openConflicts = count("SELECT COUNT(*) n FROM claim_conflicts WHERE deal_id=? AND status='open'", deal.id);
-      const result = run ? this.sqlite.prepare("SELECT critical_risk_count n,computation_snapshot snapshot FROM screening_results WHERE screening_run_id=?").get(run.id) as { n: number; snapshot: string } | undefined : undefined;
-      const redFlags = run ? [...new Set((this.sqlite.prepare("SELECT output_json FROM screening_module_runs WHERE screening_run_id=? AND status='completed'").all(run.id) as Array<{ output_json: string | null }>).flatMap((item) => read<{ criticalRisks?: string[] }>(item.output_json, {}).criticalRisks ?? []).map((risk) => risk.trim())
+      const result = run ? query("SELECT critical_risk_count n,computation_snapshot snapshot FROM screening_results WHERE screening_run_id=?").get(run.id) as { n: number; snapshot: string } | undefined : undefined;
+      const redFlags = run ? [...new Set((query("SELECT output_json FROM screening_module_runs WHERE screening_run_id=? AND status='completed'").all(run.id) as Array<{ output_json: string | null }>).flatMap((item) => read<{ criticalRisks?: string[] }>(item.output_json, {}).criticalRisks ?? []).map((risk) => risk.trim())
         // Conflicts are counted live below; the offline run repeats one line per conflicting claim.
         .filter((risk) => risk && !risk.startsWith("Unresolved conflict:")))] : [];
       // Single source of truth: never claim N red flags in the header when 0 itemized red flags exist.
@@ -32,14 +63,14 @@ export class VcCompanyWorkspaceService {
       // The offline rules score which kind of evidence exists, not the company, so they never yield a proceed/reject call.
       const offline = /^local-evidence-constrained-v1(?:\s*·\s*回测导入)?$/.test(run?.model?.trim() ?? "") && deal.suggestedResult !== null && deal.fundFit !== "fail";
       const mandateStale = !!run && (run.rubric_status === "superseded" ||
-        Boolean(this.sqlite.prepare("SELECT 1 FROM audit_events WHERE deal_id=? AND action='deal.check_size_updated' AND occurred_at>? LIMIT 1")
+        Boolean(query("SELECT 1 FROM audit_events WHERE deal_id=? AND action='deal.check_size_updated' AND occurred_at>? LIMIT 1")
           .get(deal.id, run.created_at)));
       const suggestionReason = mandateStale ? "基金规则或拟投金额已更新；此初筛仅保留为历史，请重新核对" : offline ? "离线规则只看有没有材料，不评价公司好坏；请接入模型重跑，或人工复核后再下结论" : explainSuggestion({ suggestedResult: deal.suggestedResult, fundFit: deal.fundFit, screeningScore: deal.screeningScore, evidenceCoverage: deal.evidenceCoverage, criticalRiskCount: risks, decisionRule: read<{ decisionRule?: string }>(result?.snapshot, {}).decisionRule ?? "v1" });
-      const staleCitations = run ? (this.sqlite.prepare("SELECT COUNT(DISTINCT j.value) n FROM dimension_scores ds JOIN json_each(ds.evidence_ids) j LEFT JOIN evidence_items ei ON ei.id=j.value LEFT JOIN source_versions sv ON sv.id=ei.source_version_id LEFT JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE ds.screening_run_id=? AND (ei.id IS NULL OR ei.disabled_at IS NOT NULL OR dm.deleted_at IS NOT NULL OR dm.current_version<>sv.version OR dm.ai_processing_allowed=0 OR dm.deal_id<>?)").get(run.id, deal.id) as { n: number }).n : 0;
-      const latest = this.sqlite.prepare("SELECT status FROM screening_runs WHERE deal_id=? AND deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 1").get(deal.id) as { status: string } | undefined;
+      const staleCitations = run ? (query("SELECT COUNT(DISTINCT j.value) n FROM dimension_scores ds JOIN json_each(ds.evidence_ids) j LEFT JOIN evidence_items ei ON ei.id=j.value LEFT JOIN source_versions sv ON sv.id=ei.source_version_id LEFT JOIN deal_materials dm ON dm.id=sv.deal_material_id WHERE ds.screening_run_id=? AND (ei.id IS NULL OR ei.disabled_at IS NOT NULL OR dm.deleted_at IS NOT NULL OR dm.current_version<>sv.version OR dm.ai_processing_allowed=0 OR dm.deal_id<>?)").get(run.id, deal.id) as { n: number }).n : 0;
+      const latest = query("SELECT status FROM screening_runs WHERE deal_id=? AND deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 1").get(deal.id) as { status: string } | undefined;
       // Power-Law Spike & Deal-Breaker detection: surface extreme 4/4 outliers so weighted averages never bury spiky unicorns.
       const runScores = run
-        ? (this.sqlite.prepare("SELECT criterion_key,dimension_key,raw_score,criterion_snapshot FROM dimension_scores WHERE screening_run_id=?").all(run.id) as Array<{ criterion_key: string; dimension_key: string; raw_score: number | null; criterion_snapshot: string }>)
+        ? (query("SELECT criterion_key,dimension_key,raw_score,criterion_snapshot FROM dimension_scores WHERE screening_run_id=?").all(run.id) as Array<{ criterion_key: string; dimension_key: string; raw_score: number | null; criterion_snapshot: string }>)
         : [];
       const spikes = runScores
         .filter((s) => s.raw_score === 4)
@@ -84,10 +115,16 @@ export class VcCompanyWorkspaceService {
       operatingFacts.push({metric,period,amount,unit,evidenceId});
     }
     const buckets = new Map<string, typeof rows>();
+    const printedSpans=new Set(rows.map(r=>r.period));
     for (const r of rows) {
-      if (!/^(?:FY)?20\d\d(?:-Q[1-4]|-YTD(?:03|06|09)|-(?:0[1-9]|1[0-2])-(?:3|6|9)M|-FY)?$/.test(r.period)) continue;
+      if (!/^(?:FY)?20\d\d(?:-Q[1-4]|-YTD(?:03|06|09)|-(?:0[1-9]|1[0-2])-(?:3|6|9|12)M|-FY)?$/.test(r.period)) continue;
       if (r.metric === "gross_margin" ? r.unit !== "percent" : !/^(CNY|USD|EUR|GBP|SGD)$/.test(r.unit)) continue;
-      r.period = r.period.replace(/^FY|-FY$/g, "");
+      // A fiscal quarter needs its own reporting calendar. Never relabel
+      // it as a calendar quarter in this date-based summary.
+      if(/^FY20\d\d-/.test(r.period))continue;
+      const span=calendarSpan(r.period);
+      if(printedSpans.has(span))r.period=span;
+      r.period = r.period.replace(/^FY(?=20\d\d$)|-FY$/g, "");
       const key = r.metric + "|" + r.period;
       const bucket = buckets.get(key) ?? [];
       bucket.push(r);
@@ -109,7 +146,7 @@ export class VcCompanyWorkspaceService {
     const endMonth = (p: string) => p.includes("YTD") ? Number(p.slice(-2))
       : p.includes("-Q") ? Number(p.slice(-1))*3 : Number(p.slice(5,7));
     const rank = (p: string) => p.length === 4 ? 200 : endMonth(p)*10 +
-      (p.includes("YTD") || /-[69]M$/.test(p) ? 1 : 0);
+      (/-12M$/.test(p) ? 2 : p.includes("YTD") || /-[69]M$/.test(p) ? 1 : 0);
     // Choose the period before suppressing disputed figures. A disagreement
     // about revenue must not displace this year's profit or gross margin.
     const periods = [...buckets.keys()].filter(k=>k.startsWith("revenue|"+year)).map(k=>k.slice(8)).sort((a,b)=>rank(b)-rank(a));
@@ -156,8 +193,14 @@ export class VcCompanyWorkspaceService {
     return points.length >= 2 ? points.reverse() : [];
   }
 
+  analysisEvidence(dealId: string) {
+    const deal = this.sqlite.prepare("SELECT d.id FROM deals d JOIN companies c ON c.id=d.company_id WHERE d.id=? AND d.deleted_at IS NULL AND c.deleted_at IS NULL").get(dealId);
+    if (!deal) throw new VcImportError("vc_deal_not_found", 404);
+    return { evidence: this.evidence.listDealEvidence(dealId, false), conflicts: this.claims.listConflicts(dealId) };
+  }
+
   company(dealId: string) {
-    const deal = this.dashboard().find((item) => item.id === dealId);
+    const deal = this.dashboard(dealId)[0];
     if (!deal) throw new VcImportError("vc_deal_not_found", 404);
     const company = this.sqlite.prepare("SELECT website,description FROM companies WHERE id=? AND deleted_at IS NULL").get(deal.companyId) as { website: string | null; description: string | null };
     const intelligence = { conflicts: this.claims.listConflicts(dealId), missing: this.claims.listMissing(dealId) };

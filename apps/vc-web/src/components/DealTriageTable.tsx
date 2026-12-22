@@ -66,7 +66,7 @@ export function DealTriageTable({ locale, allowCompare = true, deals, sortField,
       <table className="triage-table">
         <thead>
           <tr>
-            {allowCompare && <th style={{ width: 34 }} aria-label={locale === "zh" ? "对比" : "Compare"} />}
+            {allowCompare && <th style={{ width: 34 }} aria-label={locale === "zh" ? "选择项目" : "Select deals"} />}
             <th>{t(locale, "colCompany")}</th>
             <th>{t(locale, "colStageSector")}</th>
             {hasScores && <>
@@ -147,12 +147,12 @@ export function DealTriageTable({ locale, allowCompare = true, deals, sortField,
                   }
                 }}
               >
-                {allowCompare && <td onClick={(e) => e.stopPropagation()}>
+                {allowCompare && <td onClick={(e) => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
                   <input
                     type="checkbox"
                     checked={checked}
                     disabled={!checked && selectedIds.length >= 4}
-                    aria-label={locale === "zh" ? `选择对比 ${deal.companyName}` : `Compare ${deal.companyName}`}
+                    aria-label={locale === "zh" ? `选择 ${deal.companyName} 进行对比或初筛` : `Select ${deal.companyName} to compare or screen`}
                     onChange={() => onToggleSelect(deal.id)}
                   />
                 </td>}

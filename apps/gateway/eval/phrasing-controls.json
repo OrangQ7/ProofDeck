@@ -1,0 +1,146 @@
+[
+  {
+    "name": "fresh-1",
+    "quotedText": "The parties executed a GBP 73,000 service agreement. Payment falls due next month.",
+    "ok": "服务合同签约金额 GBP 73,000。",
+    "wrong": "公司已经回款 GBP 73,000。"
+  },
+  {
+    "name": "fresh-2",
+    "quotedText": "已签合同总值为人民币420万元，客户账期尚未结束。",
+    "ok": "Signed contract value was RMB 420万.",
+    "wrong": "Cash received was RMB 420万."
+  },
+  {
+    "name": "fresh-3",
+    "quotedText": "Bookings reached USD 360,000. The client has not remitted the funds.",
+    "ok": "订单签约额为 USD 360,000。",
+    "wrong": "已收现金为 USD 360,000。"
+  },
+  {
+    "name": "fresh-4",
+    "quotedText": "银行流水显示本月实际回款为 GBP 34,500。",
+    "ok": "The company collected GBP 34,500.",
+    "wrong": "Signed contract value was GBP 34,500."
+  },
+  {
+    "name": "fresh-5",
+    "quotedText": "We run a proof of concept at 63 companies, all on free trials.",
+    "ok": "63 家企业处于免费试用阶段。",
+    "wrong": "63 家企业已经付费。"
+  },
+  {
+    "name": "fresh-6",
+    "quotedText": "当前有87家试点客户，均未开始付费。",
+    "ok": "87 customers are in a pilot.",
+    "wrong": "87 paying customers are active."
+  },
+  {
+    "name": "fresh-7",
+    "quotedText": "Trial users numbered 31, while paying users numbered 9.",
+    "ok": "付费用户有9人。",
+    "wrong": "付费用户有31人。"
+  },
+  {
+    "name": "fresh-8",
+    "quotedText": "There are 25 active subscribers on paid plans.",
+    "ok": "25 个订阅用户已付费。",
+    "wrong": "25 个用户处于免费试用。"
+  },
+  {
+    "name": "fresh-9",
+    "quotedText": "Closeable deals worth USD 6 million remain in the sales funnel.",
+    "ok": "在谈商机金额为 USD 6 million。",
+    "wrong": "已确认订单达到 USD 6 million。"
+  },
+  {
+    "name": "fresh-10",
+    "quotedText": "尚在洽谈的销售机会合计 GBP 71,000，采购单未签。",
+    "ok": "Pipeline value was GBP 71,000.",
+    "wrong": "Purchase orders were signed for GBP 71,000."
+  },
+  {
+    "name": "fresh-11",
+    "quotedText": "已签采购订单 USD 18,500，另有在谈项目 USD 53,000。",
+    "ok": "Signed purchase orders total USD 18,500.",
+    "wrong": "Confirmed orders total USD 53,000."
+  },
+  {
+    "name": "fresh-12",
+    "quotedText": "Subscription revenue on a monthly recurring basis was EUR 19,200.",
+    "ok": "月经常性收入为 EUR 19,200。",
+    "wrong": "年经常性收入为 EUR 19,200。"
+  },
+  {
+    "name": "fresh-13",
+    "quotedText": "年化经常性收入（ARR）达到 GBP 55,000。",
+    "ok": "Annual recurring revenue stood at GBP 55,000.",
+    "wrong": "Monthly recurring revenue stood at GBP 55,000."
+  },
+  {
+    "name": "fresh-14",
+    "quotedText": "At year end, MRR stood at USD 94,000 and ARR at USD 1,128,000.",
+    "ok": "期末 ARR 为 USD 1,128,000。",
+    "wrong": "期末 ARR 为 USD 94,000。"
+  },
+  {
+    "name": "fresh-15",
+    "quotedText": "A nonbinding term sheet proposes a USD 5 million investment. Closing remains pending.",
+    "ok": "拟投资 USD 5 million。",
+    "wrong": "到账的投资款为 USD 5 million。"
+  },
+  {
+    "name": "fresh-16",
+    "quotedText": "投资方签了意向协议，拟出资人民币850万元，交割待定。",
+    "ok": "意向投资人民币850万元。",
+    "wrong": "实际到账资金人民币850万元。"
+  },
+  {
+    "name": "fresh-17",
+    "quotedText": "The investor wired GBP 95,000 at closing.",
+    "ok": "投资款 GBP 95,000 已到账。",
+    "wrong": "尚未收到投资款 GBP 95,000。"
+  },
+  {
+    "name": "fresh-18",
+    "quotedText": "平台撮合成交总额为人民币630万元。",
+    "ok": "平台交易额为人民币630万元。",
+    "wrong": "确认的营业收入为人民币630万元。"
+  },
+  {
+    "name": "fresh-19",
+    "quotedText": "The top buyer contributed 46% of total sales.",
+    "ok": "最大客户贡献销售额的46%。",
+    "wrong": "销售收入同比增长46%。"
+  },
+  {
+    "name": "fresh-20",
+    "quotedText": "Dollar-based net retention reached 118%.",
+    "ok": "净收入留存率为118%。",
+    "wrong": "客户数量增长118%。"
+  },
+  {
+    "name": "fresh-21",
+    "quotedText": "尚未动用的银行信用额度为人民币240万元。",
+    "ok": "Unused bank credit was RMB 240万.",
+    "wrong": "Cash on hand was RMB 240万."
+  },
+  {
+    "name": "fresh-22",
+    "quotedText": "The last funding round secured EUR 7 million.",
+    "ok": "上一轮融资 EUR 7 million。",
+    "wrong": "本轮融资 EUR 7 million。"
+  },
+  {
+    "name": "fresh-23",
+    "quotedText": "平台注册总人数已达68,500名。",
+    "ok": "Registered users total 68,500.",
+    "wrong": "MAU reached 68,500."
+  },
+  {
+    "name": "fresh-24",
+    "quotedText": "Management anticipates revenue of USD 11 million next year.",
+    "ok": "预计收入 USD 11 million。",
+    "wrong": "已实现收入 USD 11 million。"
+  }
+]
