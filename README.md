@@ -4,6 +4,25 @@
 
 [Download the latest ZIP](https://github.com/OrangQ7/ProofDeck/archive/refs/heads/main.zip) · [中文使用说明](README.zh-CN.md) · [Run the full workspace](#run-the-full-workspace)
 
+## Try ProofDeck Blue
+
+Use the interface from the product tour to check a revenue claim and take the open question into an IC memo. Install Node.js 24, extract the ZIP and run these commands in the folder containing `package.json`.
+
+```sh
+npm ci
+npm run blue:en
+```
+
+Open [the English workspace](http://127.0.0.1:5230/?lang=en) and choose **Open sample**. Or [jump straight to the UK sample](http://127.0.0.1:5230/?lang=en&sample=uk) while the server is running.
+
+1. Select **Brackenfield Systems Ltd**. Its deck reports £1.2m in annual recurring revenue.
+2. Open **Conflicts & requests**. The finance note can match £900k to signed contracts. Compare the sources and decide what would explain the £300k gap.
+3. Open **IC memo** to review the outstanding question. Select **Exit sample** to work with your own documents.
+
+The public examples use fictional companies and differ from the video. The sample runs locally in a temporary database, without a key. AI screening is optional and requires a configured provider in your own workspace.
+
+For Chinese, stop the server with Ctrl+C and run `npm run blue`. Both commands use port 5230, with separate local data folders. The original workspace still starts with `npm start` or `npm run uk`. The standalone HTML files below open the earlier guided demo.
+
 [RC4 research and review](docs/RC4.md) · [RC3 business fact checks and offline evaluation](docs/RC3.md) · [RC2 failure tracing and recovery](docs/RC2.md)
 
 ## RC10 investment review

@@ -1,0 +1,223 @@
+
+/* One reading column and a persistent margin for the two sides of the deal review. */
+.main .workspace .dd-workflow{display:grid;grid-template-columns:minmax(0,1fr) clamp(272px,23vw,358px);gap:0 clamp(34px,4.5vw,84px);align-items:start;color:var(--pd-ink);line-height:1.6;overflow-anchor:none}
+.dd-workflow [hidden]{display:none!important}
+.dd-workflow>.status-toast{grid-column:1/-1}
+.dd-workflow>.review-sheet{grid-column:1;grid-row:1;min-width:0;overflow-wrap:anywhere}
+.dd-workflow>.review-rail{grid-column:2;grid-row:1;min-width:0;padding-left:clamp(22px,2.2vw,42px);border-left:1px solid var(--pd-rule);align-self:stretch}
+.review-rail .rail-inset{position:sticky;top:23px}
+.main [data-deal-workspace] .dd-workflow>.status-toast{position:fixed;inset:auto 20px 20px auto;z-index:15;max-width:min(475px,calc(100vw - 50px));margin:0;background:#192739;color:white;border:0;pointer-events:none;padding:10px 14px;border-radius:6px;box-shadow:0 4px 20px #10233b26}
+.dd-workflow>.status-toast button.icon-btn{pointer-events:auto;color:white;background:none;cursor:pointer}
+.dd-workflow .review-subject button.quote-source{display:flex;align-items:center;text-align:left;gap:4px;background:none;border:none;padding:3px 0;cursor:pointer;color:#49586d}
+.dd-workflow .review-subject button.quote-source:hover{text-decoration:underline;text-underline-offset:3px;color:var(--pd-blue)}
+.review-subject .quote-source svg{flex:none;color:var(--pd-blue)}
+.dd-workflow .review-subject .linked-request{font-size:12px;text-align:left}
+.review-sheet .request-suggestions{background:#f3f7fd;color:#34475f;padding:9px 12px;margin:0 0 12px;font-size:13px;border-left:2px solid #8caee0}
+.dd-workflow .readiness-title{display:flex;align-items:center;justify-content:space-between;gap:12px;border:none;background:transparent;padding:0;width:100%;min-height:54px;cursor:pointer;color:var(--pd-ink);font-size:16px;font-weight:600}
+.readiness-title svg{color:#616b7a;transition:transform .18s ease}
+.readiness-title[aria-expanded=true] svg{transform:rotate(180deg)}
+.readiness-title .readiness-total{font:400 20px/1 var(--sheet-title);color:var(--pd-dim);margin-left:auto;display:flex;align-items:baseline;gap:4px}
+.readiness-title .readiness-total em{color:var(--pd-blue);font-size:35px}
+.review-rail .readiness-meter{margin:13px 0 11px;display:flex;gap:4px}
+.readiness-meter span{height:3px;flex:1;background:#dde3ec}
+.readiness-meter span[data-status=complete]{background:var(--pd-blue)}
+.readiness-meter span[data-status=partial]{background:linear-gradient(to right,#86a9ec 50%,#dde3ec 50%)}
+.review-rail .rail-state{display:flex;align-items:center;gap:7px;color:#405063;font-size:13px;margin:0 0 15px}
+.review-rail .rail-state i{width:6px;height:6px;border-radius:50%;background:#197652}
+.review-rail .rail-state[data-gate=blocked] i{background:#ba382d}
+.review-rail .rail-state[data-gate=conditional] i{background:#ab6513}
+.review-rail .review-component{border-bottom:1px solid #e7eaef}
+.review-rail summary,.dd-workflow .review-extra>summary{list-style:none;cursor:pointer}
+.review-rail summary::-webkit-details-marker,.dd-workflow .review-extra>summary::-webkit-details-marker{display:none}
+.review-rail .review-component summary{display:grid;align-items:center;grid-template-columns:24px 1fr auto;gap:7px;padding:10px 2px 10px 0;color:#344154;font-size:13px;line-height:1.45}
+.review-rail .review-index{font:italic 14px/1 var(--sheet-title);color:#717b8a}
+.review-rail .component-state{width:11px;height:11px;border:1px solid #acb5c3;border-radius:50%;display:grid;place-items:center}
+.review-rail .component-state[data-status=partial]{border-color:var(--pd-blue);background:linear-gradient(to right,var(--pd-blue) 50%,var(--paper) 50%)}
+.review-rail .component-state[data-status=complete]{width:14px;height:14px;color:#fff;background:var(--pd-blue);border-color:var(--pd-blue)}
+.review-rail .review-component:is(:hover,[open]) summary{color:var(--pd-blue)}
+.review-rail .review-component p{font-size:12px;margin:0 0 12px 31px;color:var(--pd-dim);line-height:1.7}
+.review-byline{margin:21px 0 0;color:var(--pd-dim);font-size:12px}
+.review-byline>div{display:flex;justify-content:space-between;gap:12px;margin-top:6px}
+.review-byline dd{margin:0;overflow-wrap:anywhere}
+.dd-workflow .review-toolbar,.review-toolbar h2,.review-toolbar nav,.review-toolbar .review-tools,.memo-finding .finding-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.dd-workflow .review-toolbar{min-height:68px;padding:1px 0 15px;justify-content:space-between;border-bottom:1px solid #303b4a;gap:12px}
+.dd-workflow .review-toolbar h2{margin:0;font-size:25px;line-height:1.4;letter-spacing:-.025em;color:var(--pd-ink);font-weight:600}
+.review-toolbar h2 i{font:italic 46px/1.08 var(--sheet-title);color:var(--pd-blue);letter-spacing:-.07em;padding-right:4px}
+.dd-workflow .review-toolbar nav{gap:20px}
+.review-toolbar nav button,.dd-workflow button.review-link{display:inline-flex;align-items:center;gap:7px;background:none;border:none;box-shadow:none;color:var(--pd-blue);font-size:13px;line-height:1.6;font-weight:500;cursor:pointer;padding:5px 0}
+.review-toolbar nav button{color:#374558}
+.review-toolbar nav button svg{color:var(--pd-blue)}
+.review-toolbar nav button:hover,.dd-workflow button.review-link:hover{color:var(--ws-deep);text-decoration:underline;text-underline-offset:4px}
+.review-toolbar .memo-modes{display:flex;gap:2px;align-items:center;background:#f2f4f7;border-radius:5px;padding:3px}
+.review-toolbar .memo-modes button{background:none;border:none;padding:6px 11px;border-radius:4px;color:#526074;line-height:1.4;font-size:13px;cursor:pointer;white-space:nowrap;transition:color .16s,background-color .16s}
+.review-toolbar .memo-modes button[aria-selected=true]{color:var(--pd-blue);background:white;box-shadow:0 1px 3px #2630421e}
+.review-toolbar .memo-modes button:hover{color:var(--pd-blue)}
+.review-toolbar .memo-modes span{margin-left:3px;font-variant-numeric:tabular-nums}
+.review-toolbar .review-tools .memo-export{font-size:13px;min-height:36px}
+.main .workspace .dd-workflow .review-sheet .panel{margin:0!important;padding:24px 0!important;border:0;border-bottom:1px solid var(--pd-rule);box-shadow:none;background:none;border-radius:0}
+.main .workspace .dd-workflow .review-sheet h4,.main .workspace .dd-workflow .review-sheet .cross-check>h3{font-size:17px!important;line-height:1.55;letter-spacing:0;font-weight:600;line-break:auto}
+.main .workspace .dd-workflow .review-sheet .cross-check>h3{margin:0 0 6px;display:flex;align-items:center;gap:15px}
+.review-sheet .cross-check>h3 span{font-size:13px;color:var(--pd-dim);font-weight:400}
+.main .workspace .dd-workflow .review-sheet .cross-check{padding-bottom:0!important}
+.review-subject{padding:14px 0 18px}
+.review-subject+.review-subject,.review-subject.embedded{border-top:1px solid var(--pd-rule)}
+.review-subject.embedded{margin-top:12px}
+.review-subject strong{font-weight:600;font-size:15px}
+.review-subject .quote-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));column-gap:32px;row-gap:18px;margin:12px 0 8px}
+.review-subject .quote{position:relative;min-width:0;padding:0 6px 0 0}
+.review-subject .quote-value{font:500 clamp(23px,1.94vw,30px)/1.35 var(--sheet-title);letter-spacing:-.028em;color:var(--pd-blue);overflow-wrap:anywhere}
+.review-subject .quote-source{color:var(--pd-dim);margin:5px 0;font-size:12px;overflow-wrap:anywhere}
+.review-subject .quote-fragment,.review-subject .analyst-note{color:#2e3948;font-size:14px;line-height:1.75;overflow-wrap:anywhere}
+.review-subject .analyst-note{padding:8px 0 0}
+.review-sheet .unlogged,.review-sheet .memo-empty{color:var(--pd-dim);font-size:13px;line-height:1.7;margin:10px 0 0}
+.review-sheet .risk-card,.review-sheet .risk-card.is-critical{box-shadow:none;border-radius:0;padding:18px 0;border:0;border-top:1px solid var(--pd-rule);background:white;margin:14px 0}
+.review-sheet :is(.risk-entry,.dd-requests){font-size:13px}
+.review-sheet .risk-entry{align-items:center}
+.review-sheet .risk-entry>input:first-child{min-width:min(200px,100%)}
+.main .workspace .dd-workflow .review-sheet details.review-extra{padding:0!important}
+.review-sheet .review-extra summary{font-weight:600;display:flex;justify-content:space-between;align-items:center;font-size:15px;padding:18px 0}
+.review-sheet .review-extra[open] summary svg{transform:rotate(180deg)}
+.main .workspace .review-extra .panel{overflow-x:auto}
+.review-sheet :is(#request-log,#risk-log,#ic-prepare){scroll-margin-top:14px;min-width:0;outline:none}
+.review-sheet .dd-requests{table-layout:fixed}
+.review-sheet .dd-requests td:nth-child(3){width:23%}
+.review-sheet .dd-requests td:nth-child(4){width:18%}
+.review-sheet .dd-requests td,.review-sheet .dd-requests select{font-size:13px}
+.review-sheet .dd-requests td{overflow-wrap:anywhere}
+
+.memo-finding{padding:28px 0 22px;border-bottom:1px solid var(--pd-rule)}
+.memo-finding .finding-head{justify-content:space-between;gap:8px}
+.memo-finding .finding-head h3{margin:0;font:600 clamp(25px,2.2vw,34px)/1.4 var(--sheet-title);color:var(--pd-blue);letter-spacing:-.025em}
+.memo-finding p{margin:9px 0 0;font-size:15px;line-height:1.8}
+.memo-finding .memo-byline{font-size:12px;line-height:1.6;color:var(--pd-dim);margin-top:15px}
+.memo-blockers,.memo-basis{padding:0;margin:15px 0 0;list-style:none}
+.memo-blockers li,.memo-basis li{display:grid;grid-template-columns:minmax(115px,28%) minmax(0,1fr);gap:14px;font-size:14px;line-height:1.65;padding:11px 0;border-top:1px solid var(--pd-rule);align-items:baseline}
+.memo-blockers li:last-child{border-bottom:1px solid var(--pd-rule)}
+.memo-blockers li span{font-weight:500;font-size:16px;font-variant-numeric:tabular-nums}
+.memo-basis{margin:9px 0 0}
+.memo-basis li:first-child{border-top:none}
+.memo-basis li:last-child{padding-bottom:0}
+.memo-basis details{margin-top:4px;font-size:13px}
+.memo-basis details summary{cursor:pointer;color:var(--pd-blue);width:fit-content}
+.memo-basis details p{padding-left:12px;border-left:2px solid #adc6ee;margin:10px 0;color:#364458}
+.review-memo #ic-read>.review-link{margin-top:14px}
+.review-memo .panel>div:has(h4){flex-wrap:wrap}
+@media(prefers-reduced-motion:no-preference){
+  .review-sheet:not([hidden]){animation:sheet-arrive .25s cubic-bezier(.18,.72,.25,1) both}
+  .review-check{--from-x:-12px}
+  .review-memo{--from-x:12px}
+  .review-sheet:not([hidden]) .review-toolbar i{animation:folio-in .32s cubic-bezier(.2,.72,.23,1) both}
+  .review-memo [role=tabpanel]:not([hidden]){animation:pd-resolve .21s ease-out both}
+  .review-component[open] p,.review-extra[open]>.panel,.memo-basis details[open] p{animation:pd-resolve .2s ease-out}
+}
+@keyframes sheet-arrive{from{opacity:.7;transform:translateX(var(--from-x))}to{opacity:1;transform:none}}
+@keyframes folio-in{from{transform:translateX(var(--from-x)) skewX(-4deg)}to{transform:none}}
+@media(max-width:1160px){
+  .review-toolbar .review-tools{gap:8px}
+  .review-toolbar .memo-modes button{padding-inline:8px}
+  .dd-workflow .review-toolbar h2{font-size:22px;gap:10px}
+  .review-toolbar h2 i{font-size:39px}
+}
+@media(max-width:980px){
+  .main .workspace .dd-workflow{display:flex;flex-direction:column;align-items:stretch}
+  .dd-workflow>.review-rail{padding:0;border:0;margin-bottom:18px}
+  .review-rail .rail-inset{position:static;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:0 18px}
+  .dd-workflow .readiness-title{justify-content:start;min-height:30px;font-size:14px;gap:8px}
+  .readiness-title .readiness-total,.readiness-title .readiness-total em{font:500 14px/1.4 var(--font-sans);color:var(--pd-blue)}
+  .review-rail .readiness-meter{grid-column:1/-1;grid-row:2;margin:7px 0 0}
+  .review-rail .rail-state{grid-column:2;grid-row:1;justify-self:end;margin:0;font-size:12px}
+  .review-rail #readiness-list{grid-column:1/-1;margin-top:8px}
+  .review-byline{margin:15px 0 8px}
+}
+@media(max-height:720px){.review-rail .rail-inset{position:static}}
+@media(max-width:760px){
+  .review-sheet .dd-requests td:nth-child(n){width:auto}
+  .review-sheet .dd-requests tr{grid-template-columns:32px minmax(0,1fr) min(37%,128px)}
+  .dd-workflow .review-toolbar{min-height:50px;padding-bottom:10px;gap:9px}
+  .review-toolbar h2 i{font-size:34px}
+  .dd-workflow .review-toolbar h2{font-size:20px;gap:8px}
+  .dd-workflow .review-toolbar nav{gap:11px}
+  .review-toolbar nav button{gap:3px;font-size:12px}
+  .review-sheet .memo-blockers li,.review-sheet .memo-basis li{grid-template-columns:1fr;gap:4px}
+  .review-sheet .memo-finding{padding-block:18px}
+  .review-sheet .memo-finding p{font-size:14px}
+  .main .workspace .dd-workflow .review-sheet .panel{padding:18px 0!important}
+  .review-sheet .risk-entry>input:first-child{flex-basis:100%!important}
+  .review-sheet .risk-entry>input{flex:1}
+  .review-sheet .risk-entry>select{padding-inline:6px}
+  .main .workspace .review-sheet :is(.btn-secondary,.btn-primary){white-space:normal;max-width:100%}
+  .review-sheet .review-extra .panel{max-width:100%}
+  .review-subject .quote-grid{display:flex;flex-direction:column;gap:14px}
+  .review-subject .quote-value{font-size:23px}
+  .review-subject .quote-fragment{font-size:13px}
+  .dd-workflow .review-toolbar .review-tools{flex:1 0 100%;justify-content:space-between}
+  .review-toolbar .memo-modes button{font-size:12px}
+  .review-sheet .memo-export{padding-inline:10px;gap:5px}
+  .review-sheet .memo-modes span{display:none}
+}
+@media(max-width:380px){
+  .review-rail .rail-inset{gap:0 5px}
+  .review-rail .rail-state{font-size:11px}
+  .dd-workflow .readiness-title{font-size:12px;gap:4px}
+  .review-toolbar nav svg{display:none}
+  .review-toolbar .memo-modes button{padding-inline:6px}
+  .review-sheet .dd-requests tr{grid-template-columns:32px minmax(0,1fr)}
+  .review-sheet .dd-requests tr td:nth-child(n+3){grid-column:1/-1}
+}
+
+/* A single clipped chapter number moves between the two persistent sheets. */
+.dd-workflow{--folio-size:45px;--folio-gutter:66px}
+.dd-workflow>.sheet-folio{
+  grid-area:1 / 1;align-self:start;justify-self:start;pointer-events:none;user-select:none;
+  display:flex;align-items:baseline;font:italic var(--folio-size)/1.12 var(--sheet-title);color:var(--pd-blue);z-index:1;letter-spacing:-.08em;
+}
+.folio-mask{display:block;height:1.12em;overflow:hidden;padding:0 .14em 0 .08em;margin-left:-.08em}
+.folio-reel,.folio-reel>span{display:block}
+.folio-reel>span{height:1.12em}
+.dd-workflow[data-view=ic] .folio-reel{transform:translateY(-50%)}
+.main .workspace .dd-workflow .review-toolbar h2{padding-left:var(--folio-gutter)}
+.review-toolbar .memo-modes button span{margin:0}
+.review-toolbar .review-tools .mode-short{display:none}
+.review-sheet .review-extra>.panel>h4:first-child{display:none}
+@media(prefers-reduced-motion:no-preference){
+  .folio-reel{transition:transform .29s cubic-bezier(.2,.73,.22,1)}
+}
+@media(max-width:1160px){
+ .dd-workflow{--folio-size:39px;--folio-gutter:59px}
+ .dd-workflow>.sheet-folio{margin-top:4px}
+}
+@media(max-width:980px){
+  .main .workspace .dd-workflow{display:grid;grid-template-columns:minmax(0,1fr)}
+  .dd-workflow>.review-rail{grid-area:1/1}
+  .dd-workflow>.review-sheet,.dd-workflow>.sheet-folio{grid-area:2/1}
+}
+@media(max-width:760px){
+ .dd-workflow{--folio-size:33px;--folio-gutter:50px}
+ .dd-workflow>.sheet-folio{margin-top:0}
+ .dd-workflow .review-toolbar .review-tools{flex:0 1 auto;gap:8px}
+ .review-toolbar .review-tools .mode-long{display:none}
+ .review-toolbar .review-tools .mode-short{display:inline}
+ .review-toolbar .review-tools .memo-export{width:34px;min-height:34px;padding:6px;justify-content:center}
+ .review-toolbar .memo-modes button{min-height:28px;padding-inline:9px}
+ .dd-workflow .review-toolbar .review-tools{flex-wrap:nowrap}
+ .review-sheet .review-toolbar nav{gap:9px}
+ :lang(en) .review-sheet .review-toolbar nav svg{display:none}
+}
+@media(max-width:420px){
+ .dd-workflow .review-toolbar h2{font-size:18px}
+ .dd-workflow .review-toolbar nav button svg{display:none}
+}
+@media(max-width:359px){
+ .dd-workflow .review-toolbar .review-tools{gap:4px}
+ .review-toolbar .memo-modes button{padding-inline:5px}
+ .dd-workflow{--folio-size:28px;--folio-gutter:41px}
+ .dd-workflow>.sheet-folio{margin-top:3px}
+}
+
+.request-tracks .track-choice{border:0;border-radius:3px;background:transparent;color:var(--pd-dim);min-height:32px;font:500 13px/1.5 var(--font-sans);padding:5px 8px;cursor:pointer}
+.request-tracks .track-choice:hover{color:var(--pd-blue);background:#f5f8ff}
+.request-tracks .track-choice[aria-pressed=true]{background:var(--pd-soft);color:var(--pd-blue);font-weight:600}
+@media(max-width:760px){
+ .request-tracks .track-choice{padding:5px 6px;font-size:12px}
+ .request-tracks span{margin-left:0!important}
+}

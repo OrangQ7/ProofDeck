@@ -1,0 +1,52 @@
+/* The ledger shares the same reading order in both scopes. */
+.shell .ink-ledger.memory-page {color:#192331;min-width:0}
+.shell .ink-ledger .ledger-nav {display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:0 18px;border-bottom:1px solid #dce2eb}
+.shell .ink-ledger .ledger-nav .ws-tabs,.shell .ink-ledger .ledger-nav .toolbar,.shell .ink-ledger .ledger-nav .filter-tabs {display:flex;align-items:center;flex-wrap:wrap;min-width:0;padding:0;margin:0;gap:0 18px;border:0;background:transparent}
+.shell .ink-ledger .ledger-nav .ws-tab {margin:0;padding:12px 0;font-size:15px}
+.ink-ledger .ws-tab span {font-size:13px;font-variant-numeric:tabular-nums;margin-left:3px}
+.shell .ink-ledger .ledger-nav .filter-tab {border:0;padding:9px 0;font-weight:400;font-size:13px;background:transparent;color:#586579}
+.shell .ink-ledger .ledger-nav .filter-tab.is-active,.shell .ink-ledger .ledger-nav .filter-tab:hover {color:#174bd6}
+.ink-ledger .filter-tab.is-active::after{display:none}
+.shell .ink-ledger .ledger-nav .filter-count {background:transparent;color:inherit;padding:0;font-size:12px}
+.shell .ink-ledger .mem-list {gap:0;margin:0}
+.shell .ink-ledger .mem-card {display:grid;align-items:start;grid-template-columns:minmax(0,1fr) minmax(0,1.9fr) auto;gap:24px;padding:17px 2px;border:0;border-bottom:1px solid #e2e7ef;box-shadow:none;border-radius:0;overflow-wrap:anywhere}
+.ink-ledger .mem-card:focus {outline:2px solid #174bd6;outline-offset:-2px}
+.ink-ledger .ledger-project h3 {font:600 15px/1.5 var(--font-sans);margin:0 0 3px;color:#192331}
+.ink-ledger .ledger-project span,.ink-ledger .ledger-project time,.ink-ledger .ledger-origin {display:block;color:#5c6676;font-size:12px;line-height:1.7;font-variant-numeric:tabular-nums}
+.ink-ledger .ledger-copy .mem-content {max-width:none;font-size:14px;color:#192331;font-variant-numeric:tabular-nums;margin:0 0 3px}
+.ink-ledger .ledger-origin,.ink-ledger .ledger-origin span {display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 14px}
+.ink-ledger .ledger-origin span {gap:4px}
+.ink-ledger .ledger-origin .ledger-invalid {color:#a93b2f}
+.ink-ledger .ledger-copy details{display:inline-block;vertical-align:top;font-size:12px;line-height:1.7;margin-left:14px;color:#174bd6}
+.ink-ledger .ledger-copy summary{cursor:pointer}
+.ink-ledger .ledger-copy details[open]{display:block;margin:5px 0 0}
+.ink-ledger .ledger-copy details div{background:#f5f7fb;color:#354458;padding:9px 12px;margin-top:5px;font:12px/1.6 var(--font-mono)}
+.ink-ledger .ledger-review {display:flex;align-items:center;gap:16px;justify-content:flex-end}
+.shell .ink-ledger .mem-actions button {background:transparent;border:none;box-shadow:none;min-height:32px;padding:3px 7px;color:#174bd6;font-size:13px}
+.shell .ink-ledger .mem-actions .btn-danger {color:#a93b2f}
+.shell .ink-ledger .mem-actions button:hover {background:#f3f6fc}
+.shell .ink-ledger .empty-state {text-align:left;padding:32px 0;display:block}
+.ink-ledger .empty-state button{margin-top:14px}
+@media(max-width:1200px){
+ .shell .ink-ledger .mem-card{gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) auto}
+ .ink-ledger .ledger-review {align-items:end;flex-direction:column;gap:6px}
+}
+@media(max-width:750px){
+ .shell .ink-ledger .ledger-nav .filter-tabs {gap:0 12px}
+ .shell .ink-ledger .ledger-nav .ws-tab {font-size:14px}
+ .shell .ink-ledger .mem-card{grid-template-columns:minmax(0,1fr);gap:8px}
+ .ink-ledger .ledger-review{flex-direction:row;align-items:center;justify-content:space-between}
+ .ink-ledger .ledger-project time{display:inline-block;margin-left:12px}
+ .ink-ledger .ledger-project time:first-of-type:last-child:nth-child(2){margin-left:0}
+}
+@media(prefers-reduced-motion:no-preference){
+ .ink-ledger .mem-list{animation:ledger-read .16s ease-out}
+ @keyframes ledger-read {from{opacity:.66;transform:translateY(2px)}}
+}
+
+@supports (grid-template-columns:subgrid) {
+  @media(min-width:751px) {
+    .shell .ink-ledger .mem-list:has(.mem-card) {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.9fr) auto;column-gap:clamp(14px,1.7vw,24px)}
+    .shell .ink-ledger .mem-list .mem-card {grid-template-columns:subgrid;grid-column:1/-1;column-gap:inherit}
+  }
+}

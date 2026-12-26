@@ -1,0 +1,123 @@
+.studio .main .workspace .lens-forensics {
+  --fx-ink:var(--pd-ink,#141f34);
+  --fx-blue:var(--pd-blue,#204fde);
+  --fx-gray:var(--pd-dim,#59667a);
+  --fx-line:var(--pd-rule,#dce2eb);
+  font-variant-numeric:tabular-nums;
+  color:var(--fx-ink);
+  overflow-wrap:anywhere;
+  container-name:forensic;
+  container-type:inline-size
+}
+.lens-forensics .fx-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.studio .main .lens-forensics .fx-actions button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;font-size:13px;padding:7px 13px}
+.studio .main .lens-forensics :is(.fx-topics,.fx-status,.fx-analysis) button{appearance:none;background:none;border:0;cursor:pointer;color:var(--fx-blue);display:flex;align-items:center;gap:5px;font-size:13px;line-height:1.45;text-align:left;font-weight:500;box-shadow:none;border-radius:0;padding:0;min-width:0}
+.studio .main .lens-forensics :is(button,summary,input,select):focus-visible{outline:2px solid var(--fx-blue);outline-offset:3px}
+.lens-forensics .fx-topics{display:flex;gap:6px 26px;border-bottom:1px solid var(--fx-line);flex-wrap:wrap}
+.studio .main .lens-forensics .fx-topics button{color:var(--fx-gray);position:relative;padding:16px 0;font-size:14px}
+.studio .main .lens-forensics .fx-topics button:is([aria-pressed=true],:hover){color:var(--fx-blue)}
+.studio .main .lens-forensics .fx-topics button[aria-pressed=true]{box-shadow:inset 0 -2px var(--fx-blue)}
+.lens-forensics .fx-topics small{color:#964c1f;font-weight:600}
+.lens-forensics .fx-status{display:flex;align-items:center;justify-content:space-between;gap:4px 16px;flex-wrap:wrap;color:var(--fx-gray);font-size:13px;padding:12px 0 0;line-height:1.65}
+.lens-forensics .fx-status span:first-child:before{content:"";display:inline-block;vertical-align:2px;width:6px;height:6px;border-radius:50%;background:#258772;margin-right:8px}
+.lens-forensics .fx-status span[data-attention=true]:before{background:#d88539}
+.studio .main .lens-forensics .fx-status .fx-trial,.studio .main .lens-forensics .fx-links button{min-height:32px}
+.studio .main .lens-forensics :is(.fx-status,.fx-links) button:hover{text-decoration:underline;text-underline-offset:4px}
+.lens-forensics .fx-sheet{display:grid;grid-template-columns:minmax(0,1fr) minmax(325px,42%);gap:clamp(28px,4.1cqw,68px);align-items:start;margin-top:clamp(22px,3cqw,42px)}
+.lens-forensics .fx-analysis,.lens-forensics .fx-ledger{min-width:0;min-inline-size:0;max-width:100%;padding:0;border:none;margin:0}
+.studio .main .lens-forensics .fx-ledger{padding-left:clamp(20px,3cqw,44px);border-left:1px solid var(--fx-line)}
+.studio .main .lens-forensics .fx-sheet h3{margin:0 0 24px;font:650 clamp(26px,2.96cqw,42px)/1.32 var(--font-sans);letter-spacing:-.04em;text-wrap:balance;color:var(--fx-ink)}
+.studio .main .lens-forensics .fx-sheet h4{margin:0 0 12px;color:var(--fx-ink);font-size:16px;line-height:1.5;font-weight:600}
+.studio .main .lens-forensics .fx-sheet p{margin:6px 0 0;color:var(--fx-gray);font-size:14px;line-height:1.75}
+.studio .main .lens-forensics .fx-sheet .fx-ledger h4{margin-top:24px;padding-bottom:10px;margin-bottom:0;border-bottom:1px solid #a7b4c7}
+.studio .main .lens-forensics .fx-sheet .fx-ledger h4:first-child{margin-top:0}
+.lens-forensics .fx-crosscheck{display:grid;grid-template-columns:minmax(0,1fr) minmax(48px,19%) minmax(0,1fr);gap:5%;align-items:center;margin:36px 0 24px}
+.lens-forensics .fx-crosscheck>div:last-child{text-align:right}
+.lens-forensics :is(.fx-crosscheck>div,.fx-measure)>span{color:var(--fx-gray);font-size:14px;display:block}
+.lens-forensics :is(.fx-crosscheck>div,.fx-measure)>strong{font:600 clamp(25px,3.6cqw,50px)/1.3 var(--proof-number);letter-spacing:-.04em;display:block;margin-top:6px;color:var(--fx-blue)}
+.lens-forensics .fx-crosscheck>div:last-child strong{color:var(--fx-ink)}
+.lens-forensics .fx-break{display:flex;align-items:center;gap:6px;color:#697f9e;margin-top:25px}
+.lens-forensics .fx-break i{flex:1;border-top:1px dashed currentColor}
+.lens-forensics .fx-break b{font-size:12px;font-weight:500}
+.lens-forensics .fx-source{margin:0 0 20px}
+.studio .main .lens-forensics .fx-source p{font-size:15px;color:#304361}
+.lens-forensics .fx-source>b{font-size:14px}
+.lens-forensics .fx-links{display:flex;gap:2px 22px;flex-wrap:wrap;margin-top:8px}
+.lens-forensics .fx-method{border-top:1px solid var(--fx-line);padding-top:20px;margin-top:24px}
+.studio .main .lens-forensics .fx-method h4{font-size:14px;margin:0}
+.lens-forensics .fx-measure{margin:26px 0 14px}
+.lens-forensics .fx-field,.lens-forensics .fx-band-label{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.38fr);align-items:center;gap:8px;min-height:51px;border-bottom:1px solid var(--fx-line);font-size:14px;line-height:1.4;padding-block:5px;color:#394761}
+.lens-forensics .fx-band-label{display:flex;justify-content:space-between;flex-wrap:wrap}
+.lens-forensics .fx-band-label b{font-weight:500;color:var(--fx-ink)}
+.lens-forensics .fx-source small{color:var(--fx-gray);display:block;font-size:12px;margin-top:6px}
+.lens-forensics .fx-field>span+span{display:flex;gap:6px;align-items:center;min-width:0}
+.lens-forensics .fx-field small{font-size:11px;flex-shrink:0;color:var(--fx-gray);min-width:48px;text-align:right}
+.studio .main .lens-forensics .fx-ledger :is(input[type=number],select){appearance:auto;width:100%;min-width:0;box-shadow:none;border:1px solid transparent;border-radius:4px;background-color:#f5f7fb;color:var(--fx-ink);font-size:14px;font-weight:500;height:36px;padding:0 6px;line-height:1.2}
+.studio .main .lens-forensics .fx-ledger input[type=number]{text-align:right;padding-right:10px;appearance:textfield}
+.lens-forensics input[type=number]::-webkit-inner-spin-button{appearance:none}
+.studio .main .lens-forensics .fx-ledger select{font-size:13px;text-overflow:ellipsis}
+.studio .main .lens-forensics .fx-ledger :is(input[type=number],select):is(:hover,:focus){background-color:#fff;border-color:#aabdef}
+.lens-forensics .fx-check{display:flex;gap:8px;align-items:baseline;padding:10px 0;line-height:1.5;font-size:14px;cursor:pointer}
+.lens-forensics .fx-check input{flex:none;accent-color:var(--fx-blue);margin:0}
+.lens-forensics .fx-choices{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.lens-forensics summary{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;padding:14px 0;font-size:14px;color:var(--fx-blue)}
+.lens-forensics details[open]>summary svg{transform:rotate(180deg)}
+.lens-forensics .fx-warning{border-top:1px solid var(--fx-line);margin-top:16px}
+.lens-forensics .fx-warning summary,.lens-forensics .fx-error{color:#9e5122}
+.lens-forensics .fx-plot{margin:12px 0}
+.lens-forensics .fx-plot>div,.lens-forensics .fx-driver-label,.lens-forensics .fx-range{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:47px;border-bottom:1px solid var(--fx-line);font-size:14px;color:var(--fx-gray)}
+.lens-forensics .fx-plot dt{flex:0 0 32%}
+.lens-forensics .fx-plot dd{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin:0;flex:1;min-width:0}
+.lens-forensics .fx-plot strong{color:var(--fx-ink);font-weight:600;min-width:6em;text-align:right}
+.lens-forensics :is(.fx-rule,.fx-interval){position:relative;height:8px;display:block;flex:1;background:#f0f4fb}
+.lens-forensics :is(.fx-rule,.fx-interval) i{position:absolute;inset-block:0;background:var(--fx-blue)}
+.lens-forensics .fx-rule i[data-negative=true]{background:#8191ae}
+.lens-forensics :is(.fx-rule,.fx-interval) b{position:absolute;inset-block:-3px;border-left:1px solid #36425c}
+.studio .main .lens-forensics .fx-drivers button{display:grid;width:100%;grid-template-columns:minmax(0,38%) minmax(0,1fr) auto;gap:12px;min-height:52px;border-bottom:1px solid var(--fx-line);color:var(--fx-gray);align-items:center}
+.studio .main .lens-forensics .fx-drivers button:is([aria-pressed=true],:hover){color:var(--fx-blue)}
+.lens-forensics .fx-drivers button:not([aria-pressed=true]) i{background:#9baeda}
+.lens-forensics .fx-drivers button strong{min-width:6em;text-align:right}
+.lens-forensics .fx-range{color:var(--fx-ink);flex-wrap:wrap;gap:4px 12px;padding:12px 0}
+.lens-forensics .fx-range b{color:var(--fx-blue)}
+@container forensic (max-width:850px){
+ .lens-forensics .fx-topics{gap:0 17px}
+ .studio .main .lens-forensics .fx-topics button{padding:10px 0;font-size:13px}
+ .lens-forensics .fx-sheet{grid-template-columns:minmax(0,1fr) minmax(305px,.92fr);gap:20px}
+}
+@container forensic (max-width:700px){
+ .lens-forensics .fx-sheet{grid-template-columns:minmax(0,1fr);gap:24px;margin-top:16px}
+ .studio .main .lens-forensics .fx-ledger{border-left:0;padding:0}
+ .lens-forensics .fx-topics{gap:0 16px}
+ .studio .main .lens-forensics .fx-sheet h3{font-size:23px;margin-bottom:14px}
+ .lens-forensics .fx-crosscheck{margin:18px 0 14px;gap:3%}
+ .lens-forensics .fx-crosscheck>div span{font-size:12px}
+ .lens-forensics .fx-method{margin-top:16px;padding-top:14px}
+ .studio .main .lens-forensics .fx-actions{gap:6px}
+ .studio .main .lens-forensics .fx-actions button{font-size:12px;padding:6px 9px;gap:5px}
+ .studio .main .lens-forensics .fx-actions button span{display:none}
+ .studio .main .lens-forensics .fx-sheet p{font-size:13px}
+ .lens-forensics .fx-status{font-size:12px}
+}
+@container forensic (max-width:440px){
+ .lens-forensics .fx-topics{gap:0 14px}
+ .studio .main .lens-forensics .fx-topics button{font-size:12px;padding:9px 0}
+ .studio .main .lens-forensics .fx-ledger .fx-field,.lens-forensics .fx-check{font-size:13px}
+ .lens-forensics .fx-crosscheck{grid-template-columns:minmax(0,1fr) 48px minmax(0,1fr)}
+ .lens-forensics .fx-crosscheck>div strong{font-size:clamp(19px,6.7cqw,25px)}
+ .lens-forensics .fx-crosscheck>div span{font-size:11px}
+ .lens-forensics .fx-crosscheck .fx-break{gap:2px}
+ .lens-forensics .fx-crosscheck .fx-break b{font-size:10px}
+ .studio .main .lens-forensics .fx-sheet h3{font-size:21px}
+ .studio .main .lens-forensics .fx-actions button.btn-primary svg{display:none}
+ .studio .main .lens-forensics .fx-topics{padding:6px 0}
+ .lens-forensics .fx-plot>div{font-size:13px;gap:8px;flex-wrap:wrap}
+ .lens-forensics .fx-plot dd{gap:7px;flex-basis:58%}
+ .lens-forensics .fx-plot strong{min-width:5em}
+ .studio .main .lens-forensics .fx-drivers button{grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:9px 0}
+ .lens-forensics .fx-drivers button .fx-interval{grid-area:2/1/3/3}
+}
+@media(prefers-reduced-motion:no-preference){
+ .lens-forensics .fx-ledger{animation:fx-in .21s ease-out}
+ .lens-forensics .fx-rule i,.lens-forensics .fx-interval i{transition:width .24s ease,left .24s ease}
+ @keyframes fx-in{from{opacity:.68;translate:0 3px}to{opacity:1;translate:0 0}}
+}

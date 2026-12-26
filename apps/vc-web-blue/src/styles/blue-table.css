@@ -1,0 +1,202 @@
+/* Keep the same columns at every viewport. The existing wrapper handles scrolling. */
+.pipeline-table.blue-table {
+  --table-blue: #1d53d5;
+  --table-rule: #e3e8ef;
+  --table-muted: #5a6980;
+  display: table;
+  table-layout: fixed;
+  min-width: 1000px;
+  background: #fff;
+  color: #18263b;
+  font: 14px/1.5 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.blue-table thead th:first-child { width: 44px; }
+.blue-table thead th:nth-child(3) { width: 116px; }
+.blue-table thead th:nth-child(4) { width: 100px; }
+.blue-table thead th:nth-child(5) { width: 112px; }
+.blue-table thead th:nth-child(6) { width: 98px; }
+.blue-table thead th:nth-child(7) { width: 168px; }
+.blue-table thead th:nth-child(8) { width: 126px; }
+.blue-table:lang(en) { min-width: 1070px; }
+.blue-table:lang(en) th:nth-child(7) { width: 190px; }
+.blue-table:lang(en) th:nth-child(8) { width: 174px; }
+
+.blue-table.pipeline-table thead { display: table-header-group; }
+.blue-table.pipeline-table tbody { display: table-row-group; }
+.blue-table.pipeline-table tr,
+.blue-table.pipeline-table .triage-row {
+  display: table-row;
+  border: 0;
+  animation: none;
+  transition: background-color 120ms ease;
+}
+
+.blue-table.pipeline-table thead th,
+.blue-table.pipeline-table .triage-row td {
+  display: table-cell;
+  padding: 13px 10px;
+  border-bottom: 1px solid var(--table-rule);
+  text-align: left;
+  font-size: 14px;
+}
+
+.blue-table.pipeline-table thead th {
+  position: sticky;
+  top: 0;
+  padding-block: 6px;
+  background: #f7f9fc;
+  color: #43536a;
+  font-weight: 600;
+}
+
+.blue-table.pipeline-table .triage-row:last-child td { border-bottom: 0; }
+.blue-table.pipeline-table td[data-label]::before { content: none; }
+.blue-table.pipeline-table tr :is(th, td):nth-child(-n+6):not(:nth-child(2)) {
+  text-align: center;
+}
+
+.blue-table .th-sort {
+  min-height: 34px;
+  gap: 5px;
+  vertical-align: middle;
+}
+.blue-table .th-sort:not(.is-active) svg { color: #79879c; }
+.blue-table .th-sort:is(.is-active, :hover) { color: var(--table-blue); }
+
+.blue-table.pipeline-table tbody tr:hover { background: #f7faff; }
+.blue-table.pipeline-table tbody tr.is-checked { background: #eff5ff; }
+.blue-table .triage-row:hover td:first-child { box-shadow: none; }
+.blue-table.pipeline-table td:first-child input {
+  width: 16px;
+  height: 16px;
+  margin: 0 0 0 6px;
+  accent-color: var(--table-blue);
+}
+.blue-table input:enabled { cursor: pointer; }
+.blue-table :is(tr, button, input):focus-visible {
+  outline: 2px solid var(--table-blue);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.blue-table tr:focus-visible { outline-offset: -2px; }
+
+.blue-table.pipeline-table .company-avatar {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  margin: 0;
+  border-radius: 5px;
+  background: #edf3ff;
+  color: var(--table-blue);
+  font: 600 15px/1 var(--font-sans);
+}
+.blue-table .company-cell > div { min-width: 0; }
+.blue-table .company-name {
+  color: #101f36;
+  font-size: 15px;
+  font-weight: 600;
+}
+.blue-table .company-sub {
+  margin-top: 3px;
+  color: var(--table-muted);
+  font-size: 12px;
+}
+
+.blue-table .rank-cell { justify-content: center; gap: 9px; }
+.blue-table.pipeline-table .rank-num {
+  width: 4ch;
+  text-align: right;
+  color: #152b4a;
+  font-size: 15px;
+}
+.blue-table.pipeline-table .rank-num:only-child { margin-right: 53px; }
+.blue-table.pipeline-table .rank-bar-track {
+  display: block;
+  width: 44px;
+  height: 4px;
+  border-radius: 1px;
+  background: #e5ebf5;
+}
+.blue-table.pipeline-table .rank-bar-fill {
+  background: var(--table-blue);
+  border-radius: 1px;
+  animation: none;
+}
+.blue-table .coverage-value {
+  display: inline-block;
+  width: 4.75ch;
+  text-align: right;
+}
+
+.blue-table.pipeline-table .pill {
+  padding: 0;
+  background: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--table-muted);
+}
+.blue-table .pipeline-company .pill-neutral {
+  font-size: 12px;
+  padding-inline: 5px;
+  border: 1px solid var(--table-rule);
+  border-radius: 3px;
+}
+.blue-table.pipeline-table td:nth-child(4) .pill {
+  color: #18263b;
+  font-weight: 600;
+}
+.blue-table.pipeline-table .pill-proceed { color: #11714e; }
+.blue-table.pipeline-table .pill-watch { color: #915809; }
+.blue-table.pipeline-table .pill-reject,
+.blue-table.pipeline-table .rank-num.is-neg { color: #af3135; }
+.blue-table td:last-child .pill { font-weight: 600; }
+.blue-table .review-link {
+  min-height: 32px;
+  color: var(--table-blue);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Narrow screens keep the sort controls above the records and all fields readable. */
+@media(max-width:760px){
+ .pd-deal-grid .pipeline-table.blue-table{display:block;width:100%;min-width:0}
+ .pd-deal-grid .blue-table.pipeline-table :is(thead,tbody){display:block;min-width:0}
+ .pd-deal-grid .blue-table.pipeline-table thead tr{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:5px 12px;background:#f7f9fc;border-bottom:1px solid var(--pd-rule);overflow-x:auto}
+ .pd-deal-grid .blue-table.pipeline-table thead th{display:block;border:0;width:auto;position:static;padding:0;white-space:nowrap}
+ .pd-deal-grid .blue-table.pipeline-table thead th:not(:has(button)){display:none}
+ .pd-deal-grid .blue-table.pipeline-table thead th button{font-size:12px;gap:2px;padding:4px 1px;white-space:nowrap}
+ .pd-deal-grid .blue-table.pipeline-table .triage-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:auto auto auto;row-gap:10px;padding:14px;border-bottom:1px solid var(--table-rule);position:relative}
+ .pd-deal-grid .blue-table.pipeline-table .triage-row:last-child{border-bottom:0}
+ .pd-deal-grid .blue-table.pipeline-table .triage-row td{display:block;min-width:0;padding:0;border:none;text-align:left;font-size:14px;align-self:center}
+ .pd-deal-grid .blue-table.pipeline-table .triage-row td:first-child{position:absolute;right:8px;top:10px;padding:10px}
+ .pd-deal-grid .blue-table.pipeline-table .triage-row td:first-child input{margin:0;display:block;width:18px;height:18px}
+ .pd-deal-grid .blue-table.pipeline-table .triage-row td:nth-child(2){grid-column:1/-1;padding-right:32px}
+ .pd-deal-grid .blue-table.pipeline-table .triage-row td:nth-child(n+3):nth-child(-n+6)::before{display:block;content:attr(data-label);font:400 12px/1.4 var(--font-sans);margin:0 0 3px;color:#607391}
+ .pd-deal-grid .blue-table.pipeline-table .triage-row td:nth-child(7){grid-column:1/4}
+ .pd-deal-grid .blue-table.pipeline-table .triage-row td:nth-child(8){grid-column:4;white-space:normal;overflow-wrap:anywhere}
+ .pd-deal-grid .blue-table.pipeline-table .triage-row td:nth-child(8) .pill{white-space:normal;font-size:13px;line-height:1.4}
+ .pd-deal-grid .blue-table .company-name,.pd-deal-grid .blue-table .company-sub{white-space:normal;overflow-wrap:anywhere}
+ .pd-deal-grid .blue-table .rank-cell{display:block;text-align:left}
+ .pd-deal-grid .blue-table .rank-cell .rank-num,.pd-deal-grid .blue-table .coverage-value{width:auto;text-align:left;font-size:14px}
+ .pd-deal-grid .blue-table .rank-bar-track{display:none}
+ .pd-deal-grid .blue-table .review-link{font-size:13px;white-space:normal;padding:0;line-height:1.45;min-height:26px}
+ .pd-deal-grid .blue-table td:nth-child(7):has(.muted-copy){visibility:hidden}
+ .pd-deal-grid .blue-table .pill{white-space:normal;font-size:13px}
+ .pd-deal-grid .blue-table .triage-row td:nth-child(3){grid-column:1}
+ .pd-deal-grid .blue-table .company-cell{display:flex;align-items:center;gap:10px}
+}
+
+.pd-deal-grid .pipeline-table.blue-table .pill.pill-priority{color:#194cc4}
+@media(max-width:760px){
+  .pd-deal-grid .blue-table.pipeline-table tr.triage-row td[data-label]:nth-child(n+3){text-align:left}
+  .pd-deal-grid .blue-table.pipeline-table tr.triage-row td:nth-child(8){grid-column:3/5;grid-row:3;text-align:right}
+  .pd-deal-grid .blue-table.pipeline-table tr.triage-row td:nth-child(7){grid-column:1/3;grid-row:3}
+  .pd-deal-grid .blue-table.pipeline-table tr.triage-row td:nth-child(8) .pill{justify-content:flex-end}
+  .pd-deal-grid .blue-table.pipeline-table tr.triage-row td:first-child{align-self:start}
+}
+
+.pd-deal-grid .blue-table .rank-cell .rank-num{width:auto;min-width:4ch}

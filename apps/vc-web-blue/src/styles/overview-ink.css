@@ -1,0 +1,102 @@
+/* The overview shares one ink scale. Sector controls and labels stay on the axes. */
+.pipeline .pd-overview .ink-summary, .pipeline .pd-overview .ink-chart {
+  --ink-cobalt:#174bd6;
+  --ink-text:#192331;
+  --ink-soft:#596574;
+  --ink-line:#dce2eb;
+}
+.pipeline .pd-overview .ink-summary .pd-mix [data-slice=priority]{--slice:var(--ink-cobalt)}
+.pipeline .pd-overview .ink-summary .pd-mix [data-slice=watch]{--slice:#ba7513}
+.pipeline .pd-overview .ink-summary .pd-mix [data-slice=reject]{--slice:#ba493e}
+.pipeline .pd-overview .ink-summary .pd-mix [data-slice=unscreened]{--slice:#a9b3c3}
+.pipeline .pd-overview .ink-summary .pd-mix-bar {height:5px;gap:3px;margin-bottom:10px}
+.pipeline .pd-overview .ink-summary .pd-mix-labels b{font-size:15px;font-weight:550}
+.pipeline .pd-overview .ink-summary .pd-sum-num {color:var(--ink-cobalt)}
+.pipeline .pd-overview .ink-chart .viz-head h3,.pipeline .pd-overview .ink-summary .pd-sum-head h3{color:var(--ink-text);font-weight:600}
+.pipeline .pd-overview .ink-chart .pd-quadrant{position:relative;min-width:0;align-content:stretch}
+.pipeline .pd-overview .ink-chart .quadrant-svg{display:block;overflow:visible;touch-action:manipulation}
+.pipeline .pd-overview .ink-chart .quadrant-svg [data-point-for]:focus-visible circle:first-child{stroke:var(--ink-cobalt);stroke-width:1px}
+.pipeline .pd-overview .ink-chart .pd-sectors {min-width:0;gap:12px}
+.pipeline .pd-overview .ink-chart .pd-sector-list {gap:4px;min-width:0;justify-content:space-evenly}
+.pipeline .pd-overview .ink-chart .pd-sector {
+  color:var(--ink-text);margin:0;box-shadow:none;border:none;border-radius:0;
+  display:grid;grid-template-columns:22px minmax(0,1fr);grid-template-rows:auto auto;
+  align-items:baseline;gap:8px 9px;width:100%;text-align:left;cursor:pointer;padding:7px 0;
+  font-family:inherit;background:transparent;
+}
+.pipeline .pd-overview .ink-chart .pd-sector-label{margin:0;min-width:0;gap:7px;line-height:1.32}
+.pipeline .pd-overview .ink-chart .pd-sector-label strong{font:500 18px/1 var(--sheet-number,Georgia,serif);letter-spacing:-.02em;color:var(--ink-text);font-variant-numeric:tabular-nums}
+.pipeline .pd-overview .ink-chart .ink-rank {font:italic 15px/1 Georgia,serif;color:#79828f}
+.ink-chart .ink-track{display:block;grid-column:2;background:#ebeff4;height:3px}
+.ink-chart .ink-track>span{display:block;background:var(--ink-cobalt);height:100%;transform-origin:left}
+.pipeline .pd-overview .ink-chart [data-active=true] :is(.pd-sector-label span,.ink-rank,.pd-sector-label strong){color:var(--ink-cobalt)}
+.ink-chart [data-active=true] .ink-track>span{transform:scaleY(1.55)}
+.ink-chart [aria-pressed=true] .pd-sector-label span{text-decoration:underline;text-underline-offset:4px}
+.ink-chart .ink-detail{
+ position:absolute;z-index:4;max-width:100%;background:#fff;box-shadow:0 5px 16px #10203c16;
+ border:1px solid var(--ink-line);padding:9px 12px;pointer-events:none;font-size:12px;line-height:1.6;color:var(--ink-soft);
+}
+.ink-chart .ink-detail b{display:block;color:var(--ink-text);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ink-chart .ink-detail div {display:flex;align-items:baseline;gap:5px}
+.ink-chart .ink-detail div span{margin-left:auto}
+.ink-chart .ink-detail strong{font-weight:600;font-size:14px;color:var(--ink-cobalt)}
+.ink-chart .ink-detail small{display:block;font-size:11.5px}
+@media(min-width:1051px){
+  .pipeline .pd-overview .ink-summary .pd-sum-num{font-size:clamp(54px,4.7vw,68px);letter-spacing:-.05em}
+  .pipeline .pd-overview .ink-summary .pd-sum-pair dd{font-size:31px;font-weight:400;color:var(--ink-text)}
+  .pipeline .pd-overview .ink-summary .pd-sum-head>span{font-size:12px}
+}
+@media(max-width:760px){
+ .pipeline .pd-overview .ink-chart .pd-sector-list{gap:0}
+ .pipeline .pd-overview .ink-chart .pd-sector{padding:8px 0;gap:6px 8px}
+ .pipeline .pd-overview .ink-chart .pd-sector-label strong{font-size:16px}
+ .pipeline .pd-overview .ink-chart .viz-head{min-height:24px}
+ .pipeline .pd-overview .ink-summary .pd-mix-bar{height:4px;margin-bottom:7px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .ink-chart .ink-track>span{transition:transform .16s ease,width .22s ease-out}
+  .ink-chart .ink-detail{animation:read-in .1s ease-out}
+  .ink-summary .pd-mix-bar>div,.ink-chart [data-label-for]{transition:opacity .15s}
+  @keyframes read-in{from{opacity:.5}to{opacity:1}}
+}
+
+@media (pointer:coarse) {
+  .ink-chart [data-point-for] circle:first-child { r:11px }
+}
+.pipeline .pd-overview .ink-chart [role=dialog] button:focus-visible,
+.pipeline .pd-overview .ink-chart .pd-sector:focus-visible{
+  outline:2px solid var(--ink-cobalt);
+  outline-offset:2px;
+}
+
+/* Reserve room for both axes when the workstation rail is expanded. */
+@media (min-width:1051px) and (max-width:1290px) {
+  .studio[data-compact=false] .pipeline .pd-overview:has(.ink-summary) {
+    grid-template-columns:minmax(224px,26%) minmax(0,1fr);
+    --sheet-gap:clamp(15px,calc(5vw - 37px),26px);
+  }
+  .studio[data-compact=false] .pipeline .pd-overview .ink-chart {
+    grid-template-columns:minmax(0,1.53fr) minmax(0,1fr);
+  }
+  .pipeline .pd-overview .ink-summary .pd-mix-labels {column-gap:10px;grid-template-columns:1.15fr 1fr}
+  .pipeline .pd-overview .ink-summary:lang(en) .pd-mix-labels {column-gap:4px;grid-template-columns:minmax(119px,1.3fr) minmax(87px,1fr)}
+  .pipeline .pd-overview .ink-summary:lang(en) .pd-mix-labels button {font-size:12px;gap:4px;padding-inline:3px}
+  .pipeline .pd-overview .ink-summary:lang(en) .pd-sum-pair dt {font-size:12px}
+  .pipeline .pd-overview .ink-chart .pd-sectors {container-type:inline-size}
+  .pipeline .pd-overview .ink-chart .viz-head h3 {font-size:14px}
+  .pipeline .pd-overview .ink-chart .viz-legend {gap:8px}
+  @container (max-width:235px) {
+    .pipeline .pd-overview .ink-chart .pd-sector {grid-template-columns:minmax(0,1fr)}
+    .pipeline .pd-overview .ink-chart .ink-rank {display:none}
+    .pipeline .pd-overview .ink-chart .ink-track {grid-column:1}
+    .pipeline .pd-overview .ink-chart .pd-sector-label span {font-size:13px}
+    .pipeline .pd-overview .ink-chart .pd-sector-label {gap:5px}
+  }
+}
+
+@media (max-width:359px) {
+  .pipeline .pd-overview .ink-summary:lang(en) .pd-mix-labels {
+    grid-template-columns:1.24fr 1fr;
+    column-gap:12px;
+  }
+}

@@ -1,0 +1,270 @@
+/* Financial workpapers. Keep the scope local to the two model views, including lazy-loaded CSS. */
+[data-deal-workspace] .model-sheet {
+  --ink: #151c28;
+  --ink-primary: #151c28;
+  --ink-secondary: #425064;
+  --ink-muted: #586579;
+  --muted: #586579;
+  --ws-blue: #1251ce;
+  --ws-line: #dde2e9;
+  --border: #dde2e9;
+  --border-rule: #dde2e9;
+  --surface-2: #f6f8fb;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0 !important;
+  color: var(--ink);
+  background: white;
+  line-height: 1.55;
+  font-variant-numeric: lining-nums tabular-nums;
+  overflow-wrap: anywhere;
+}
+.model-sheet :is(div, fieldset, section, label) { min-width: 0; }
+.model-sheet > fieldset { gap: 0 !important; }
+[data-deal-workspace] .model-sheet .panel {
+  padding: 24px 0 !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--border) !important;
+  border-radius: 0 !important;
+  background: white !important;
+  box-shadow: none;
+  animation: none;
+}
+[data-deal-workspace] .model-sheet > .model-diagnostics { padding-top: 8px !important; }
+.model-sheet .panel h3 {
+  font-size: clamp(17px, 1.4vw, 20px) !important;
+  font-weight: 650;
+  line-height: 1.42;
+  letter-spacing: -.015em;
+}
+.model-sheet .panel h4 { font-size: 15px !important; font-weight: 650; line-height: 1.45; }
+.model-sheet .model-heading > div:last-child { flex-wrap: wrap; }
+.model-sheet .model-heading svg:not(button svg) { color: var(--ws-blue); flex: none; }
+.model-sheet :is(.btn-primary, .btn-secondary, .pill, .cite-chip) {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.model-sheet .cite-chip { text-align: left; }
+.model-sheet :is(button, a) > svg { flex: none; }
+.model-sheet .model-range {
+  margin-top: 9px !important;
+  color: var(--ink) !important;
+  font-size: 15px !important;
+  font-weight: 600;
+  letter-spacing: .005em;
+}
+.model-sheet .model-empty {
+  background: #f7f9fc !important;
+  border: 0 !important;
+  border-inline-start: 2px solid #a9b8cd !important;
+  border-radius: 0 !important;
+  text-align: left !important;
+  padding: 17px 20px !important;
+  margin-bottom: 0 !important;
+  font-size: 14px !important;
+}
+.model-sheet .model-empty > div:first-child { font-size: 14px !important; }
+.model-sheet .model-empty p.company-sub { margin: 4px 0 13px !important; max-width: 76ch !important; font-size: 13px !important; }
+
+/* One quiet status line above the source ledger. */
+[data-deal-workspace] .model-sheet .model-toolbar { padding: 2px 0 13px !important; }
+.model-sheet .model-toolbar .tabular { font-size: 14px; font-weight: 600 !important; }
+[data-deal-workspace] .model-sheet .model-toolbar .ws-tabs {
+  border: 0;
+  gap: 0;
+  padding: 3px;
+  background: #f1f4f8;
+  border-radius: 4px;
+}
+[data-deal-workspace] .model-sheet .model-toolbar .ws-tab {
+  margin: 0;
+  font-size: 13px !important;
+  line-height: 1.4;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  white-space: normal;
+  min-height: 34px;
+}
+[data-deal-workspace] .model-sheet .model-toolbar .ws-tab.is-active {
+  color: var(--ws-blue);
+  background: white;
+  border-color: var(--border);
+}
+.valuation-sheet > section:not(.model-toolbar) > div:has(> div > details) {
+  border-radius: 0 !important;
+  background: var(--surface-2) !important;
+  border: none !important;
+}
+.valuation-sheet > section a[download] { color: var(--ws-blue) !important; text-underline-offset: 3px; }
+.model-sheet .model-measures {
+  padding: 0 !important;
+  gap: 1px !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  border: solid var(--border) !important;
+  border-width: 1px 0 !important;
+  border-radius: 0 !important;
+  background: var(--border) !important;
+}
+.model-measures > div { padding: 15px 16px; background: white; }
+.model-measures > div > div { font-size: 12.5px !important; }
+.model-measures > div > div:nth-child(2):not(:last-child) {
+  margin: 4px 0;
+  font: 500 clamp(21px, 1.8vw, 27px)/1.25 Georgia, "Songti SC", SimSun, serif !important;
+  font-variant-numeric: lining-nums tabular-nums !important;
+}
+.model-measures > div:first-child > div:nth-child(2) { color: var(--ws-blue); }
+
+/* Dividers align the three diagnostics, the two sides of the waterfall and the four methods. */
+.model-sheet :is(.valuation-inputs, .model-structure, .model-checks) {
+  display: grid;
+  gap: 1px !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  background: var(--border);
+  animation: none;
+}
+.model-sheet .model-checks { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; border-top: 1px solid var(--border); }
+[data-deal-workspace] .model-sheet :is(.model-structure, .model-checks, .valuation-inputs) > div {
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 19px 22px !important;
+  background: white !important;
+}
+.model-sheet .model-checks > div > div:first-child { font-size: 15px !important; font-weight: 600 !important; }
+.model-sheet .model-checks > div > div:nth-child(n+2) { font-size: 13px !important; line-height: 1.65 !important; }
+.model-sheet .model-checks > div > div > div:has(.cite-chip) { border-radius: 2px !important; }
+.model-sheet .model-checks > div > div > div:has(.cite-chip) > div { font-size: 13px !important; }
+.model-sheet .model-basis { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 8px 0; }
+.model-sheet .model-basis > div { font-weight: 550; }
+.model-sheet .model-basis small { flex-basis: 100%; }
+.model-sheet .model-terms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  align-items: end;
+  gap: 12px 16px;
+}
+.model-sheet .model-terms > div { grid-column: 1 / -1; }
+.model-sheet .model-terms > div > div { margin: 7px 0; }
+.model-sheet .model-terms > button { justify-self: start; }
+.model-sheet .model-structure { border-top: 1px solid var(--border); }
+.model-sheet .model-rounds { flex-direction: column; gap: 0 !important; }
+.model-sheet .model-rounds > div {
+  background: white !important;
+  border: 0 !important;
+  border-top: 1px solid var(--border) !important;
+  border-radius: 0 !important;
+  font-size: 13px !important;
+  padding: 9px 0 !important;
+}
+.model-sheet .model-rounds strong { display: inline-block; min-width: 6em; }
+
+/* Numeric inputs use the same tabular figures and baseline as computed cells. */
+.model-sheet .field-label { gap: 6px; font-size: 13px; line-height: 1.4; color: var(--ink-secondary); }
+.model-sheet :is(input:not([type="checkbox"]):not([type="file"]), select) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 1px solid #cfd6df;
+  border-radius: 3px;
+  background-color: white;
+  color: var(--ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+.model-sheet input[type="number"] { text-align: right; }
+.model-sheet .field-label > :is(input, select):focus { border-color: var(--ws-blue); box-shadow: 0 0 0 2px #1251ce14; }
+.model-sheet .valuation-inputs .panel > div:has(> .field-label), .model-sheet .model-structure fieldset {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 15px !important;
+}
+.model-sheet .valuation-inputs .panel > div:has(> h4) { flex-wrap: wrap; gap: 6px; }
+.model-sheet :is(.model-chart, .model-scenarios, .model-cap, div:has(> table)) {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.model-sheet table { border-collapse: collapse; font-size: 13.5px !important; font-variant-numeric: lining-nums tabular-nums; }
+[data-deal-workspace] .model-sheet table :is(th, td) {
+  padding: 10px 11px !important;
+  border-bottom: 1px solid var(--border) !important;
+  line-height: 1.48;
+  text-align: left;
+  vertical-align: middle !important;
+}
+[data-deal-workspace] .model-sheet table th {
+  background: #f4f6f9;
+  font-size: 12.5px !important;
+  font-weight: 600;
+  color: var(--ink-secondary) !important;
+}
+[data-deal-workspace] .model-sheet .data-table :is(th, td):not(:first-child),
+[data-deal-workspace] .valuation-sheet div:has(> h4) > table:not(.data-table) :is(th, td):nth-child(n+3) {
+  text-align: right !important;
+}
+.model-sheet .data-table :is(td, th):not(:first-child) { white-space: nowrap; }
+.model-sheet .data-table td:last-child { color: var(--ink); font-weight: 600; }
+.model-sheet .model-fund-row td { color: var(--ws-blue); background: #eff5ff; }
+.model-sheet tr.model-fund-row td:last-child { color: var(--ws-blue); font-weight: 700; }
+.model-sheet .model-scenarios table { min-width: 434px; }
+.model-sheet .model-scenarios input { padding: 4px 6px !important; min-width: 62px !important; min-height: 32px !important; }
+.model-sheet .model-scenarios td:nth-child(3) input { width: 85px !important; }
+.valuation-sheet > section div:has(> table) > table { table-layout: fixed; }
+.valuation-sheet > section div:has(> table):not(:has(> h4)) > table { min-width: 880px !important; }
+.valuation-sheet > section div:has(> table):not(:has(> h4)) th:nth-child(1) { width: 14%; }
+.valuation-sheet > section div:has(> table):not(:has(> h4)) th:nth-child(2) { width: 25%; }
+.valuation-sheet > section div:has(> table):not(:has(> h4)) th:nth-child(4) { width: 27%; }
+.valuation-sheet table:not(.data-table) :is(td, th):last-child { background-color: #f1f6ff; }
+.valuation-sheet table:not(.data-table) td:last-child b { color: var(--ws-blue); }
+.valuation-sheet table .btn-secondary { min-height: 32px; }
+
+/* Preserve both the series mapping and readable axis labels at phone widths. */
+.model-sheet .model-chart { padding: 10px 0; }
+.model-sheet .model-chart > svg { min-width: 650px; max-width: 820px !important; margin-inline: auto; }
+.model-sheet .model-chart text { font-variant-numeric: tabular-nums; }
+.waterfall-sheet .payoff-investor { stroke: var(--ws-blue); }
+.waterfall-sheet .payoff-founder { stroke: #3b4757; stroke-dasharray: 6 3; }
+.waterfall-sheet .payoff-legend { transform: translate(66px, 4px); }
+@media (max-width: 1100px) {
+  .model-sheet .model-measures { grid-template-columns: repeat(3, minmax(0,1fr)) !important; }
+  .model-sheet .model-measures > div:last-child { grid-column: span 2; }
+  .model-sheet .valuation-inputs { grid-template-columns: minmax(0, 1fr) !important; }
+}
+@media (max-width: 940px) {
+  .model-sheet :is(.model-structure, .model-checks) { grid-template-columns: minmax(0, 1fr) !important; }
+  [data-deal-workspace] .model-sheet :is(.model-structure, .model-checks, .valuation-inputs) > div { padding: 16px 0 !important; }
+  .model-sheet .model-checks > div:last-child { padding-bottom: 0 !important; }
+}
+@media (max-width: 700px) {
+  .model-sheet .model-measures { grid-template-columns: repeat(2, minmax(0,1fr)) !important; }
+  .model-measures > div { padding: 12px 10px; }
+  [data-deal-workspace] .model-sheet .panel { padding-block: 18px !important; }
+  .model-sheet .model-toolbar .ws-tabs { width: 100%; }
+  .model-sheet .model-toolbar .ws-tab { flex: 1 1 0; min-width: 0; padding: 6px !important; }
+  .model-sheet .model-heading > div:last-child { gap: 7px !important; }
+  .model-sheet .model-empty { padding: 14px !important; }
+  .model-sheet .model-empty > button { min-height: 38px; }
+  .model-sheet .model-range { font-size: 14px !important; }
+  .model-sheet .model-cap .data-table { min-width: 298px; font-size: 13px !important; }
+  [data-deal-workspace] .model-sheet .data-table :is(th, td) { padding: 9px 5px !important; }
+  .model-sheet .model-cap .data-table :is(th, td):first-child { min-width: 82px; }
+  .valuation-sheet table:not(.data-table) :is(td, th):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background-color: white;
+    box-shadow: 1px 0 var(--border);
+  }
+  .model-sheet :is(input:not([type="checkbox"]):not([type="file"]), select) { min-height: 40px; font-size: 16px; }
+  .model-sheet .model-structure fieldset, .model-sheet .valuation-inputs .panel > div:has(> .field-label) { gap: 12px !important; }
+}
+@media (max-width: 480px) {
+  .model-sheet .model-structure fieldset, .model-sheet .valuation-inputs .panel > div:has(> .field-label) {
+    grid-template-columns: minmax(0,1fr) !important;
+  }
+  .model-sheet .model-terms > div > div { flex-wrap: wrap; }
+  .model-sheet .model-terms > div .field-label { flex-basis: 100% !important; }
+}

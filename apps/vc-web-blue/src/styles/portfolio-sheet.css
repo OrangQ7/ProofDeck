@@ -1,0 +1,87 @@
+/* Shared rows keep the model and its comparison aligned, even when the IRR note appears. */
+.fund-page.simulator{
+  --sim-ink:#192331;--sim-blue:#174bd6;--sim-muted:#56667b;--sim-rule:#dce3ed;
+  container:simulator / inline-size;color:var(--sim-ink);font-variant-numeric:tabular-nums
+}
+.simulator .page-head{align-items:center;gap:16px}
+.simulator .page-head>div:first-child{flex:1 1 340px}
+.simulator .sim-saved{font-size:13px;color:var(--sim-blue)}
+.sim-sheet{display:grid;grid-template-columns:minmax(0,41fr) minmax(0,59fr);gap:32px clamp(28px,3.3cqw,56px);margin-top:0}
+.sim-column{display:contents}
+.sim-section,.sim-results{min-width:0}
+.sim-curve{grid-column:1;grid-row:2}
+.sim-results{grid-column:2;grid-row:1}
+.sim-head{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 16px;padding:19px 0 15px;border-top:1px solid #c7d1de}
+.sim-head h2{font:600 17px/1.5 var(--font-sans);margin:0;letter-spacing:-.01em}
+.sim-strategy,.sim-head .company-sub,.sim-legend{font-size:13px;color:var(--sim-muted)}
+.simulator .sim-inputs{margin:0;padding:0;border:0;min-width:0;gap:16px 20px;font-size:13px;line-height:1.5}
+.sim-inputs label{display:grid;gap:6px;color:#394861}
+.sim-inputs label span{display:flex;justify-content:space-between;gap:4px;align-items:end}
+.sim-inputs b{font-weight:600;color:var(--sim-blue)}
+.sim-inputs input{margin:0;accent-color:var(--sim-blue);height:37px;font:500 15px/1.5 var(--font-sans);font-variant-numeric:tabular-nums;color:var(--sim-ink)}
+.sim-inputs input[type=number]{padding:6px 10px;border:1px solid #ccd6e3;border-radius:5px;background:#fff}
+.sim-inputs input[type=range]{cursor:pointer}
+.sim-inputs input:focus-visible{outline:2px solid var(--sim-blue);outline-offset:1px}
+.sim-alert{margin-top:18px;border-left:2px solid #ad7017;padding-left:15px}
+.sim-table{width:100%;border-collapse:collapse;font-size:14px;color:var(--sim-ink);line-height:1.5}
+.sim-table :is(th,td){padding:12px 7px;border-bottom:1px solid var(--sim-rule);text-align:right;font-weight:400}
+.sim-table thead th{font-size:13px;color:var(--sim-muted);padding-block:6px 10px;vertical-align:bottom;text-wrap:balance}
+.sim-table th:first-child{text-align:left;padding-left:0;width:30%}
+.sim-table :is(th,td):last-child{padding-right:0}
+.sim-table td{white-space:nowrap}
+.sim-table td span{display:none}
+.sim-table [data-current=true] :is(th,td){color:var(--sim-blue);font-weight:600}
+.sim-explainer{font-size:13px;color:var(--sim-muted);line-height:1.65;margin:12px 0 0}
+.sim-legend,.sim-legend span{display:flex;gap:18px;align-items:center}
+.sim-legend span{gap:7px}
+.sim-legend span:before{content:"";width:10px;height:10px;background:var(--sim-blue)}
+.sim-legend span+span:before{background:#acbff1}
+.sim-plot{position:relative;height:154px;display:flex;margin:30px 0 39px 42px;align-items:end;font-size:13px}
+.sim-gridline{position:absolute;left:0;width:100%;border-bottom:1px dashed #dce3ec}
+.sim-gridline span,.sim-axis{position:absolute;right:calc(100% + 8px);color:var(--sim-muted);transform:translateY(-50%)}
+.sim-pair{position:relative;flex:1;display:flex;align-items:end;justify-content:center;gap:2px;height:100%}
+.sim-pair>div{width:min(30%,19px);background:#4370da;border-radius:2px 2px 0 0}
+.sim-pair>div+div{background:#acbff1}
+.sim-pair b{position:relative;display:block;left:50%;transform:translateX(-50%);top:-20px;width:max-content;font-weight:500}
+.sim-pair>span,.sim-axis{position:absolute;top:calc(100% + 8px);color:var(--sim-muted);transform:none}
+.sim-pair[data-current=true]>div:first-child{background:var(--sim-blue)}
+.sim-pair[data-current=true] :is(b,span){font-weight:650;color:var(--sim-blue)}
+.sim-bars{display:grid;gap:18px;margin-top:12px;font-size:14px}
+.sim-bars>div{display:grid;grid-template-columns:86px minmax(0,1fr) 46px;align-items:center;gap:10px}
+.sim-bars>div>div{height:11px;background:#edf1f7}
+.sim-bars>div>div>div{background:var(--sim-blue)}
+@container simulator (max-width:990px){
+  .sim-sheet{grid-template-columns:minmax(0,1fr);gap:28px}
+  .sim-results,.sim-curve{grid-area:auto}
+  .sim-results{order:1}
+  .sim-curve{order:2}
+  .sim-survival{order:3}
+  .simulator .sim-inputs{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container simulator (min-width:760px) and (max-width:990px){
+  .simulator .sim-inputs{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .sim-sheet{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sim-column>.sim-section:first-child,.sim-results{grid-column:1/-1}
+}
+@container simulator (max-width:580px){
+  .simulator .sim-inputs{gap:14px 12px;font-size:13px}
+  .sim-inputs label span{flex-wrap:wrap}
+  .sim-inputs input{font-size:16px}
+  .simulator .page-head{align-items:start}
+  .sim-table,.sim-table tbody{display:block}
+  .sim-table thead{display:none}
+  .sim-table tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 7px;border-bottom:1px solid var(--sim-rule);padding:14px 0}
+  .sim-table tbody tr:first-child{padding-top:0}
+  .sim-table tr th:first-child{width:auto;grid-column:1/-1;font-weight:600}
+  .sim-table tr :is(th,td){border:none;text-align:left;padding:0}
+  .sim-table td:nth-child(5){grid-column:span 2}
+  .sim-table td span{display:block;font-size:12px;color:var(--sim-muted);font-weight:400;white-space:normal}
+  .sim-plot{margin-left:36px;font-size:12px}
+  .sim-pair b{left:50%;transform:translateX(-30%)}
+  .sim-bars{gap:14px}
+}
+@container simulator (max-width:345px){
+  .sim-plot{font-size:11px;margin-left:32px}
+  .sim-inputs label{font-size:12px}
+  .sim-inputs input[type=number]{padding-inline:5px}
+}

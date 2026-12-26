@@ -1,0 +1,137 @@
+/* Valuation workpaper: the funding scale and the range bars use independent axes. */
+.studio .workspace .lens-valuation [hidden]{display:none!important}
+.lens-valuation{--vl-line:var(--pd-rule,#dce2eb);--vl-blue:var(--pd-blue,#204fde);--vl-note:var(--pd-dim,#59667a);--vl-ink:var(--pd-ink,#141f34)}
+.lens-valuation :is(#vl-summary,#vl-inputs,#vl-sources){margin-top:clamp(22px,2.5vw,38px);container-type:inline-size;max-width:100%;font-variant-numeric:tabular-nums}
+.studio .main .lens-valuation :where(.vl-tabs button,.vl-task,.vl-inline,.vl-methods button,.vl-range-row){
+  display:flex;align-items:center;gap:6px;border:0;padding:0;background:none;text-align:left;color:var(--vl-ink);font:inherit;cursor:pointer;box-shadow:none;border-radius:0;min-width:0;
+}
+.lens-valuation .vl-tabs{display:flex;gap:24px;align-items:center}
+.studio .main .lens-valuation .vl-tabs button{font-size:14px;min-height:33px;color:var(--vl-note);position:relative;scroll-margin-top:120px}
+.studio .main .lens-valuation .vl-tabs button i{height:6px;width:6px;background:#c16e28;border-radius:50%;position:absolute;right:-8px;top:5px}
+.studio .main .lens-valuation .vl-tabs button:is(:hover,[aria-selected=true]),.studio .main .lens-valuation .vl-methods button:is(:hover,[aria-pressed=true]){color:var(--vl-blue);text-shadow:.25px 0 currentColor}
+.lens-valuation .vl-spread,.lens-valuation .vl-exit{display:grid;grid-template-columns:minmax(0,1.95fr) minmax(245px,1fr);gap:6cqi;align-items:start}
+.lens-valuation .vl-exit{margin-top:34px;border-block-start:1px solid var(--vl-line);padding-top:28px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.studio .main .lens-valuation .vl-spread h3,.studio .main .lens-valuation .vl-exit h3{font-size:18px;margin:0 0 10px;color:var(--vl-ink);letter-spacing:-.025em;font-weight:600}
+.lens-valuation .vl-amounts{display:flex;gap:16px;justify-content:space-between;margin:30px 0 26px}
+.lens-valuation .vl-amounts>div{display:flex;flex-direction:column;align-items:flex-start;min-width:0;gap:6px}
+.lens-valuation .vl-amounts>div:last-child{align-items:flex-end;text-align:right}
+.lens-valuation .vl-amounts span{color:var(--vl-note);font-size:13px}
+.lens-valuation .vl-amounts span:first-child{font-weight:500;font-size:15px;color:var(--vl-ink)}
+.lens-valuation .vl-amounts strong,.lens-valuation .vl-consensus strong{font:600 clamp(32px,4.25cqi,60px)/1.12 var(--proof-number);letter-spacing:-.045em}
+.lens-valuation .vl-amounts>div:first-child strong{color:var(--vl-blue)}
+.lens-valuation .vl-ruler{margin:0 0 24px}
+.lens-valuation .vl-scale,.lens-valuation .vl-ruler figcaption,.lens-valuation .vl-chart-title,.lens-valuation .vl-key{display:flex;align-items:center;justify-content:space-between;gap:9px;color:var(--vl-note);font:400 12px var(--font-sans)}
+.lens-valuation .vl-rail{position:relative;margin:8px 0 14px;height:56px;padding-top:12px;background:repeating-linear-gradient(90deg,#96a5c0 0 1px,transparent 1px 5%) 0 0/100% 7px no-repeat}
+.lens-valuation .vl-rail:before{content:"";position:absolute;inset:12px 0 0;background:#dce5fa}
+.lens-valuation .vl-rail i{display:block;position:relative;background:var(--vl-blue);height:100%}
+.lens-valuation .vl-rail i:after{position:absolute;right:-1px;content:"";width:2px;top:-12px;bottom:-5px;background:var(--vl-blue)}
+.lens-valuation .vl-ruler figcaption{font-size:13px;align-items:baseline;flex-wrap:wrap}
+.lens-valuation .vl-ruler figcaption b{font-size:16px;margin-left:5px;font-weight:600;color:var(--vl-ink)}
+.lens-valuation .vl-ruler figcaption span:first-child b{color:var(--vl-blue)}
+.lens-valuation .vl-copy,.lens-valuation .vl-notes{font-size:14px;line-height:1.7;color:var(--vl-note);margin:12px 0 10px}
+.lens-valuation .vl-notes{border-top:1px solid var(--vl-line);margin-top:24px;padding:15px 0}
+.lens-valuation .vl-notes summary{cursor:pointer}
+.studio .main .lens-valuation .vl-inline{color:var(--vl-blue);font-size:13px;display:inline-flex}
+.studio .main .lens-valuation .vl-inline:hover{text-decoration:underline;text-underline-offset:4px}
+.lens-valuation .vl-rail-notes{padding-left:3cqi;border-inline-start:1px solid var(--vl-line)}
+.studio .main .lens-valuation .vl-task{width:100%;padding:14px 0;justify-content:space-between;border-bottom:1px solid var(--vl-line);font-size:15px;font-weight:550;line-height:1.5}
+.lens-valuation .vl-task svg{color:#7485a5}
+.lens-valuation .vl-task small,.lens-valuation .vl-apply small{display:block;font-size:13px;font-weight:400;margin-top:4px;color:var(--vl-note)}
+.studio .main .lens-valuation :is(.vl-task:hover,.vl-task:hover svg,.vl-range-row:hover){color:var(--vl-blue)}
+.studio .main .lens-valuation .vl-preview{margin-top:20px;min-height:38px;font-size:14px;color:var(--vl-blue)}
+.lens-valuation .vl-preview+p{font-size:12px;color:var(--vl-note);line-height:1.65;margin:10px 0 0}
+.lens-valuation .vl-consensus{display:flex;gap:10px 20px;align-items:baseline;flex-wrap:wrap;margin:18px 0 22px;color:var(--vl-note);font-size:14px}
+.lens-valuation .vl-consensus strong{font-size:clamp(26px,3.3cqi,44px);color:var(--vl-blue)}
+.studio .main .lens-valuation .vl-range-row{display:grid;width:100%;grid-template-columns:minmax(138px,26%) 1fr minmax(80px,max-content);gap:16px;align-items:center;border-top:1px solid var(--vl-line);padding:12px 0;font-size:14px;line-height:1.56}
+.lens-valuation .vl-range-row small{display:block;color:var(--vl-note);font-size:12px}
+.lens-valuation .vl-range-row strong{text-align:right;font-weight:600}
+.lens-valuation .vl-range-row span svg{color:#8495b6;vertical-align:middle}
+.lens-valuation .vl-track{height:2px;background:var(--vl-line);position:relative}
+.lens-valuation .vl-track :is(i,b,em){display:block;position:absolute;top:50%;transform:translateY(-50%)}
+.lens-valuation .vl-track i{min-width:2px;background:#bfd1ff;border-inline:1.5px solid var(--vl-blue);height:12px}
+.lens-valuation .vl-range-row:hover .vl-track i{background:#8cacff}
+.lens-valuation .vl-track b{margin-left:-4px;width:8px;height:8px;background:var(--vl-blue);border-radius:50%}
+.lens-valuation .vl-track em{height:33px;border-left:1.5px dashed var(--vl-ink)}
+.lens-valuation .vl-key{justify-content:flex-end;margin-top:12px;gap:18px}
+.lens-valuation .vl-key span{display:flex;gap:7px;align-items:center}
+.lens-valuation .vl-key span:before{content:"";height:7px;width:7px;border-radius:50%;background:var(--vl-blue)}
+.lens-valuation .vl-key span+span:before{border-radius:0;width:0;background:none;border-left:1.5px dashed var(--vl-ink);height:12px}
+.lens-valuation .vl-exit dl{margin:0 0 15px}
+.lens-valuation .vl-exit dl>div{display:flex;gap:20px;justify-content:space-between;align-items:baseline;padding:11px 0;border-bottom:1px solid var(--vl-line);font-size:14px}
+.lens-valuation .vl-exit dd{font-size:16px;font-weight:550;text-align:right;margin:0}
+.studio .main .lens-valuation #vl-inputs{padding:0;margin:clamp(22px,2.5vw,38px) 0 0;border:0;display:grid;grid-template-columns:minmax(170px,22%) minmax(0,1fr);gap:24px 5%!important;min-width:0}
+.studio .main .lens-valuation .valuation-inputs{display:block;background:none}
+.studio .main .lens-valuation .vl-methods button{display:flex;justify-content:space-between;width:100%;padding:15px 0;border-bottom:1px solid var(--vl-line);font-size:14px}
+.lens-valuation .vl-methods button:first-child{padding-top:0}
+.lens-valuation .vl-methods button:not([aria-pressed=true]) svg{visibility:hidden}
+.studio .main .lens-valuation .vl-editor h4{font-size:18px!important;font-weight:600}
+.lens-valuation .vl-editor .field-label{min-width:0}
+.lens-valuation .vl-editor .field-label :is(input,select){width:100%;min-width:0;font-size:15px;min-height:38px}
+.lens-valuation .vl-editor .field-label>span{font-size:13px}
+.lens-valuation .vl-editor .field-label small{font-size:12px;line-height:1.65}
+.lens-valuation .vl-editor .field-label button{display:block}
+.lens-valuation .vl-warning{font-size:13px;color:#84511b;line-height:1.7;margin-top:6px}
+.lens-valuation .vl-apply,.lens-valuation .vl-save{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.lens-valuation .vl-apply{grid-column:1/-1;position:sticky;bottom:0;z-index:3;border-top:1px solid #b8c4d6;background:white;padding:16px 0;justify-content:space-between;font-size:14px}
+.lens-valuation .vl-apply strong{font-size:17px;margin-left:5px;color:var(--vl-blue)}
+@container(max-width:795px){
+  .lens-valuation .vl-spread,.lens-valuation .vl-exit{grid-template-columns:1fr;gap:24px}
+  .lens-valuation .vl-rail-notes{padding:22px 0 0;border-left:0;border-top:1px solid var(--vl-line)}
+  .lens-valuation .vl-amounts strong{font-size:clamp(24px,7.7cqi,36px)}
+  .lens-valuation .vl-amounts{margin:16px 0 18px}
+  .lens-valuation .vl-amounts span,.lens-valuation .vl-ruler figcaption{font-size:12px}
+  .lens-valuation .vl-rail{height:45px}
+  .lens-valuation .vl-ruler{margin-bottom:14px}
+  .lens-valuation .vl-apply{position:static}
+}
+@container(max-width:520px){
+  .studio .main .lens-valuation .vl-range-row{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .lens-valuation .vl-track{grid-area:2/1/3/3;margin:6px 0}
+  .lens-valuation .vl-track em{height:22px}
+  .lens-valuation .vl-editor>div:has(>.field-label){grid-template-columns:minmax(0,1fr)!important}
+  .lens-valuation .vl-editor>div:has(>h4){flex-wrap:wrap}
+  .lens-valuation .vl-amounts span:first-child{font-size:14px}
+  .lens-valuation .vl-ruler figcaption b{font-size:14px}
+  .lens-valuation .vl-chart-title{flex-wrap:wrap}
+  .lens-valuation .vl-copy{font-size:13px}
+}
+@media(max-width:960px){
+  .studio .main .lens-valuation #vl-inputs{grid-template-columns:minmax(0,1fr)}
+  .lens-valuation .vl-methods{display:grid;grid-template-columns:repeat(2,1fr);gap:0 20px}
+  .studio .main .lens-valuation .vl-methods button{padding:9px 0}
+  .lens-valuation .vl-apply{position:static}
+}
+@media(max-width:540px){
+  .lens-valuation .vl-tabs{justify-content:space-between;gap:12px;width:100%}
+  .studio .main .lens-valuation .vl-tabs button{font-size:13px}
+  .lens-valuation .vl-methods{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .lens-valuation .vl-methods svg{display:none}
+  .lens-valuation .vl-save{gap:5px}
+  .lens-valuation .vl-save button{padding-inline:8px;font-size:13px}
+}
+
+.lens-valuation .vl-draft-head,.lens-valuation .vl-reading>div{display:flex;align-items:baseline;gap:8px 17px;flex-wrap:wrap}
+.lens-valuation .vl-draft-head h3{font-size:18px;font-weight:600;margin:0}
+.lens-valuation .vl-draft-head span,.lens-valuation .vl-draft-tools p,.lens-valuation .vl-reading{font-size:14px;line-height:1.7;color:var(--vl-note)}
+.lens-valuation .vl-draft-tools{display:flex;gap:12px;align-items:start;flex-wrap:wrap;margin:18px 0}
+.lens-valuation .vl-draft-tools>div{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.lens-valuation .vl-draft-tools[data-started=false]{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.lens-valuation .vl-draft-tools[data-started=false]>div{border-block-start:1px solid var(--vl-line);padding-top:22px}
+.lens-valuation .vl-draft-tools p,.lens-valuation .vl-reading p{flex-basis:100%;margin:0}
+.lens-valuation .vl-draft-tools a{font-size:13px;color:var(--vl-blue);text-underline-offset:4px}
+.lens-valuation .vl-reading{margin:22px 0;padding-block:12px;border-block:1px solid var(--vl-line)}
+.lens-valuation .vl-reading strong{color:var(--vl-ink);font-size:15px}
+.lens-valuation .vl-reading summary{cursor:pointer;color:var(--vl-blue);font-size:13px}
+.lens-valuation .vl-reading ul{margin:7px 0 0;padding-left:18px;font-size:13px}
+.lens-valuation .vl-draft-grid{overflow-x:auto;padding-bottom:8px}
+.lens-valuation .vl-draft-grid table{table-layout:fixed}
+.lens-valuation .vl-draft-grid table :is(input,select){max-width:100%;min-width:0}
+.lens-valuation .vl-draft-grid th:first-child{width:13%}
+.lens-valuation .vl-draft-grid th:nth-child(2){width:24%}
+.lens-valuation .vl-draft-grid th:nth-child(4){width:28%}
+.lens-valuation .vl-draft-grid .cite-chip{display:inline-flex;min-width:0;white-space:normal;overflow-wrap:anywhere}
+@container(max-width:700px){
+  .lens-valuation .vl-draft-tools[data-started=false]{display:block}
+  .lens-valuation .vl-draft-tools[data-started=false]>div{padding-block:16px}
+  .lens-valuation .vl-draft-tools p{font-size:13px}
+}
