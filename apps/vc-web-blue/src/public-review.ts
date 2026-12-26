@@ -51,9 +51,11 @@ function refreshReview(routes: Routes, base: string, dd: DdWorkflowDto, ws: Comp
     });
     routes[base + "/dd-workflow/founder-request?locale=" + locale] = { text: founderRequestText(open, locale) };
   }
+  routes[base + "/dd-workflow/founder-request"] = routes[base + "/dd-workflow/founder-request?locale=zh"];
   for (const subject of dd.judgment ?? []) {
     const row = dd.requests.find(r => r.id === subject.latest?.drlItemId) ?? dd.requests.find(r => r.itemKey === subject.key);
-    subject.receivedEvidence = evidence.filter(e => e.materialId === row?.materialId).slice(0, 20).map(e => ({
+    const receivedId = row && DRL_STATUSES_NEEDING_MATERIAL.includes(row.status) ? row.materialId : null;
+    subject.receivedEvidence = evidence.filter(e => e.materialId === receivedId).slice(0, 20).map(e => ({
       evidenceId: e.id, materialTitle: e.materialTitle, location: e.locationType + ":" + e.locationValue,
       quote: e.quotedText.replace(/\s+/g, " ").slice(0, 300),
     }));
@@ -74,7 +76,7 @@ function refreshReview(routes: Routes, base: string, dd: DdWorkflowDto, ws: Comp
     id: c.id, metricKey: c.metricKey, periodLabel: c.periodLabel, summary: c.summary,
     values: c.members.filter(m => m.evidence.some(ref => evidence.some(e => e.id === ref.id))).map(rawConflictValue),
   }));
-  dd.riskGate = riskGate([...dd.risks.map(r => r.residualRating), ...dd.unregisteredConflicts.map(() => "critical" as const)]);
+  dd.riskGate = riskGate([...dd.risks.filter(r => !r.excludedFromGate).map(r => r.residualRating), ...dd.unregisteredConflicts.map(() => "critical" as const)]);
   Object.assign(dd, { protections: protectionChecklist(dd.termAsks, evidence.map(e => ({ evidenceId: e.id, text: e.quotedText }))) });
   refreshReadiness(routes, dd.dealId);
 }

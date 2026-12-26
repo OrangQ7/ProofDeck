@@ -36,12 +36,16 @@ export function riskTitle(risk: RiskDto, zh: boolean): string {
 export function riskObservation(risk: RiskDto, zh: boolean): string {
   const raw = risk.observation ?? "";
   if (!zh && generatedConflict(risk)) {
-    const m = /^同一指标、同一期间在材料里对不上：(.+?)。(.+)$/.exec(raw);
+    const m = /^(?:材料列示的数值不同|同一指标、同一期间在材料里对不上)：(.+?)。(.+)$/.exec(raw);
     if (m) {
       const values = m[1]
         .replace(/(-?[\d.]+) (亿|万)元/g, (_, n, unit) => `CNY ${(Number(n) * (unit === "亿" ? 1e8 : 1e4)).toLocaleString("en-US", {maximumFractionDigits: 2})}`)
         .replaceAll("/年", "/yr").replaceAll("/月", "/mo");
       const next = m[2]
+        .replace(/^先核对统计口径、期间与原始凭证。$/, "Check definitions, reporting dates and supporting records.")
+        .replace(/^核对合同与订阅明细，区分经常性订阅和一次性实施服务。一次性费用不计入 ARR。$/, "Reconcile active subscriptions with signed contracts. Exclude one-off implementation fees from ARR.")
+        .replace(/^人工已核实为 (.+)。风险状态以尽调登记为准。$/, "An analyst verified $1. See the risk register for the current status.")
+        .replace(/^对账后暂用 (.+)，依据是公司自己的材料，合同和流水待独立核实。风险状态以尽调登记为准。$/, "The company records support $1 provisionally. Verify contracts and bank statements independently. See the risk register for the current status.")
         .replace(/^先核对原始账目或合同，弄清是口径不同还是写错。$/, "Check the ledger or contract for differences in definition or reporting errors.")
         .replace(/^人工已核实为 (.+)；风险闸门未放行。$/, "An analyst verified $1. The risk gate remains blocked.")
         .replace(/^对账后暂用 (.+)，依据是公司自己的材料，合同和流水待独立核实；风险闸门未放行。$/, "The company records support $1 provisionally. Verify contracts and bank statements independently. The risk gate remains blocked.");

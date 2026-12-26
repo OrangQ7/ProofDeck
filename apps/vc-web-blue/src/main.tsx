@@ -6,6 +6,7 @@ import "./styles/app.css";
 import "./styles/redesign.css";
 import "./styles/blue.css";
 import { App } from "./App";
+import { ModuleBoundary, ModuleFailure } from "./components/ModuleBoundary";
 import "./styles/editorial.css";
 import "./styles/review.css";
 import "./styles/pipeline-editorial.css";
@@ -32,7 +33,7 @@ async function start() {
     await import("./styles/public-site.css");
     if (url.pathname === "/review") {
       const { FileReview } = await import("./FileReview");
-      root.render(<FileReview zh={lang === "zh"} />);
+      root.render(<ModuleBoundary zh={lang==="zh"}><FileReview zh={lang === "zh"} /></ModuleBoundary>);
       return;
     }
     window.history.replaceState(null, "", url);
@@ -54,6 +55,8 @@ async function start() {
       return;
     }
   }
-  root.render(<StrictMode><App /></StrictMode>);
+  root.render(<StrictMode><ModuleBoundary zh={!en}><App /></ModuleBoundary></StrictMode>);
 }
-void start();
+void start().catch(()=>{
+  root.render(<ModuleFailure zh={document.documentElement.lang.startsWith("zh")} />);
+});

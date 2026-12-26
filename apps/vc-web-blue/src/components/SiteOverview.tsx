@@ -23,7 +23,12 @@ export function SiteOverview({id,zh,open}:{id:string;zh:boolean;open:()=>void}) 
   const pdf = "/cases/" + (sample === "uk" ? "Brackenfield" : "Chengchuan");
   return <section className="site-case">
     <div>
-      <span>{zh?"案例核查  /  2026 年 11 月":"CASE REVIEW  /  NOV 2026"}</span>
+      <div className="site-dateline">
+        <span>{zh?"案例核查  /  2026 年 11 月":"CASE REVIEW  /  NOV 2026"}</span>
+        <a href={(sample==="uk"?"/cn?sample=cn":"/en?sample=uk")+"&lang="+(zh?"zh":"en")} target="_blank" rel="noopener noreferrer">
+          {sample==="uk" ? (zh?"打开中国案例":"View China case") : (zh?"打开英国案例":"View UK case")} ↗
+        </a>
+      </div>
       <h2>{zh?"同一个月，为什么有两个 ARR？":"Why are there two ARR figures for November?"}</h2>
       <p>{zh?"商业计划书把当月订阅收入年化，财务说明只统计了能对应到已签合同的订阅。哪些客户还需要补证？":"The deck annualises monthly subscriptions. Finance counts only those matched to signed contracts. Which accounts need follow-up?"}</p>
     </div>

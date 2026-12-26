@@ -22,6 +22,9 @@ body:has(.pd-file){background:#fff}
 .pd-file .pf-drop span{font-size:13px;color:#536582;line-height:1.65}
 .pd-file p[role=alert]{color:#af3e23;font-weight:600}
 .pf-example{margin-top:36px}
+.pf-actions{display:flex;align-items:center;gap:8px 0;flex-wrap:wrap;margin-top:18px}
+.pd-file .pf-try{margin-right:24px;font-size:14px;min-height:40px}
+@media(max-width:540px){.pd-file .pf-try{margin-right:0;width:100%;justify-content:center}.pf-actions{justify-content:space-between}.pf-example .pf-actions a{margin-right:0;font-size:13px}}
 .pf-example a{display:inline-flex;margin:8px 24px 0 0;font-size:14px}
 .pf-files{flex-wrap:wrap;font-size:13px}
 .pf-files>div{background:#f4f6fa;padding:4px 8px;border-radius:4px;min-width:0}
@@ -60,7 +63,13 @@ body:has(.pd-file){background:#fff}
 }
 
 .site-case{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.55fr);align-items:center;gap:6%;border-block:1px solid #dee4ed;padding:32px 0 36px}
-.site-case>div:first-child>span{font-size:11px;font-weight:600;letter-spacing:.08em;color:#536889}
+.site-dateline{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px}
+.site-dateline span{font-size:11px;font-weight:600;letter-spacing:.08em;color:#536889}
+.site-dateline a{color:#174bd6;text-decoration:none;font-size:12px}
+.pd-file .site-language,.site-strip .site-language{border:0;background:none;color:#174bd6;font:inherit;font-weight:600;cursor:pointer;padding:5px 0}
+.site-language:hover,.site-dateline a:hover{text-decoration:underline}
+.site-strip .site-language:focus-visible{outline:2px solid #174bd6;outline-offset:3px}
+.blue-table th[hidden],.blue-table td[hidden]{display:none!important}
 .site-case h2{line-height:1.28;font-size:clamp(21px,1.9vw,32px);color:#112039;letter-spacing:-.025em;margin:14px 0 12px;max-width:20em}
 .site-case p{font-size:14px;line-height:1.8;color:#506077;margin:0;max-width:34em}
 .site-bridge{display:grid;grid-template-columns:auto minmax(50px,1fr) auto;grid-template-rows:1fr 1fr;align-items:center;gap:0 18px;color:#174bd6}

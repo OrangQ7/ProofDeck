@@ -4,6 +4,7 @@ import { computeRankingScore, convictionTier, type DashboardDeal } from "../api"
 import { fitText, t, verdictText, type Locale } from "../i18n";
 import { geoLabel, stageLabel } from "../text";
 import {isSample,isLocalResult,type SortField} from "../pipeline";
+import { publicSite } from "../sample";
 import "../styles/blue-table.css";
 
 function avatarInitial(name: string): string {
@@ -65,7 +66,7 @@ export function DealTriageTable({ locale, deals, sortField, ascending, selectedI
       <table className="triage-table pipeline-table blue-table" lang={locale}>
         <thead>
           <tr>
-            <th scope="col" aria-label={locale === "zh" ? "对比" : "Compare"} />
+            <th scope="col" hidden={publicSite} aria-label={locale === "zh" ? "对比" : "Compare"} />
             <th scope="col">{t(locale, "colCompany")}</th>
             <th scope="col" aria-sort={sortField === "rank" ? order : undefined}>
               <button
@@ -145,14 +146,14 @@ export function DealTriageTable({ locale, deals, sortField, ascending, selectedI
                   }
                 }}
               >
-                <td onClick={(e) => e.stopPropagation()}>
-                  <input
+                <td hidden={publicSite} onClick={(e) => e.stopPropagation()}>
+                  {!publicSite && <input
                     type="checkbox"
                     checked={checked}
                     disabled={!checked && selectedIds.length >= 4}
                     aria-label={locale === "zh" ? `选择对比 ${deal.companyName}` : `Compare ${deal.companyName}`}
                     onChange={() => onToggleSelect(deal.id)}
-                  />
+                  />}
                 </td>
                 <td>
                   <div className="company-cell">

@@ -1,26 +1,10 @@
 import { ArrowRight, ArrowUpRight } from "lucide-react";
-import { convictionTier, type CompanyWorkspace, type DdWorkflowDto, type DealDiagnosticsReportDto, type EvidenceItem, type ValuationOutputDto } from "../api";
+import { convictionTier, type CompanyWorkspace, type DdWorkflowDto, type DealDiagnosticsReportDto, type ValuationOutputDto } from "../api";
+import { activeEvidence } from "../../../shared/memo-source";
 import type { Locale } from "../i18n";
 import { rankBriefPriorities } from "../brief-priorities";
 import { formatFigure, formatNativeMoney, isPublicFilingTitle } from "../text";
 import { arrBasisLabel, chequeGrounded, fmtMoneyM, sourceLabel, trialReasons, valuationGrounding } from "../transaction-display";
-
-function findPrimaryMetric(evidence: EvidenceItem[], pattern: RegExp): { value: string; verified: boolean; publicFiling: boolean; source: string } | null {
-  for (const ev of evidence) {
-    if (ev.disabledAt || ev.publicLead) continue;
-    const normalized = ev.quotedText.replace(/[\u2E80-\u2FDF]/g, (ch) => ch.normalize("NFKC"));
-    const m = pattern.exec(normalized);
-    if (m?.[1]) {
-      return {
-        value: m[1],
-        verified: ev.evidenceType === "verified_fact" || ev.evidenceType === "external_evidence",
-        publicFiling: isPublicFilingTitle(ev.materialTitle),
-        source: `${ev.materialTitle} · ${ev.locationValue}`,
-      };
-    }
-  }
-  return null;
-}
 
 type DotTone = "danger" | "warn" | "ok" | "neutral";
 
@@ -79,19 +63,40 @@ export function ProjectBriefSummary({
   const entryPct = grounding.ask && hasRound && hasCheque ? valuation?.reverseAsk.ownershipAtAskPct : null;
 
   const conflictMetrics = new Set(data.conflicts.filter((c) => c.status === "open").map((c) => c.metricKey.toLowerCase()));
-  const revHit = findPrimaryMetric(data.evidence, /(?:营业总?收入|年营收|总营收|营收)[^\d\n]{0,24}(?:[\d.]+\s*亿元[、,，]\s*)*(\d+(?:\.\d+)?\s*(?:亿元|万元|亿|万))/i);
-  const nrrHit = findPrimaryMetric(data.evidence, /(?:NRR|净收入留存|净留存|net revenue retention)[^\d\n]{0,20}(\d{2,3}(?:\.\d+)?%)/i);
-  const gmHit = findPrimaryMetric(data.evidence, /(?:主营业务)?(?:毛利率?|gross margin)[^\d\n]{0,24}(\d{1,3}(?:\.\d+)?%)/i);
-  const custHit = findPrimaryMetric(data.evidence, /(\d[\d,]*(?:\.\d+)?\s*(?:家|万|k|million)?\s*(?:付费|企业|年度|活跃)?(?:客户|customers?|clients?))/i);
-  const churnHit = findPrimaryMetric(data.evidence, /(?:月?流失率?|monthly churn|churn)[^\d\n]{0,20}(\d{1,2}(?:\.\d+)?%)/i);
+  // The gateway already resolves scope and periods. A second regex pass here
+  // would resurrect rejected figures, e.g. “top 5 customers account for 58%”.
+  const sources = new Map(activeEvidence(data).map(e => [e.id, e]));
+  function operatingMetric(metric: string) {
+    const fact = data.operatingFacts?.find(f => f.metric === metric);
+    if (!fact || !Number.isFinite(fact.amount)) return null;
+    const ev = sources.get(fact.evidenceId);
+    if (!ev) return null;
+    const period = fact.period && fact.period !== "unspecified" ? fact.period + " · " : "";
+    const page = ev.locationType === "page" ? "p." : "";
+    return {
+      value: fact.unit === "percent" ? fact.amount + "%"
+        : fact.unit === "count" ? fact.amount.toLocaleString("en-US") + (zh ? " 家" : "")
+        : formatNativeMoney(fact.amount, fact.unit, zh),
+      verified: ev.evidenceType === "verified_fact",
+      external: ev.evidenceType === "external_evidence",
+      publicFiling: isPublicFilingTitle(ev.materialTitle),
+      source: period + ev.materialTitle + " · " + page + ev.locationValue,
+    };
+  }
+  const revHit = operatingMetric("revenue");
+  const nrrHit = operatingMetric("net_revenue_retention");
+  const gmHit = operatingMetric("gross_margin");
+  const custHit = operatingMetric("customer_count");
+  const churnHit = operatingMetric("churn");
   const valley = diagnostics?.cashValley;
 
-  const hasPublicFiling = data.evidence.some((e) => !e.disabledAt && !e.publicLead && isPublicFilingTitle(e.materialTitle));
-  const claimSourceStatus = (hit: { verified: boolean; publicFiling: boolean }): { text: string; tone: DotTone } =>
+  const hasPublicFiling = Array.from(sources.values()).some(e => isPublicFilingTitle(e.materialTitle));
+  const claimSourceStatus = (hit: { verified: boolean; publicFiling: boolean; external: boolean }): { text: string; tone: DotTone } =>
     hit.verified
       ? { text: zh ? "已核实" : "Verified", tone: "ok" }
       : hit.publicFiling
         ? { text: zh ? "公开披露" : "Public filing", tone: "ok" }
+        : hit.external ? { text: zh ? "外部资料" : "External source", tone: "neutral" }
         : { text: zh ? "创始人自述" : "Founder stated", tone: "neutral" };
 
   const arrStatus = (): { text: string; tone: DotTone } => {
@@ -105,11 +110,6 @@ export function ProjectBriefSummary({
     return { text: zh ? "未披露" : "Not disclosed", tone: "neutral" };
   };
 
-  const formatCustomerVal = (raw: string | undefined): string => {
-    if (!raw) return "—";
-    if (!zh) return raw.replace(/\s*家?\s*(?:付费|企业|年度|活跃)?客户$/, "");
-    return raw.replace(/\s*(?:paying|active|enterprise|annual)?\s*(?:customers?|clients?)\b/gi, " 家").replace(/\s+/g, " ").trim();
-  };
   const cashEvidenceQuote = valley?.evidence?.[0]?.quote ?? "";
   const cashCurrency = /\b(?:RMB|CNY)\b|[¥￥]|人民币|亿元|万元/i.test(cashEvidenceQuote)
     ? "CNY"
@@ -119,7 +119,7 @@ export function ProjectBriefSummary({
   const hasCashOnly = valley?.runwayMonths == null && valley?.cashBalance != null && valley.cashBalance > 0;
 
   const isRevenue = valuation?.arrBasis?.metric === "revenue"
-    || (revHit && valuation?.arrBasis?.kind === "assumption")
+    || (revHit && (!valuation?.arrBasis || valuation.arrBasis.kind === "assumption") && !conflictMetrics.has("arr"))
     || (outOfEarlyScope && !valuation?.arrBasis?.metric);
   const metricRows: MetricRow[] = [
     {
@@ -128,7 +128,7 @@ export function ProjectBriefSummary({
       value: valuation?.arrBasis?.kind === "fx_missing" && valuation.arrBasis.originalAmount
         ? formatNativeMoney(valuation.arrBasis.originalAmount, valuation.arrBasis.originalCurrency, zh)
         : grounding.arr ? fmtMoneyM(arrVal, currency)
-          : valuation?.arrBasis?.kind === "assumption" && revHit ? revHit.value : "—",
+          : isRevenue && revHit ? revHit.value : "—",
       context: valuation?.arrBasis && valuation.arrBasis.kind !== "assumption"
         ? arrBasisLabel(valuation.arrBasis, zh, { publicFiling: hasPublicFiling })
         : (revHit ? revHit.source : (zh ? "待补充财务明细" : "Pending financials")),
@@ -158,21 +158,21 @@ export function ProjectBriefSummary({
     {
       metricKey: "customers",
       label: zh ? "客户规模" : "Customers",
-      value: formatCustomerVal(custHit?.value),
+      value: custHit?.value ?? "—",
       context: custHit ? custHit.source : (zh ? "需核对有效付费合同清单" : "Verify active contract list"),
       conflicted: conflictMetrics.has("customer_count"),
       status: custHit
         ? claimSourceStatus(custHit)
         : { text: zh ? "未披露" : "Not disclosed", tone: "neutral" },
     },
-    ...(churnHit ? [{
+    ...(churnHit || conflictMetrics.has("churn") ? [{
       metricKey: "retention" as const,
       label: zh ? "客户流失率" : "Churn",
-      value: churnHit.value,
-      context: churnHit.source,
+      value: churnHit?.value ?? "—",
+      context: churnHit?.source ?? "",
       conflictKey:"churn",
       conflicted: conflictMetrics.has("churn"),
-      status: claimSourceStatus(churnHit),
+      status: churnHit ? claimSourceStatus(churnHit) : { text: "", tone: "neutral" as const },
     }] : []),
     {
       metricKey: "funding",
@@ -222,7 +222,7 @@ export function ProjectBriefSummary({
     }
   }
 
-  const hasSources = data.evidence.some((e) => !e.disabledAt && !e.publicLead);
+  const hasSources = sources.size > 0;
   const blocked = gate?.gate === "blocked";
   const critical = gate?.openCritical ?? 0;
   const conditional = gate?.gate === "conditional";
@@ -259,7 +259,7 @@ export function ProjectBriefSummary({
               <span>{zh ? "上会准备" : "IC checklist"} {readiness.completeCount}/{readiness.components.length}</span>
             ) : null}
             {isOffline && <span>{zh?"本地规则核对 · 未作投资评级":"Local checks · No investment rating"}</span>}
-            {data.deal.screeningScore != null && (
+            {!isOffline && !outOfEarlyScope && data.deal.screeningScore != null && (
               <span>{zh ? "初筛" : "Screening"} {data.deal.screeningScore.toFixed(1)} · {convictionTier(data.deal.screeningScore).tier}</span>
             )}
             {data.deal.evidenceCoverage != null && (

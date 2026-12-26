@@ -1,6 +1,6 @@
 import type { DdWorkflowDto, DrlItemDto, RiskDto } from "./api";
 import { formatFigure, metricLabel } from "./text";
-import { humanizeRiskText, icImpactLabel, releaseCondition, settledFigure, verifiedNote } from "./judgment-display";
+import { riskTitle, riskObservation, icImpactLabel, releaseCondition, settledFigure, verifiedNote } from "./judgment-display";
 
 /**
  * First-screen ranking: at most three items most likely to change the current decision.
@@ -116,7 +116,7 @@ export function rankBriefPriorities(workflow: DdWorkflowDto | null, zh: boolean,
       const reviewer = workflow.riskReviewer?.reviewer;
       ranked.push({
         id: risk.id, tier: blocking ? 0 : 2, weight: weight - 0.5, blocking,
-        title: humanizeRiskText(risk.title, zh),
+        title: riskTitle(risk, zh),
         why: zh ? "原冲突已判为误报，待复核人确认排除后解除阻断。" : "Source conflict marked false positive; awaiting reviewer confirmation.",
         missing: reviewer
           ? (zh ? `等待 ${reviewer} 引用原文确认排除` : `Waiting for ${reviewer} to confirm with cited evidence`)
@@ -127,8 +127,8 @@ export function rankBriefPriorities(workflow: DdWorkflowDto | null, zh: boolean,
     }
     ranked.push({
       id: risk.id, tier: blocking ? 0 : 2, weight, blocking,
-      title: humanizeRiskText(risk.title, zh),
-      why: live ? (zh ? `跨材料口径不一致：${live}` : `Conflicting figures across materials: ${live}`) : clip(humanizeRiskText(risk.observation || risk.title, zh)),
+      title: riskTitle(risk, zh),
+      why: live ? (zh ? `跨材料口径不一致：${live}` : `Conflicting figures across materials: ${live}`) : clip(riskObservation(risk, zh) || riskTitle(risk, zh)),
       missing: requestState(request, zh),
       where: request ? drlWhere : registerWhere,
       requestKey: request?.itemKey,

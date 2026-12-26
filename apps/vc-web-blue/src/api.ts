@@ -155,6 +155,7 @@ export interface CompanyWorkspace {
   company: { website: string | null; description: string | null };
   runs: WorkspaceRun[];
   evidence: EvidenceItem[];
+  operatingFacts?: Array<{ metric: string; period: string; amount: number; unit: string; evidenceId: string }>;
   conflicts: ClaimConflict[];
   missing: Array<{ id: string; dimensionKey: string; criterionKey: string; criterionLabel: string; reason: string }>;
   timeline: Array<{ id: string; type: string; title: string; detail: string; occurredAt: string }>;
@@ -573,16 +574,16 @@ export const vcApi = {
     }),
   diagnostics: (dealId: string) => request<DealDiagnosticsReportDto>(`/v1/vc/deals/${dealId}/diagnostics`),
   valuation: (dealId: string) => request<ValuationResponseDto>(`/v1/vc/deals/${dealId}/valuation`),
-  saveValuation: (dealId: string, patch: Partial<ValuationInputDto>) =>
+  saveValuation: (dealId: string, patch: Partial<ValuationInputDto>, expectedVersion: string) =>
     request<ValuationResponseDto>(`/v1/vc/deals/${dealId}/valuation`, {
       method: "PUT",
-      body: JSON.stringify(patch),
+      body: JSON.stringify({ ...patch, expectedVersion }),
     }),
   waterfall: (dealId: string) => request<WaterfallResponseDto>(`/v1/vc/deals/${dealId}/waterfall`),
-  saveWaterfall: (dealId: string, patch: Partial<WaterfallInputDto>) =>
+  saveWaterfall: (dealId: string, patch: Partial<WaterfallInputDto>, expectedVersion: string) =>
     request<WaterfallResponseDto>(`/v1/vc/deals/${dealId}/waterfall`, {
       method: "PUT",
-      body: JSON.stringify(patch),
+      body: JSON.stringify({ ...patch, expectedVersion }),
     }),
   ddWorkflow: (dealId: string) => request<DdWorkflowDto>(`/v1/vc/deals/${dealId}/dd-workflow`),
   ddFounderRequest: (dealId: string, locale: "zh" | "en") => request<{ text: string }>(`/v1/vc/deals/${dealId}/dd-workflow/founder-request?locale=${locale}`),
@@ -902,7 +903,11 @@ export interface TransactionSourceDto {
   citation?: string;
 }
 export interface ArrBasisDto {
-  kind: "verified" | "reconciled" | "company_stated" | "unverified_conflict" | "fx_missing" | "analyst" | "assumption";
+  issue?: "unclear" | "currency" | "period" | "run_rate";
+  settled?: ArrBasisDto["kind"];
+  evidenceId?: string;
+  fxCurrency?: string;
+  kind: "verified" | "reconciled" | "company_stated" | "unverified_conflict" | "fx_missing" | "analyst" | "analyst_cleared" | "assumption";
   originalAmount?: number; originalCurrency?: string; fxRate?: number;
   metric?: "arr" | "mrr" | "revenue"; citation?: string; author?: string;
 }
@@ -931,7 +936,9 @@ export interface ValuationInputDto {
   scenarios: ValuationScenarioDto[];
   scenarioDiscountRate: number;
   comps: {
-    metricValue: number;
+    metricValue: number | null;
+    preRoundNetCash?: number | null;
+    forecastEntered?: boolean;
     metricLabel: string;
     metricBasis: "ltm" | "forward";
     peerMultiples: number[];
@@ -966,7 +973,7 @@ export interface ValuationOutputDto {
     expectedExitValue: number;
     retentionFactor: number;
     impliedPostMoney: number;
-    impliedPreMoney: number;
+    impliedPreMoney: number | null;
     impliedPreMoneyLow: number;
     impliedPreMoneyHigh: number;
     requiredOwnershipPct: number | null;
@@ -976,7 +983,7 @@ export interface ValuationOutputDto {
     probabilityNormalized: boolean;
     expectedExitValue: number;
     impliedPostMoney: number;
-    impliedPreMoney: number;
+    impliedPreMoney: number | null;
     impliedPreMoneyLow: number;
     impliedPreMoneyHigh: number;
     breakdown: Array<{
@@ -991,6 +998,8 @@ export interface ValuationOutputDto {
   };
   comps: {
     enabled: boolean;
+    equityComparable?: boolean;
+    enterpriseValueMid?: number | null;
     peerCount: number;
     rawP25: number;
     rawMedian: number;
@@ -1045,6 +1054,7 @@ export interface ValuationOutputDto {
 }
 
 export interface ValuationResponseDto {
+  version: string;
   input: ValuationInputDto;
   output: ValuationOutputDto;
   persisted: boolean;
@@ -1067,7 +1077,7 @@ export interface WaterfallInputDto {
   esopPoolPct: number;
   esopTiming: "pre_money" | "post_money";
   existingInvestorPct: number;
-  safeNote: { amount: number; valuationCap: number | null; discountPct: number } | null;
+  safeNote: { capBasis?: "pre_money" | "post_money"; amount: number; valuationCap: number | null; discountPct: number } | null;
   futureRounds: Array<{ name: string; dilutionPct: number }>;
   liquidationMultiple: number;
   participating: boolean;
@@ -1129,11 +1139,14 @@ export interface WaterfallOutputDto {
 }
 
 export interface WaterfallResponseDto {
+  version: string;
   input: WaterfallInputDto;
   output: WaterfallOutputDto;
   persisted: boolean;
   scenario: {
   baselineVersion: string;
+  assumedFields?: Array<"askingPreMoney" | "roundRaiseAmount" | "investmentAmount">;
+  baselineRounds?: WaterfallInputDto["futureRounds"];
   baselineDilutionPct: number;
   baselineExitOwnershipPct: number;
   activeDilutionPct: number;

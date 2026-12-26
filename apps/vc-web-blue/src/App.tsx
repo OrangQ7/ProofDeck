@@ -10,6 +10,7 @@ import { publicSite, sample } from "./sample";
 import { compareDeals, isSample, pipelineCounts, groupOf, type DealScope } from "./pipeline";
 import { vcApi, type RuntimeConfigDto, type DashboardDeal, type ProfilePreview } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
+import { ModuleBoundary } from "./components/ModuleBoundary";
 import { DealTriageTable, type SortField } from "./components/DealTriageTable";
 import type { ValuationPanelHandle } from "./components/ValuationPanel";
 import { SlidingTabContainer } from "./components/MotionPrimitives";
@@ -164,7 +165,12 @@ export function App() {
       params.set("deal", selectedDealId);
       if (existingTab) params.set("tab", existingTab);
     }
-    const nextUrl = params.toString() ? `?${params.toString()}` : window.location.pathname;
+    document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+    // /demo is an entry shortcut. Don't reopen the case on refreshing the library.
+    const path = publicSite && ["/demo", "/cn", "/en"].includes(window.location.pathname)
+      ? locale === "zh" ? "/cn" : "/en"
+      : window.location.pathname;
+    const nextUrl = path + (params.size ? `?${params}` : "") + window.location.hash;
     window.history.replaceState(null, "", nextUrl);
   }, [locale, section, selectedDealId]);
 
@@ -295,6 +301,10 @@ export function App() {
   };
 
   const zh = locale==="zh";
+  const toggleLocale = () => {
+    setMenuOpen(false);
+    setLocale(current => current === "zh" ? "en" : "zh");
+  };
   const activeMode = runtime ? runtime.provider==="local" ? "local" : runtime.hasApiKey ? "ai" : "unknown" : "unknown";
   const modeLabel = activeMode==="local" ? (zh?"离线模式":"Offline") : activeMode==="ai" ? (zh?"AI 模式":"AI mode") :
     modeFailed || runtime ? (zh?"检查模式":"Check mode") : (zh?"读取中…":"Loading…");
@@ -403,7 +413,7 @@ export function App() {
               <button
                 type="button"
                 className="lang-btn"
-                onClick={() => setLocale((cur) => (cur === "zh" ? "en" : "zh"))}
+                onClick={toggleLocale}
               >
                 <Globe size={15} />
                 {t(locale, "langToggle")}
@@ -425,14 +435,15 @@ export function App() {
       <main id="main-content" className="main">
         {webTrial && <><TrialNotice zh={zh}/><TrialExpiry/></>}
         {publicSite && <div className="site-strip">
-          <span>{zh ? "互动示例 · 刷新后重置" : "Interactive sample · Reload to reset"}</span>
-          <a href={zh ? "/en" : "/cn"}>{zh ? "English" : "中文"}</a>
+          <span>{zh ? "虚构案例 · 刷新后重置" : "Fictional case · Reload to reset"}</span>
+          <button type="button" className="site-language" lang={zh ? "en" : "zh-CN"} onClick={toggleLocale}>{zh ? "English" : "中文"}</button>
           <a href="https://github.com/OrangQ7/ProofDeck" target="_blank" rel="noopener noreferrer">{zh ? "下载完整版 ↗" : "Get full version ↗"}</a>
         </div>}
         {sample && !publicSite && <div className="sample-notice">
           <span>{webTrial ? (zh ? "虚构示例 · 请返回工作区导入材料" : "Fictional sample · Return to the workspace to import files.") : zh ? "虚构示例 · 仅本地核查，请返回工作区上传资料或启用 AI" : "Fictional sample · Return to your workspace to upload files or enable AI."}</span>
           <a href={zh ? "/" : "/?lang=en"}>{zh ? "返回工作区" : "Exit sample"}</a>
         </div>}
+        <ModuleBoundary zh={zh} view={section + "/" + (selectedDealId??"")}>
         <Suspense fallback={loading}>
           {section === "deals" && comparing && compareIds.length >= 2 ? (
             <DealCompareView
@@ -671,6 +682,7 @@ export function App() {
             <FundSettingsPanel modeRequest={modeRequest} onRuntime={acceptRuntime} locale={locale} onBack={() => navigate("deals")} />
           )}
         </Suspense>
+        </ModuleBoundary>
       </main>
 
       <Suspense fallback={loading}>
@@ -733,7 +745,7 @@ export function App() {
         onNavigate={navigate}
         onNewDeal={() => setImportModal({ file: null, preview: null })}
         onOpenIntake={() => setIntakeOpen(true)}
-        onToggleLocale={() => setLocale((cur) => (cur === "zh" ? "en" : "zh"))}
+        onToggleLocale={toggleLocale}
       />
     </div>
   );

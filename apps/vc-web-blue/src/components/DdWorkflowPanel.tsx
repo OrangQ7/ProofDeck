@@ -258,6 +258,7 @@ function jump(id:string) {
 function explainError(code: string, zh: boolean): string {
   const map: Record<string, [string, string]> = {
     vc_dd_status_needs_material: ["“已收到 / 已核实 / 有出入”必须先关联一份本项目的资料", "Received / verified / discrepancy must be linked to a document in this deal"],
+    vc_dd_material_not_verifiable: ["这份资料没有可核对的有效原文，请重新关联资料后再核实。", "Link a document with usable source text before marking this request verified."],
     vc_dd_material_not_in_deal: ["该资料不属于本项目", "That document is not in this deal"],
     vc_dd_risk_conflict_not_dismissed: ["原指标仍有有效冲突，无法排除该风险。", "Evidence for this conflict is still active."],
     vc_dd_risk_reviewer_unassigned: ["待指定复核人：指定前任何风险都不能被排除", "No reviewer assigned: nobody can exclude a risk yet"],
@@ -968,7 +969,7 @@ function IcPlanReadCard({ data, zh, onSwitchPrepare }: { data: DdWorkflowDto; zh
     plan.useOfFunds.trim() ||
     plan.milestones.some((m) => m.milestone.trim()) ||
     plan.fundSupport.length > 0 ||
-    plan.exitOptions.some((x) => x.name.trim()) ||
+    plan.exitOptions.some((x) => x.name.trim() || x.rationale.trim()) ||
     data.termAsks.length > 0
   );
   if(!hasContent) return null;
@@ -998,13 +999,21 @@ function IcPlanReadCard({ data, zh, onSwitchPrepare }: { data: DdWorkflowDto; zh
               </ul>
             </div>
           ) : null}
-          {plan.exitOptions.some((x) => x.name.trim()) ? (
+          {plan.fundSupport.length > 0 && (
+            <div>
+              <div style={{ ...small, marginBottom: 4 }}>{zh ? "基金支持" : "Fund support"}</div>
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {plan.fundSupport.map((item, i) => <li key={i}>{item}</li>)}
+              </ul>
+            </div>
+          )}
+          {plan.exitOptions.some((x) => x.name.trim() || x.rationale.trim()) ? (
             <div>
               <div style={{ ...small, marginBottom: 4 }}>{zh ? "退出选项" : "Exit options"}</div>
               <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {plan.exitOptions.filter((x) => x.name.trim()).map((x, i) => (
+                {plan.exitOptions.filter((x) => x.name.trim() || x.rationale.trim()).map((x, i) => (
                   <li key={i}>
-                    <strong>{zh ? routeZh[x.route] : x.route}</strong> · {x.name}{x.rationale ? ` — ${x.rationale}` : ""}
+                    <strong>{zh ? routeZh[x.route] : x.route}</strong>{x.name && " · " + x.name}{x.rationale ? ` — ${x.rationale}` : ""}
                     {!x.verified ? <span className="badge-unverified">{zh ? "未核实" : "Unverified"}</span> : null}
                   </li>
                 ))}
@@ -1028,13 +1037,20 @@ function IcPlanReadCard({ data, zh, onSwitchPrepare }: { data: DdWorkflowDto; zh
 }
 
 function IcPlanEditor({ data, zh, busy, act, dealId }: SectionProps) {
-  const [plan, setPlan, save] = useWorkflowDraft<IcPlanDto>(data.icPlan);
+  // Preserve spaces and trailing commas while typing. Normalising on every
+  // keystroke made it impossible to type a second item or an English phrase.
+  const saved = useMemo(() => ({ plan: data.icPlan, supportText: data.icPlan.fundSupport.join(", ") }), [data.icPlan]);
+  const [{ plan, supportText }, edit, save] = useWorkflowDraft(saved);
+  const setPlan = (next: IcPlanDto) => edit({ plan: next, supportText });
+  const persist = () => api.ddSaveIcPlan(dealId, {
+    ...plan, fundSupport: supportText.split(/[,，]/).map(s => s.trim()).filter(Boolean),
+  });
   const routeZh = { strategic: "战略买家", financial: "财务买家", ipo: "IPO", secondary: "老股转让" } as const;
   return (
     <section className="panel" style={sectionStyle}>
       <div style={{ ...rowStyle, justifyContent: "space-between" }}>
         <h4 style={{ margin: 0, fontSize: 14 }}>{zh ? "投后价值创造计划与退出选项" : "Value creation plan & exit options"}</h4>
-        <button type="button" className="btn-primary" disabled={busy} onClick={() => void act(() => save(() => api.ddSaveIcPlan(dealId, plan)), zh ? "已保存" : "Saved")}>{zh ? "保存" : "Save"}</button>
+        <button type="button" className="btn-primary" disabled={busy} onClick={() => void act(() => save(persist), zh ? "已保存" : "Saved")}>{zh ? "保存" : "Save"}</button>
       </div>
       <div className="form-field" style={{ marginTop: 10 }}>
         <label>{zh ? "资金用途" : "Use of funds"}</label>
@@ -1051,8 +1067,8 @@ function IcPlanEditor({ data, zh, busy, act, dealId }: SectionProps) {
       ))}
       <button type="button" className="btn-secondary" onClick={() => setPlan({ ...plan, milestones: [...plan.milestones, { milestone: "", metric: "", targetDate: "" }] })}>{zh ? "+ 里程碑" : "+ Milestone"}</button>
       <div className="form-field" style={{ marginTop: 10 }}>
-        <label>{zh ? "基金能提供的具体帮助（逗号分隔）" : "Specific fund support (comma separated)"}</label>
-        <input value={plan.fundSupport.join(", ")} onChange={(e) => setPlan({ ...plan, fundSupport: e.target.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean) })} placeholder={zh ? "董事席位, 客户引荐, CFO 招聘" : "Board seat, customer intros, CFO hire"} />
+        <label htmlFor="ic-fund-support">{zh ? "基金能提供的具体帮助（逗号分隔）" : "Specific fund support (comma separated)"}</label>
+        <input id="ic-fund-support" value={supportText} onChange={(e) => edit({ plan, supportText: e.target.value })} placeholder={zh ? "董事席位, 客户引荐, CFO 招聘" : "Board seat, customer intros, CFO hire"} />
       </div>
       <div style={{ fontWeight: 600, fontSize: 13, margin: "10px 0 4px" }}>{zh ? "退出选项" : "Exit options"}</div>
       {plan.exitOptions.map((x, idx) => (

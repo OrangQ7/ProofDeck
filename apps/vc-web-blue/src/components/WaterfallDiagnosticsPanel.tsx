@@ -11,9 +11,9 @@ import {
   type WaterfallOutputDto,
 } from "../api";
 import type { Locale } from "../i18n";
-import { fmtMoneyM } from "../transaction-display";
+import { currencyUnit, fmtMoneyM, percentValue } from "../transaction-display";
 import { LoadFailure } from "./LoadFailure";
-import { describeDilution, waterfallTermsLabel } from "../waterfall-scenario";
+import { describeDilution, switchDilutionMode, waterfallTermsLabel } from "../waterfall-scenario";
 import { sourceLabel } from "../text";
 import { evidenceStory } from "../evidence-story";
 import { noteSummary, subjectTitle } from "../judgment-display";
@@ -84,11 +84,12 @@ export function WaterfallDiagnosticsPanel({
   }, [load]);
 
   const handleSave = async () => {
-    if (!draft) return;
+    if (!draft || !saved || loading || saving) return;
     setSaving(true);
+    setSavedToast(false);
     setError(null);
     try {
-      const res = await vcApi.saveWaterfall(dealId, draft);
+      const res = await vcApi.saveWaterfall(dealId, draft, saved.version);
       setSaved(res);
       setDraft(res.input);
       setOutput(res.output);
@@ -114,14 +115,24 @@ export function WaterfallDiagnosticsPanel({
     );
   }
 
-  const cur = output.currency === "CNY" ? "¥" : "$";
+  const cur = currencyUnit(output.currency);
   const fmtM = (n: number | null | undefined) => fmtMoneyM(n, output.currency);
   const savedStatus = saved?.input.termsStatus;
   const showWaterfallModel = Boolean(saved?.persisted) || hypotheticalMode;
   const dirty = JSON.stringify(saved?.input) !== JSON.stringify(draft);
   const sources = evidence.filter((item) => !item.disabledAt && !item.publicLead && item.evidenceType !== "analyst_note");
-  const validConversion = !draft.safeNote || draft.safeNote.amount > 0;
-  const readyToSave = validConversion && (draft.termsStatus !== "verified" || termEvidenceFields.every((field) =>
+  const validConversion = !draft.safeNote || (draft.safeNote.amount > 0 &&
+    (draft.safeNote.valuationCap === null || draft.safeNote.valuationCap > 0) &&
+    (draft.safeNote.capBasis !== "post_money" || (draft.safeNote.valuationCap ?? 0) > draft.safeNote.amount));
+  const minCap = draft.liquidationMultiple + draft.annualDividendPct * draft.holdingYears;
+  const termsIssue = !(draft.esopPoolPct >= 0 && draft.esopPoolPct <= .4)
+    ? (zh ? "期权池比例需在 0–40% 之间。" : "The option pool must be 0–40%.")
+    : draft.priorLiquidationStack < 0
+      ? (zh ? "前轮优先额不能为负。" : "Prior preferences cannot be negative.")
+      : draft.participating && draft.participationCapMultiple != null && draft.participationCapMultiple + 1e-10 < minCap
+        ? (zh ? `参与上限不得低于优先清算倍数与累计股息之和 ${minCap}×。` : `The cap must cover the preference plus dividends (${minCap}×).`)
+        : null;
+  const readyToSave = validConversion && !termsIssue && (draft.termsStatus !== "verified" || termEvidenceFields.every((field) =>
     sources.some((item) => item.id === draft.termEvidence?.[field])));
   const sourceLabels = {
     seniority: zh ? "清算顺位与倍数" : "Liquidation seniority and multiple",
@@ -152,8 +163,8 @@ export function WaterfallDiagnosticsPanel({
   const save = (position:"head"|"editor") => (
     <button type="button" className={position==="head"?"btn-primary wf-save":"btn-primary wf-apply"} onClick={() => void handleSave()}
       disabled={!showWaterfallModel || !readyToSave || loading || saving}>
-      {saving ? <Loader2 size={14} className="spin"/> : savedToast ? <Check size={14}/> : <Save size={14}/>}
-      {savedToast ? (zh ? "已保存并重算" : "Saved") : (zh ? "保存并重算" : "Save & recalculate")}
+      {saving ? <Loader2 size={14} className="spin"/> : savedToast && !dirty ? <Check size={14}/> : <Save size={14}/>}
+      {savedToast && !dirty ? (zh ? "已保存并重算" : "Saved") : (zh ? "保存并重算" : "Save & recalculate")}
     </button>
   );
   const shareholderNames:Record<string,string> = {
@@ -259,8 +270,7 @@ export function WaterfallDiagnosticsPanel({
                   <span>{zh ? "退出稀释情景" : "Exit dilution scenario"}</span>
                   <select value={draft.dilutionMode ?? "baseline"} onChange={(e) => {
                     const next = e.target.value as "baseline" | "local";
-                    const localRounds = draft.dilutionMode === "local" ? draft.futureRounds : draft.localFutureRounds ?? draft.futureRounds;
-                    setDraft({ ...draft, dilutionMode: next, futureRounds: localRounds, localFutureRounds: localRounds });
+                    if (saved) setDraft(switchDilutionMode(draft, next, saved));
                   }}>
                     <option value="baseline">{zh ? "跟随估值基准" : "Follow valuation baseline"}</option>
                     <option value="local">{zh ? "仅调整本页稀释假设" : "Set dilution for this page"}</option>
@@ -269,7 +279,7 @@ export function WaterfallDiagnosticsPanel({
                 {draft.dilutionMode === "local" && draft.futureRounds.map((round, index) => (
                   <label className="field-label" key={index}>
                     <span>{round.name} ({zh ? "稀释 %" : "dilution %"})</span>
-                    <input type="number" min={0} max={70} step={0.1} value={Number((round.dilutionPct * 100).toFixed(3))}
+                    <input type="number" min={0} max={70} step={0.1} value={percentValue(round.dilutionPct)}
                       onChange={(e) => setDraft({ ...draft, futureRounds: draft.futureRounds.map((item, i) =>
                         i === index ? { ...item, dilutionPct: Math.min(70, Math.max(0, Number(e.target.value))) / 100 } : item) })} />
                   </label>
@@ -283,8 +293,8 @@ export function WaterfallDiagnosticsPanel({
                   <span>{zh ? "ESOP 期权池 (%)" : "ESOP Pool (%)"}</span>
                   <input
                     type="number"
-                    step="1"
-                    value={Math.round(draft.esopPoolPct * 100)}
+                    min={0} max={40} step="any"
+                    value={percentValue(draft.esopPoolPct)}
                     onChange={(e) => updateDraft({ ...draft, esopPoolPct: Number(e.target.value) / 100 })}
                   />
                 </label>
@@ -354,18 +364,26 @@ export function WaterfallDiagnosticsPanel({
                         updateDraft({ ...draft, safeNote: { ...draft.safeNote!, amount: Math.max(0, Number(e.target.value)) } })} />
                     </label>
                     <label className="field-label">
-                      <span>{zh ? `转换估值上限 (${cur}M，空为无上限)` : `Valuation cap (${cur}M, blank if none)`}</span>
+                      <span>{zh ? "转换上限口径" : "Valuation cap basis"}</span>
+                      <select value={draft.safeNote.capBasis ?? "pre_money"} onChange={(e) =>
+                        updateDraft({ ...draft, safeNote: { ...draft.safeNote!, capBasis: e.target.value as "pre_money" | "post_money" } })}>
+                        <option value="pre_money">{zh ? "投前" : "Pre-money"}</option>
+                        <option value="post_money">{zh ? "投后" : "Post-money"}</option>
+                      </select>
+                    </label>
+                    <label className="field-label">
+                      <span>{zh ? `转换估值上限 (${cur}M)` : `Valuation cap (${cur}M)`}</span>
                       <input type="number" min={0} step={0.01} value={draft.safeNote.valuationCap ?? ""} onChange={(e) =>
-                        updateDraft({ ...draft, safeNote: { ...draft.safeNote!, valuationCap: Number(e.target.value) || null } })} />
+                        updateDraft({ ...draft, safeNote: { ...draft.safeNote!, valuationCap: e.target.value === "" ? null : e.target.valueAsNumber } })} />
                     </label>
                     <label className="field-label">
                       <span>{zh ? "转换折扣 (%)" : "Conversion discount (%)"}</span>
-                      <input type="number" min={0} max={60} step={0.1} value={draft.safeNote.discountPct * 100} onChange={(e) =>
+                      <input type="number" min={0} max={60} step={0.1} value={percentValue(draft.safeNote.discountPct)} onChange={(e) =>
                         updateDraft({ ...draft, safeNote: { ...draft.safeNote!, discountPct: Math.min(60, Math.max(0, Number(e.target.value))) / 100 } })} />
                     </label>
                   </>
                 )}
-                {!validConversion && <small role="status">{zh ? "请填写大于零的转换本金。" : "Enter a principal greater than zero."}</small>}
+                {!validConversion && <small role="status">{zh ? "转换本金及已填上限需大于零，投后上限需高于本金。" : "Use a positive principal and a positive cap if entered. A post-money cap must exceed principal."}</small>}
                 <label className="field-label">
                   <span>{zh ? "清算顺位" : "Liquidation seniority"}</span>
                   <select disabled={saving} value={draft.seniority} onChange={(e) => updateDraft({
@@ -380,13 +398,14 @@ export function WaterfallDiagnosticsPanel({
                   <input
                     type="number"
                     step="1"
-                    value={draft.priorLiquidationStack}
+                    min={0} value={draft.priorLiquidationStack}
                     onChange={(e) => updateDraft({ ...draft, priorLiquidationStack: Number(e.target.value) })}
                   />
                 </label>
               </fieldset>
               {!readyToSave && draft.termsStatus==="verified" && termEvidenceFields.some(field=>!sources.some(item=>item.id===draft.termEvidence?.[field])) &&
                 <p className="wf-warning" role="status">{zh?"补全四项条款原文后，才能保存为已核验。":"Link a source for each of the four terms before saving as verified."}</p>}
+              {termsIssue && <p className="wf-warning" role="alert">{termsIssue}</p>}
               <div className="wf-actions">{save("editor")}{error && <span role="alert">{error}</span>}</div>
             </section>
             <section className="wf-ownership">

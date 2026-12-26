@@ -373,12 +373,12 @@ export function updateExtractionContext(ctx: ExtractionContext, rawText: string)
     }
     delete next.tableSpanHints;
   }
-  const unit = /单位\s*[:：]\s*((?:人民币\s*)?(?:十亿|千万|百万|亿|万|千)?(?:美元|人民币|元)|USD\s*M|\$M|USD\s*K|\$K)/i.exec(text);
+  const unit = /单位\s*[:：]\s*((?:(?:人民币|港币)\s*)?(?:十亿|千万|百万|亿|万|千)?(?:港币|港元|美元|人民币|元)|(?:HKD|HK\$|USD|\$)\s*[MK])/i.exec(text);
   if (unit) {
     next.unitHint = unit[1]!;
   }
   // Annual accounts commonly put €m or £'000 in a separate column header.
-  const moneyUnit = /^(?:\(?\s*)?((?:GBP|EUR|USD|CNY|RMB|SGD|[$£€¥￥])\s*(?:['’]000|k|mn?|bn?|thousands?|millions?|billions?))(?:\s*\)?)(?:\s+\1)*$/i.exec(text);
+  const moneyUnit = /^(?:\(?\s*)?((?:GBP|EUR|USD|CNY|RMB|SGD|HKD|HK\$|[$£€¥￥])\s*(?:['’]000|k|mn?|bn?|thousands?|millions?|billions?))(?:\s*\)?)(?:\s+\1)*$/i.exec(text);
   if (moneyUnit) next.unitHint = moneyUnit[1]!;
   const enUnit = /\(\s*(?:all\s+)?(?:amounts?\s+)?(?:in\s+)?(?:(?:USD|GBP|EUR|CNY|RMB|SGD|[$£€¥￥])\s*)?(thousands|millions|billions)\b/i.exec(text);
   if (enUnit) {
@@ -397,12 +397,16 @@ function unitMeaning(label: string | undefined): { suffix?: string; currency?: s
   if (!label) return {};
   const l = label.replace(/\s/g, "").toUpperCase();
   if (/^(?:K|THOUSANDS?|M|MILLIONS?|B|BILLIONS?)$/.test(l)) return { suffix: l.startsWith("B") ? "b" : l.startsWith("M") ? "m" : "k" };
-  const scaled = /^(GBP|EUR|USD|CNY|RMB|SGD|[$£€¥￥])(K|['’]000|MN?|BN?|THOUSANDS?|MILLIONS?|BILLIONS?)?$/.exec(l);
+  const scaled = /^(GBP|EUR|USD|CNY|RMB|SGD|HKD|HK\$|[$£€¥￥])(K|['’]000|MN?|BN?|THOUSANDS?|MILLIONS?|BILLIONS?)?$/.exec(l);
   if (scaled) {
     const scale = scaled[2];
     return { currency: currency(scaled[1]!), suffix: scale ? (scale.startsWith("B") ? "b" : scale.startsWith("M") ? "m" : "k") : undefined };
   }
-  const cur = /美元|USD|\$/.test(l) ? "USD" : /CNY|RMB|元/.test(l) ? "CNY" : undefined;
+  // A named currency (e.g. 万港元) wins over a bare 元. Never assign
+  // unknown currencies ending in 元 to a CNY comparison group.
+  const code = currency(label);
+  const cur = code === "currency_unspecified" ||
+    (code === "CNY" && /[^千百万亿\d]元/.test(l) && !/人民币|CNY|RMB|[¥￥]/.test(l)) ? undefined : code;
   const withCur = (suffix?: string) => ({ ...(suffix ? { suffix } : {}), ...(cur ? { currency: cur } : {}) });
   if (/USDB|CNYB|\$B/.test(l)) return withCur("b");
   if (/十亿|千万/.test(l)) return withCur(l.includes("十亿") ? "十亿" : "千万");
@@ -428,7 +432,7 @@ const ROW_METRICS: Array<[string, RegExp, string]> = [
 // A dash or n/a occupies its column; it is not a zero or a reason to
 // recast the neighbouring observation as undated.
 const emptyTableCell = /^(?:[–—-]|n\/?a|\(n\/?a\)|not (?:reported|disclosed))$/i;
-const statementCode = String.raw`(?:USD|GBP|EUR|SGD|CNY|RMB|(?:US|SG|S)\$|[$£€¥￥])`;
+const statementCode = String.raw`(?:USD|GBP|EUR|SGD|CNY|RMB|HKD|(?:US|SG|S|HK)\$|[$£€¥￥])`;
 const statementAmount = String.raw`(?:${statementCode}\s*)?[-−]?\d[\d,]*(?:\.\d+)?(?:\s*%|\s*(?:[mb]n|[kmb]|thousand|million|billion)\b|\s*(?:千万|百万|十亿|[千亿万]))?`;
 const statementCell = String.raw`(?:\(\s*${statementAmount}\s*\)|${statementAmount}|[–—-]|n\/?a|\(n\/?a\)|not (?:reported|disclosed))`;
 const isStatementCell = new RegExp(`^${statementCell}$`,"i");
@@ -948,6 +952,9 @@ export function extractMetricsFromText(rawText: string, fallbackPeriod?: string,
 }
 
 const PERIOD_COLUMN_PATTERN = /^(FY\s*['’]?\d{2,4}|(?:Q[1-4]|H[12])\s*[-/]?\s*(?:FY\s*)?20\d{2}|(?:FY\s*)?20\d{2}\s*[-/]?\s*(?:Q[1-4]|H[12])|20\d{2}(?:-(?:0[1-9]|1[0-2])|\s*年(?:第?\s*[一二三四1-4]\s*季度|[上下]半年)?)?)\s*[:：]\s*(.*)$/i;
+export function isPeriodColumn(label: string) {
+  return !/[:：]/.test(label) && PERIOD_COLUMN_PATTERN.test(label + ":");
+}
 const NOTES_COLUMN_PATTERN = /^(?:notes?|remarks?|comment|comments|备注|说明|审计\/财务备注)\s*:/i;
 
 /** A Markdown table "| 指标 | 2024 | 2025 |" read row by row against its year columns. */

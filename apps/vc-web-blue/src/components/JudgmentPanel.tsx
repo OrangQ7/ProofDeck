@@ -62,14 +62,24 @@ export function JudgmentSubject({ subject, data, zh, busy, act, dealId, onFocusR
   }, [actor]);
   const verified = form.status === "verified";
   const effectiveAuthor = form.author.trim() || actor;
-  const canSave = Boolean(effectiveAuthor && form.finding.trim()
-    && (verified ? form.verifiedValue.trim() && form.evidenceIds.length > 0 : form.nextStep.trim() || form.drlItemId));
   const openRequests = data.requests.filter((r) => r.status !== "verified" && r.status !== "not_applicable");
+  const drlItemId = openRequests.some(r => r.id === form.drlItemId) ? form.drlItemId : "";
+  const received = (subject.receivedEvidence ?? []).filter(e => !subject.sources.some(s => s.evidenceId === e.evidenceId));
+  const evidenceIds = form.evidenceIds.filter(id => subject.sources.some(s => s.evidenceId === id) || received.some(e => e.evidenceId === id));
+  const canSave = Boolean(effectiveAuthor && form.finding.trim()
+    && (verified ? form.verifiedValue.trim() && evidenceIds.length > 0 : form.nextStep.trim() || drlItemId));
+  const newFigures = newerFigures(subject);
+  const latest = subject.latest;
+  const statusText = !subject.open ? (zh ? "已关闭" : "Closed")
+    : !latest ? (zh ? "待核实" : "Unverified")
+    : latest.evidenceWithdrawn || newFigures.length ? (zh ? "待重新核实" : "Recheck required")
+    : latest.status === "verified" && !latest.independent ? (zh ? "暂用，待独立核实" : "Provisional")
+    : judgmentStatusLabel(latest.status, zh);
   return (
     <article tabIndex={-1} id={`source-${subject.key}`} data-review-key={subject.key} className="review-subject proof-focus" hidden={!active}>
       <div className="proof-eyebrow" data-proof-anchor="">
         <span><i className="proof-sign" aria-hidden="true"/>{subjectTitle(subject,zh)}</span>
-        <span data-open={subject.open}>{!subject.open?(zh?"已关闭":"Closed"):subject.latest ? judgmentStatusLabel(subject.latest.status,zh):(zh?"待核实":"Unverified")}</span>
+        <span data-open={subject.open}>{statusText}</span>
       </div>
       <h2>{story.question}</h2>
       <ProofFigure story={story} zh={zh} openSource={openSource}/>
@@ -81,7 +91,7 @@ export function JudgmentSubject({ subject, data, zh, busy, act, dealId, onFocusR
         </SourceLine>)}
       </div>
       {subject.latest && <div className="analyst-note">{noteSummary(subject.latest, zh)}</div>}
-      {newerFigures(subject).length ? <div style={{ fontSize: 13, marginTop: 4 }}><b>{zh ? "这条记录之后又有新数字：" : "New figures since this record: "}</b>{newerFigures(subject).join("、")}{zh ? "。需要重新核实。" : ". Verify again."}</div> : null}
+      {newFigures.length ? <div style={{ fontSize: 13, marginTop: 4 }}><b>{zh ? "这条记录之后又有新数字：" : "New figures since this record: "}</b>{newFigures.join("、")}{zh ? "。需要重新核实。" : ". Verify again."}</div> : null}
       <div className="proof-actions">
         <div className="proof-next">
           <span>{zh?"核查材料":"Records to check"}</span>
@@ -115,12 +125,16 @@ export function JudgmentSubject({ subject, data, zh, busy, act, dealId, onFocusR
           className="proof-editor" style={{ display: "grid", gap: 14, marginTop: 16 }}
           onSubmit={(e) => {
             e.preventDefault();
-            void act(() => api.ddRecordJudgment(dealId, {
-              subjectKey: subject.key, status: form.status, finding: form.finding.trim(), icImpact: form.icImpact, priceImpact: form.priceImpact, author: effectiveAuthor,
-              ...(verified ? { verifiedValue: form.verifiedValue.trim(), evidenceIds: form.evidenceIds } : {}),
-              ...(form.nextStep.trim() ? { nextStep: form.nextStep.trim() } : {}),
-              ...(form.drlItemId ? { drlItemId: form.drlItemId } : {}),
-            }), zh ? "已记录核实进展，原始数据与上会条件未变" : "Recorded; original figures and the gate are unchanged").then(() => setOpen(false));
+            if (!canSave || busy) return;
+            void act(async () => {
+              await api.ddRecordJudgment(dealId, {
+                subjectKey: subject.key, status: form.status, finding: form.finding.trim(), icImpact: form.icImpact, priceImpact: form.priceImpact, author: effectiveAuthor,
+                ...(verified ? { verifiedValue: form.verifiedValue.trim(), evidenceIds } : {}),
+                ...(form.nextStep.trim() ? { nextStep: form.nextStep.trim() } : {}),
+                ...(drlItemId ? { drlItemId } : {}),
+              });
+              setOpen(false);
+            }, zh ? "已记录核实进展，原始数据与上会条件未变" : "Recorded. Original figures and the gate are unchanged.");
           }}
         >
           <label className="field-label"><span>{zh ? "核实状态" : "Verification"}</span>
@@ -144,7 +158,7 @@ export function JudgmentSubject({ subject, data, zh, busy, act, dealId, onFocusR
                   {" "}{formatFigure(s.value, zh)} · {sourceLabel(s.materialTitle, s.location, zh)}
                 </label>
               ))}
-              {(subject.receivedEvidence ?? []).map((e) => (
+              {received.map((e) => (
                 <label key={e.evidenceId} style={{ fontSize: 12 }}>
                   <input type="checkbox" checked={form.evidenceIds.includes(e.evidenceId)}
                     onChange={(ev) => setForm({ ...form, evidenceIds: ev.target.checked ? [...form.evidenceIds, e.evidenceId] : form.evidenceIds.filter((id) => id !== e.evidenceId) })} />
@@ -168,7 +182,7 @@ export function JudgmentSubject({ subject, data, zh, busy, act, dealId, onFocusR
           <label className="field-label"><span>{zh ? "下一步补件（未核实时必填，或选一条补件清单）" : "Next request (required unless verified)"}</span>
             <input value={form.nextStep} onChange={(e) => setForm({ ...form, nextStep: e.target.value })} />
           </label>
-          <select value={form.drlItemId} onChange={(e) => setForm({ ...form, drlItemId: e.target.value })}>
+          <select aria-label={zh ? "关联补件" : "Link request"} value={drlItemId} onChange={(e) => setForm({ ...form, drlItemId: e.target.value })}>
             <option value="">{zh ? "（可选）关联补件清单中的一项" : "(optional) link a DRL item"}</option>
             {openRequests.map((r) => <option key={r.id} value={r.id}>{zh ? r.titleZh : r.titleEn}</option>)}
           </select>
@@ -176,7 +190,7 @@ export function JudgmentSubject({ subject, data, zh, busy, act, dealId, onFocusR
             <span style={small}>{zh ? `记录人：${effectiveAuthor}` : `Recorded by: ${effectiveAuthor}`}</span>
             <button type="submit" className="btn-primary" disabled={busy || !canSave}>{zh ? "保存记录" : "Save record"}</button>
           </div>
-          {!canSave ? <div style={small}>{zh ? `缺：${[!form.finding.trim() && "核实发现", verified && !form.verifiedValue.trim() && "采用的数值", verified && !form.evidenceIds.length && "至少一条原文依据", !verified && !form.nextStep.trim() && !form.drlItemId && "下一步补件"].filter(Boolean).join("、")}` : "Fill in the remaining required fields to save."}</div> : null}
+          {!canSave ? <div style={small}>{zh ? `缺：${[!form.finding.trim() && "核实发现", verified && !form.verifiedValue.trim() && "采用的数值", verified && !evidenceIds.length && "至少一条原文依据", !verified && !form.nextStep.trim() && !drlItemId && "下一步补件"].filter(Boolean).join("、")}` : "Fill in the remaining required fields to save."}</div> : null}
         </form>
       ) : null}
     </article>

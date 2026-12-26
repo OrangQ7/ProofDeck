@@ -1,12 +1,12 @@
 // Browser-only readers. Keep the binary data local, including PDF text extraction.
 import type JSZip from "jszip";
+import type { DocumentText, Passage } from "./file-check";
 
 const MiB = 1024 * 1024;
 const maxPages = 100;
 const maxText = 500_000;
 const maxLines = 20_000;
-type Line = { location: string; text: string };
-type Add = (location: string, text: string) => void;
+type Add = (location: string, text: string, cells?: string[], sheet?: string) => void;
 class DocumentError extends Error {}
 
 function limit(zh: boolean, cn: string, en: string): never {
@@ -19,6 +19,41 @@ function decode(data: Uint8Array) {
   const text = new TextDecoder(encoding, { fatal: true }).decode(data);
   if (/[\x00-\x08\x0b\x0e-\x1f]/.test(text)) throw new Error("Binary data");
   return text;
+}
+
+// A quoted amount such as "1,200,000" is one cell. Keep the original
+// record as evidence and its physical start line, even for multiline notes.
+function csv(text: string, zh: boolean, add: Add) {
+  const first = text.split(/\r?\n/, 1)[0];
+  const separator = first.includes("\t") ? "\t" : !first.includes(",") && first.includes(";") ? ";" : ",";
+  let line = 1, start = 0, firstLine = 1;
+  let cells: string[] = [], field = "", quoted = false, closed = false;
+  const malformed = () => limit(zh, "CSV 第 " + firstLine + " 行的引号不完整，请重新导出。",
+    "Check the CSV quotes on line " + firstLine + " or export it again.");
+  for (let i = 0; i <= text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c == null) malformed();
+      if (c === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; }
+        else { quoted = false; closed = true; }
+      } else {
+        if (c === "\n" || (c === "\r" && text[i + 1] !== "\n")) line++;
+        field += c;
+      }
+    } else if (c === separator || c === "\n" || c === "\r" || c == null) {
+      cells.push(field.trim());
+      field = ""; closed = false;
+      if (c === separator) continue;
+      add(zh ? "第 " + firstLine + " 行" : "Line " + firstLine, text.slice(start, i), cells);
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      start = i + 1;
+      firstLine = ++line;
+      cells = [];
+    } else if (c === '"' && !field && !closed) quoted = true;
+    else if (closed && c.trim()) malformed();
+    else field += c;
+  }
 }
 
 async function pdf(data: Uint8Array, zh: boolean, add: Add) {
@@ -211,55 +246,71 @@ async function office(data: Uint8Array, ext: string, zh: boolean, add: Add) {
       const n = row.getAttribute("r") || String(r + 1);
       if (sheet.length > 100 || !/^\d{1,7}$/.test(n)) throw new Error("Invalid row reference");
       const loc = sheet + (zh ? " · 第 " + n + " 行" : " · Row " + n);
-      const values = elements(row, "c").map(c => {
+      const values: string[] = [];
+      for (const c of elements(row, "c")) {
+        // A blank cell is commonly absent from worksheet XML. Use the
+        // actual column reference so subsequent periods never shift left.
+        const ref = c.getAttribute("r");
+        if (ref) {
+          const cell = /^([A-Z]{1,3})(\d{1,7})$/.exec(ref);
+          if (!cell || cell[2] !== n) throw new Error("Invalid cell reference");
+          const column = Array.from(cell[1]).reduce((col, ch) => 26 * col + ch.charCodeAt(0) - 64, 0);
+          if (column > 16384 || column <= values.length) throw new Error("Invalid column reference");
+          while (values.length < column - 1) values.push("");
+        }
         const type = c.getAttribute("t");
-        if (type === "inlineStr") return richText(c);
+        if (type === "inlineStr") { values.push(richText(c)); continue; }
         const val = elements(c, "v")[0]?.textContent ?? "";
         if (!val && elements(c, "f").length) limit(zh, loc + " 有未计算的公式，请在 Excel 中重算并保存。", "Recalculate and save formulas in Excel for " + loc + ".");
+        if (type === "e") limit(zh, loc + " 含 Excel 错误值，请修正后重新保存。", "Fix the Excel error in " + loc + " and save the workbook again.");
         if (type === "s") {
           const s = strings[Number(val)];
           if (!val || s == null) throw new Error("Invalid shared string");
-          return s;
-        }
-        if (type === "b") return val === "1" ? "TRUE" : "FALSE";
-        if (val && percent[Number(c.getAttribute("s"))] && Number.isFinite(Number(val))) {
-          return Number((Number(val) * 100).toPrecision(15)) + "%";
-        }
-        return val;
-      });
+          values.push(s);
+        } else if (type === "b") values.push(val === "1" ? "TRUE" : "FALSE");
+        else if (val && percent[Number(c.getAttribute("s"))] && Number.isFinite(Number(val))) {
+          values.push(Number((Number(val) * 100).toPrecision(15)) + "%");
+        } else values.push(val);
+      }
       // Repeated indexes in sharedStrings can expand a small sheet into enormous rows.
       expandedCells += values.reduce((size, value) => size + value.length, Math.max(0, values.length - 1) * 2);
       if (expandedCells > maxText) {
         limit(zh, "表格内容超过 50 万字符，请拆分。", "The spreadsheet exceeds 500,000 characters. Split it first.");
       }
-      add(loc, values.join("  "));
+      add(loc, values.join("  "), values.map(v=>v.trim()), sheet);
     }
   }
 }
 
-export async function readDocument(file: File, zh: boolean): Promise<Line[]> {
-  const ext = file.name.split(".").pop()?.toLowerCase() || "";
+function checkFile(file: File, zh: boolean) {
+  const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase() || "";
   if (!["pdf", "txt", "md", "csv", "docx", "pptx", "xlsx"].includes(ext)) {
     limit(zh, "支持文字版 PDF、TXT、MD、CSV、DOCX、PPTX 和 XLSX。", "Choose a text PDF, TXT, MD, CSV, DOCX, PPTX or XLSX file.");
   }
   if (!file.size) limit(zh, "文件为空。", "This file is empty.");
   if (file.size > 12 * MiB) limit(zh, "单个文件不可超过 12 MiB，请拆分文件。", "Split the file into parts of at most 12 MiB.");
-  const rows: Line[] = [];
+  return ext;
+}
+
+export async function readDocument(file: File, zh: boolean, buffer?: ArrayBuffer): Promise<Passage[]> {
+  const ext = checkFile(file, zh);
+  const rows: Passage[] = [];
   let length = 0;
-  const add = (location: string, value: string) => {
+  const add: Add = (location, value, cells, sheet) => {
     const text = value.trim();
     if (!text) return;
     length += text.length;
     if (rows.length >= maxLines || length > maxText) limit(zh, "超过 2 万行或 50 万字符，请拆分文件。", "Split the file into at most 20,000 lines and 500,000 characters.");
-    rows.push({ location, text });
+    rows.push({ location, text, ...(cells && { cells }), ...(sheet && { sheet }) });
   };
   const plain = ["txt", "md", "csv"].includes(ext);
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const bytes = new Uint8Array(buffer ?? await file.arrayBuffer());
     if (plain) {
       const text = decode(bytes);
       if (text.length > maxText) limit(zh, "超过 50 万字符，请拆分文件。", "Split the file into at most 500,000 characters.");
-      text.split(/\r\n?|\n/).forEach((line, i) => add(zh ? "第 " + (i + 1) + " 行" : "Line " + (i + 1), line));
+      if (ext === "csv") csv(text, zh, add);
+      else text.split(/\r\n?|\n/).forEach((line, i) => add(zh ? "第 " + (i + 1) + " 行" : "Line " + (i + 1), line));
     } else if (ext === "pdf") await pdf(bytes, zh, add);
     else await office(bytes, ext, zh, add);
   } catch (error) {
@@ -270,4 +321,35 @@ export async function readDocument(file: File, zh: boolean): Promise<Line[]> {
   }
   if (!rows.length) limit(zh, "未找到可读取的正文，请检查文件或先做 OCR。", "No readable text found. Check this file or run OCR first.");
   return rows;
+}
+
+export async function appendDocuments(current: DocumentText[], added: File[], zh: boolean, reading?: (name: string)=>void) {
+  const files = [...current], skipped: string[] = [];
+  const tooMany = () => limit(zh, "每次最多核对 8 份文件，合计不超过 32 MiB。", "Use up to 8 files totalling at most 32 MiB.");
+  if (added.length > 8) tooMany();
+  let size = files.reduce((total, file) => total + file.size, 0);
+  for (const file of added) {
+    reading?.(file.name);
+    try {
+      checkFile(file, zh);
+      const bytes = await file.arrayBuffer();
+      // Fingerprint locally before PDF.js transfers the buffer to its worker.
+      const digest = globalThis.crypto?.subtle && Array.from(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))).join(".");
+      if (digest && files.some(existing => existing.digest === digest)) {
+        skipped.push(file.name);
+        continue;
+      }
+      if (files.some(existing => existing.name === file.name)) {
+        limit(zh, "已有同名文件，请先移除旧版或重命名。", "A file with this name exists. Remove it or rename the new one.");
+      }
+      size += file.size;
+      if (files.length >= 8 || size > 32 * MiB) tooMany();
+      files.push({ name: file.name, size: file.size, digest, rows: await readDocument(file, zh, bytes) });
+    } catch (error) {
+      const reason = error instanceof DocumentError ? error.message : zh ? "读取失败，请重新选择文件。" : "Could not read this file. Select it again.";
+      throw new DocumentError(file.name + " · " + reason);
+    }
+  }
+  return {files, skipped};
 }

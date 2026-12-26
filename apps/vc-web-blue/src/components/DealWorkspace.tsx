@@ -37,6 +37,7 @@ import { CopilotDrawer } from "./CopilotDrawer";
 import { EvidenceDrawer } from "./EvidenceDrawer";
 import type { ValuationPanelHandle } from "./ValuationPanel";
 import { LoadFailure } from "./LoadFailure";
+import { ModuleBoundary } from "./ModuleBoundary";
 import { NavigationMenu } from "./NavigationMenu";
 import { markedFigure } from "./JudgmentPanel";
 import { DdWorkflowPanel } from "./DdWorkflowPanel";
@@ -176,12 +177,11 @@ export function DealWorkspace({ locale, runtime, onRuntime, dealId, initialTab, 
   },[tab]);
   useEffect(()=>{
     const review=()=>{
-      if(valuationPanel.current) valuationPanel.current.leave(()=>switchTab("dd",true));
-      else switchTab("dd",true);
+      leaveValuation(()=>switchTab("dd",true));
     };
     window.addEventListener("proofdeck:review",review);
     return ()=>window.removeEventListener("proofdeck:review",review);
-  },[valuationPanel,switchTab]);
+  },[valuationPanel,switchTab,locale]);
   function leaveValuation(navigate: () => void) {
     if (document.querySelector('.finance-paper[data-dirty="true"]') &&
         !window.confirm(locale==="zh"?"当前工具有未保存的修改，放弃修改并离开吗？":"Discard unsaved changes to this tool?")) return;
@@ -1454,6 +1454,7 @@ export function DealWorkspace({ locale, runtime, onRuntime, dealId, initialTab, 
         </details>
       ) : null}
 
+      <ModuleBoundary zh={locale==="zh"} view={tab}>
       <Suspense fallback={<div className="panel" style={{ padding: 24, color: "var(--ink-secondary)" }}>{locale === "zh" ? "正在加载工具模块…" : "Loading module…"}</div>}>
         {tab === "strategy" ? <DecisionPortfolioPanel dealId={dealId} locale={locale} /> : null}
 
@@ -1493,6 +1494,7 @@ export function DealWorkspace({ locale, runtime, onRuntime, dealId, initialTab, 
           />
         ) : null}
       </Suspense>
+      </ModuleBoundary>
 
       <EvidenceDrawer
         locale={locale}

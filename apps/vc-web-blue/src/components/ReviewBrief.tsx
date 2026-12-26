@@ -26,16 +26,20 @@ export function ReviewBrief({data,zh,subjects,screen,mandate,active,visit,check,
   const headline=noDocs?(zh?"等待项目材料":"Awaiting documents"):held?(zh?"暂缓上会":"Hold for review"):mandate==="checks"?(zh?"仅核对材料":"Document review only"):
     mandate==="outside"?(zh?"超出投资范围":"Outside mandate"):conditional?(zh?"有条件推进":"Conditions outstanding"):
     missing?(zh?"简报待补齐":"In preparation"):(zh?"简报已备齐":"Memo complete");
-  const names=Array.from(new Set([...open,...unmatched].map(s=>metricLabel(s.metricKey,zh))));
+  // Logging a discrepancy as a risk must not remove its figures from the brief.
+  // Only attribute the hold to a topic if its own risk is still critical.
+  const blockingSubjects = open.filter(s => pending.some(c => "conflict:"+c.id === s.key)
+    || blockers.some(r => r.residualRating === "critical" && r.sourceKey?.replace(/^sanity:sanity-impossible-conflict-/, "conflict:") === s.key));
+  const names=Array.from(new Set([...blockingSubjects,...unmatched].map(s=>metricLabel(s.metricKey,zh))));
   const topics=names.slice(0,2).map(n=>zh?n:n.toLowerCase().replace(/^(arr|mrr)$/,v=>v.toUpperCase())).join(zh?" 和 ":" and ")+(names.length>2?(zh?"等指标":" and other figures"):"");
-  const gap = open.length === 1 && !unmatched.length
-    ? views.find(v => v.subject === open[0])?.story.gap : null;
+  const gap = blockingSubjects.length === 1 && !unmatched.length
+    ? views.find(v => v.subject === blockingSubjects[0])?.story.gap : null;
   const amount = gap && gap.number + (gap.unit.startsWith("/") ? "" : " ") + gap.unit;
   const lead=noDocs ? (zh?"还没有可供投委会核查的原文，请先补充项目材料。":"Add project documents before submitting the memo for review.")
-    : held && topics && pending.length && amount
+    : held && topics && amount
     ? (zh ? "两份材料中的 "+topics+" 相差 "+amount+"，提交前请核对原始明细。"
       : "The two sources differ by "+amount+" on "+topics+". Reconcile the figures before submission.")
-    : held&&topics && pending.length
+    : held&&topics
     ? (zh?"现有材料对"+(topics.match(/^[A-Z]/)?" ":"")+topics+"的统计口径不同，需核实后再提交。":"The sources disagree on "+topics+". Reconcile the figures before submission.")
     : held||conditional?(zh?"仍有影响上会的风险，请复核证据和缓释措施。":"Material risks remain open. Review the evidence and proposed mitigations.")
     : mandate==="checks"?(zh?"本次仅核对原文和补件，不参与基金初筛评级。":"This project is limited to document checks. No screening recommendation applies.")

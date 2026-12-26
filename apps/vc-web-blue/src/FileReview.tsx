@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { ArrowLeft, Download, FileText, Plus, Trash2, X } from "lucide-react";
-import { describe, display, question, memo, type Check, type DocumentText } from "./file-check";
-import { readDocument } from "./public-files";
+import { describe, display, question, memo, sourceLocation, type Check, type DocumentText } from "./file-check";
+import { appendDocuments } from "./public-files";
 
 function analyze(files:DocumentText[],zh:boolean) {
   return new Promise<Check[]>((resolve,reject) => {
@@ -22,11 +22,13 @@ function analyze(files:DocumentText[],zh:boolean) {
   });
 }
 
-export function FileReview({zh}:{zh:boolean}) {
+export function FileReview({zh:initialZh}:{zh:boolean}) {
+  const [zh,setZh] = useState(initialZh);
   const [files,setFiles] = useState<DocumentText[]>([]);
   const [checks,setChecks] = useState<Check[]>([]);
   const [busy,setBusy] = useState("");
   const [error,setError] = useState("");
+  const [skipped,setSkipped] = useState<string[]>([]);
   const [questions,setQuestions] = useState<Record<string,string>>({});
   const [note,setNote] = useState("");
   const [tab,setTab] = useState(0);
@@ -34,12 +36,18 @@ export function FileReview({zh}:{zh:boolean}) {
   const [drag,setDrag] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const working = useRef(false);
-  const dirty = files.length > 0 || Boolean(note);
+  const dirty = files.length > 0 || Boolean(note) || Boolean(busy);
   const gaps = checks.filter(g=>g.gap);
   const title = zh ? "核对我的材料" : "Check my files";
   const discard = zh ? "清空当前材料和记录？" : "Clear these documents and notes?";
   const report = () => memo(files,checks,questions,note,zh);
-  useEffect(()=>{ document.title = title + " · ProofDeck"; },[title]);
+  useEffect(()=>{
+    document.title = title + " · ProofDeck";
+    document.documentElement.lang = zh ? "zh-CN" : "en";
+    const url = new URL(window.location.href);
+    url.searchParams.set("lang",zh ? "zh" : "en");
+    window.history.replaceState(window.history.state,"",url);
+  },[title,zh]);
   useEffect(()=>{
     if (!dirty) return;
     const confirm = (e:BeforeUnloadEvent) => {e.preventDefault(); e.returnValue=true;};
@@ -51,19 +59,14 @@ export function FileReview({zh}:{zh:boolean}) {
     if (working.current) return;
     working.current = true;
     setError("");
+    setSkipped([]);
     try {
-      if (added.length + next.length > 8 || [...next,...added].reduce((n,f)=>n+f.size,0) > 32*1024*1024) {
-        throw Error(zh?"每次最多核对 8 份文件，合计不超过 32 MiB。":"Use up to 8 files totalling at most 32 MiB.");
-      }
-      for (const file of added) {
-        if (next.some(f=>f.name===file.name)) throw Error(file.name + (zh ? " 已在列表中，请先移除或重命名。" : " is already in the list. Remove or rename it first."));
-        setBusy((zh ? "正在读取 " : "Reading ") + file.name);
-        try {
-          next.push({name:file.name, size:file.size, rows:await readDocument(file,zh)});
-        } catch (err) { throw Error(file.name + " · " + (err as Error).message); }
-      }
+      const batch = await appendDocuments(next,added,zh,name=>setBusy((zh ? "正在读取 " : "Reading ") + name));
+      if (added.length && batch.files.length === next.length) { setSkipped(batch.skipped); return; }
+      next = batch.files;
       setBusy(zh ? "正在核对数字…" : "Checking figures…");
       const result = next.length ? await analyze(next,zh) : [];
+      setSkipped(batch.skipped);
       setFiles(next);
       setChecks(result);
       setSelected(0);
@@ -72,6 +75,33 @@ export function FileReview({zh}:{zh:boolean}) {
       setTab(result.length && !result[0].gap ? 1 : 0);
     } catch(err) { setError((err as Error).message); }
     finally { setBusy(""); working.current=false; }
+  }
+
+  const samples = ["Seed","Finance"].map(kind=>(zh?"Chengchuan":"Brackenfield")+"-"+kind+".pdf");
+  async function tryExample() {
+    if (working.current || files.length) return;
+    working.current=true;
+    setError("");
+    setBusy(zh?"正在打开两份示例…":"Opening both documents…");
+    const controller = new AbortController();
+    const timeout = setTimeout(()=>controller.abort(), 15000);
+    let pair:File[];
+    try {
+      pair = await Promise.all(samples.map(async name=>{
+        const response = await fetch("/cases/"+name,{signal:controller.signal});
+        if (!response.ok) throw Error();
+        return new File([await response.blob()],name,{type:"application/pdf"});
+      }));
+    } catch {
+      setError(zh?"示例加载失败，请重试或直接选择自己的文件。":"Could not open the examples. Retry or choose your own documents.");
+      setBusy("");
+      return;
+    } finally {
+      clearTimeout(timeout);
+      controller.abort();
+      working.current=false;
+    }
+    await change([],pair);
   }
 
   function download() {
@@ -85,7 +115,7 @@ export function FileReview({zh}:{zh:boolean}) {
     <header>
       <a href={zh?"/cn":"/en"}><ArrowLeft size={16}/> ProofDeck</a>
       <span>{zh ? "浏览器本地核对" : "In-browser review"}</span>
-      <a href={"?lang="+(zh?"en":"zh")}>{zh?"English":"中文"}</a>
+      <button className="site-language" disabled={!!busy} type="button" lang={zh?"en":"zh-CN"} onClick={()=>setZh(!zh)}>{zh?"English":"中文"}</button>
     </header>
     <h1>{title}</h1>
     <p>{zh?"选同一家公司的 BP 和财务材料，对照数字和原文，整理补件问题。":"Compare the pitch deck with supporting documents, trace the figures and draft follow-up questions."}</p>
@@ -100,11 +130,15 @@ export function FileReview({zh}:{zh:boolean}) {
       <span>{zh?"文字版 PDF、Word、PPT、Excel、TXT、MD、CSV":"Text PDFs, DOCX, PPTX, XLSX, TXT, MD, CSV"} · {zh?"最多 8 份，每份 12 MiB，总计 32 MiB":"8 files · 12 MiB each · 32 MiB total"}</span>
     </button>
     {error&&<p role="alert">{error}</p>}
+    {!!skipped.length&&<p role="status">{zh?"已跳过内容相同的文件 · ":"Skipped duplicate files · "}{skipped.join(zh?"、":", ")}</p>}
     {!files.length&&<section className="pf-example">
-      <h2>{zh?"想先试一组文件？":"Need a pair of documents?"}</h2>
-      <p>{zh?"下载两份虚构的项目材料，一起拖入上方区域。核对第 2 页的 ARR 和财务说明。":"Download both fictional files, then drop them together above. Compare the ARR on page 2 with the finance note."}</p>
-      {["Seed","Finance"].map((kind,i)=><a key={kind} href={"/cases/"+(zh?"Chengchuan":"Brackenfield")+"-"+kind+".pdf"} download>
+      <h2>{zh?"先用示例试一次":"Try the sample files"}</h2>
+      <p>{zh?"对照一家虚构公司的商业计划书和财务说明，看看两份材料里的 ARR 相差多少。":"Check the ARR in a fictional company’s pitch deck against its finance note."}</p>
+      <div className="pf-actions">
+      <button className="btn-secondary pf-try" type="button" disabled={!!busy} onClick={tryExample}>{zh?"直接核对两份示例":"Compare both PDFs"} →</button>
+      {samples.map((name,i)=><a key={name} href={"/cases/"+name} download>
         <Download size={15}/>{(zh?["商业计划书","财务说明"]:["Pitch deck","Finance note"])[i]} · PDF</a>)}
+      </div>
     </section>}
     {!!files.length&&<>
       <section className="pf-files">
@@ -131,8 +165,8 @@ export function FileReview({zh}:{zh:boolean}) {
               <h2>{describe(g,zh)}</h2>
               {g.figures.map((row,i)=><div className="pf-row" key={i}>
                 <strong>{display(row.value)}</strong>
-                <span>{row.filename} · {row.location}</span>
-                <blockquote>{row.text}</blockquote>
+                <span>{row.filename} · {sourceLocation(row.location,zh)}</span>
+                <blockquote>{row.header && <>{row.header}<br/></>}{row.text}</blockquote>
               </div>)}
               {g.gap && <label>{zh?"补件问题 · 将写入简报":"Follow-up request · included in memo"}
                 <textarea value={questions[g.key]??question(g,zh)} onChange={e=>setQuestions({...questions,[g.key]:e.target.value})}/>

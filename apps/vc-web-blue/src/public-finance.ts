@@ -25,13 +25,16 @@ function valuation(current: Snapshot, patch: Snapshot) {
     vcm: { ...old.vcm, ...patch.vcm }, comps: { ...old.comps, ...patch.comps },
     transactionSources: { ...old.transactionSources! }, arrBasis: old.arrBasis,
   };
+  if (patch.roundRaiseAmount !== undefined && !Number.isFinite(patch.roundRaiseAmount))
+    throw new Error("请填写整轮募资金额。 / Enter the total round size.");
   for (const field of transactionFields) {
     if (input[field] !== old[field]) input.transactionSources![field] = { kind: "analyst" };
   }
   if (input.currentArr !== old.currentArr) {
     if (old.arrBasis?.kind === "unverified_conflict" || old.arrBasis?.kind === "fx_missing")
       throw new Error("请先核对收入依据。 / Reconcile the revenue sources first.");
-    input.arrBasis = { kind: input.currentArr == null ? "analyst_cleared" : "analyst", metric: old.arrBasis?.metric ?? "arr" };
+    input.arrBasis = input.currentArr == null ? { kind: "analyst_cleared", metric: old.arrBasis?.metric ?? "arr" }
+      : { kind: "analyst", metric: old.arrBasis?.metric === "revenue" ? "revenue" : "arr" };
     if (input.comps.metricBasis !== "forward" && old.comps.metricValue === old.currentArr &&
         input.comps.metricValue === old.comps.metricValue) input.comps.metricValue = input.currentArr;
   }
@@ -57,12 +60,33 @@ function waterfall(current: Snapshot, model: Snapshot, patch: Snapshot | null, e
   } else throw new Error("请选择稀释情景。 / Select a dilution scenario.");
   if (!["entered", "hypothetical", "verified"].includes(input.termsStatus ?? ""))
     throw new Error("请选择条款状态。 / Select a terms status.");
+  // Existing evidence only supports the terms that were actually checked.
+  if (input.termsStatus === "verified" && patch) {
+    const fields = ["seniority", "liquidationMultiple", "participating", "participationCapMultiple", "safeNote",
+      "priorLiquidationStack", "annualDividendPct", "esopPoolPct", "esopTiming", "holdingYears", "existingInvestorPct"] as const;
+    const changed = fields.some(key => JSON.stringify(input[key]) !== JSON.stringify(current.input[key]));
+    if (changed && patch.termsStatus !== "verified") {
+      input.termsStatus = "entered";
+      input.termEvidence = {};
+    } else if (changed && !patch.termEvidence) {
+      throw new Error("请重新核对修改后的条款。 / Review the amended terms against their sources.");
+    }
+  }
   if (input.termsStatus === "verified") {
     const eligible = new Set(evidence.filter(e => !e.disabledAt && !e.publicLead && e.evidenceType !== "analyst_note").map(e => e.id));
     if (!termEvidenceFields.every(field => eligible.has(input.termEvidence?.[field])))
       throw new Error("请为所有条款选择依据。 / Cite the source for each term.");
   }
-  const output = evaluateWaterfallModel(input);
+  let output: ReturnType<typeof evaluateWaterfallModel>;
+  try {
+    output = evaluateWaterfallModel(input);
+  } catch (error) {
+    if (error instanceof Error && error.message === "vc_waterfall_equity_exceeds_100")
+      throw new Error("本轮融资、转换及期权池的股比合计超过 100%，请核对交易金额和条款。 / The round, conversions and option pool exceed 100% ownership.");
+    if (error instanceof Error && error.message.startsWith("vc_invalid_waterfall_"))
+      throw new Error("请核对分配条款及股比。 / Check the terms and ownership inputs.");
+    throw error;
+  }
   return {
     input, output, persisted: Boolean(patch || current.persisted), version: crypto.randomUUID(),
     scenario: {
