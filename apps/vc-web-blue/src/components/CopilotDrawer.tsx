@@ -1,3 +1,4 @@
+import { publicSite } from "../sample";
 import { Brain, Check, CheckCircle2, Eye, FileText, Loader2, Send, Sliders, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnalystResponse, RetryAnalysis } from "./AnalystResponse";
@@ -270,7 +271,7 @@ function CopilotSession({
               : `Propose score overrides, insights & memory · charts sync on confirm`}
           </div>
         </div>
-        {onEvidence && <button type="button" className="analyst-switch" disabled={busy || !!applyingTurnId} onClick={() => { setEditing(v => !v); setError(null); }}>
+        {!publicSite && onEvidence && <button type="button" className="analyst-switch" disabled={busy || !!applyingTurnId} onClick={() => { setEditing(v => !v); setError(null); }}>
           {editing ? (zh ? "返回分析" : "Analyze") : (zh ? "建议修改" : "Suggest edits")}
         </button>}
         <button type="button" className="btn-icon" onClick={onClose} aria-label={zh ? "关闭" : "Close"}>
@@ -284,7 +285,7 @@ function CopilotSession({
             onClick={() => void sendInstruction(zh ? cn : en, mode)}>{zh ? cn : en}</button>)}
       </div>}
       <div className="copilot-body" ref={body} aria-live="polite">
-        {analyzing && !turns.length && <p className="copilot-hint">{runtime === "local"
+        {analyzing && !turns.length && <p className="copilot-hint">{publicSite ? (zh ? "输入 ARR、合同或客户，检索两份材料中的原文。" : "Search both files for ARR, contracts or customers.") : runtime === "local"
           ? (zh ? "可按上方视角查找原文，也可以直接问问题或测算股比。若需 AI 分析，请前往「基金与模型设置」。"
             : "Choose a review to find passages, ask a question or check entry ownership. Enable AI in Fund & Model Settings for analysis.")
           : zh
@@ -430,7 +431,7 @@ function CopilotSession({
             }
           }}
           placeholder={
-            analyzing ? (zh ? "查原文、核对收入或测算投后股比…" : "Find evidence or check entry ownership…") : locale === "zh"
+            publicSite ? (zh ? "搜索材料中的关键词…" : "Search the documents…") : analyzing ? (zh ? "查原文、核对收入或测算投后股比…" : "Find evidence or check entry ownership…") : locale === "zh"
               ? "输入修改指令，如：把灵犀产品分降到2.5并写进早会结论… (Enter 发送)"
               : "Type an instruction, e.g. Lower product score to 2.5 and add to insights…"
           }

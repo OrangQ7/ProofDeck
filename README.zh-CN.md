@@ -4,6 +4,10 @@
 
 [下载最新版 ZIP](https://github.com/OrangQ7/ProofDeck/archive/refs/heads/main.zip) · [English](README.md)
 
+## 发布浏览器版
+
+使用 Node.js 24，在仓库根目录依次运行 `npm ci`、`npm run build`，只发布生成的 `site-dist` 目录。详见[部署说明](WEB.md)。中英文示例支持查阅原文、编辑补件和试算。选择「核对我的材料」可在当前浏览器标签页内读取多份文件、对照数字、编辑追问并导出文本简报。需要持久保存项目或连接 AI 时，请使用下方的本地完整版。
+
 ## 体验新版 ProofDeck Blue
 
 安装 Node.js 24，下载并解压 ZIP，在含有 `package.json` 的目录打开终端。首次运行先安装依赖。

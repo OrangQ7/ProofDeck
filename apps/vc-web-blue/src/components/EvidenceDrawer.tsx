@@ -1,3 +1,4 @@
+import { publicSite } from "../sample";
 import { Ban, CheckCircle2, FileText, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
@@ -131,6 +132,8 @@ function EvidenceDialog({ locale, item, onClose, onUpdated }: EvidenceDrawerProp
             <code>{item.contentHash.slice(0, 24)}…</code>
           </div>
 
+          {publicSite ? <a className="btn-secondary" href={"/cases/" + encodeURIComponent(item.materialTitle) + "#page=" + Number(item.locationValue)}
+            target="_blank" rel="noopener noreferrer">{locale === "zh" ? "查看 PDF 原页 ↗" : "Open PDF page ↗"}</a> :
           <div className="drawer-actions-box">
             <label className="drawer-label">
               {locale === "zh" ? "核实 / 修改备注（选填）" : "Verification / edit note (optional)"}
@@ -165,7 +168,7 @@ function EvidenceDialog({ locale, item, onClose, onUpdated }: EvidenceDrawerProp
                   : (locale === "zh" ? "禁用此条" : "Disable")}
               </button>
             </div>
-          </div>
+          </div>}
         </div>
       </div>
     </dialog>

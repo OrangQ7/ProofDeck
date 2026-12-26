@@ -1,4 +1,4 @@
-import { sample } from "../sample";
+import { sample, publicSite } from "../sample";
 import { ArrowRight, BookMarked, Briefcase, Globe, Inbox, Layers, Plus, Search, Settings } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -77,7 +77,8 @@ export function CommandPalette({
     ];
 
     return [...dealItems, ...actionItems, ...navItems].filter(item =>
-      !sample || !["act:new", "act:intake", "nav:settings"].includes(item.id));
+      (!import.meta.env?.PD_WEB || !["act:intake","nav:settings"].includes(item.id)) &&
+      (!publicSite || item.id !== "nav:memory") && (!sample || !["act:new", "act:intake", "nav:settings"].includes(item.id)));
   }, [deals, zh, onSelectDeal, onNavigate, onNewDeal, onOpenIntake, onToggleLocale, onClose]);
 
   const filtered = useMemo(() => {

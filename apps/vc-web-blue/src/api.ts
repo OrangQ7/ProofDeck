@@ -1,4 +1,4 @@
-import { samplePath } from "./sample";
+import { samplePath, publicSite } from "./sample";
 import { getActor } from "./actor";
 
 // Open the gateway's temporary training database before mounting any workspace views.
@@ -294,6 +294,10 @@ export class ApiRequestError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (publicSite) {
+    const { siteRequest } = await import("./site-api");
+    return siteRequest<T>(path, init);
+  }
   const read = !init?.method || init.method === "GET";
   const timeout = read && !init?.signal ? AbortSignal.timeout(15_000) : undefined;
   try {
@@ -307,6 +311,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         ...(init?.headers ?? {}),
       },
     });
+    if (response.status === 401 && import.meta.env?.PD_WEB) window.dispatchEvent(new Event("trial-expired"));
     if (!response.ok) {
       const body = await response.text();
       const kind = response.status === 404 ? "missing"

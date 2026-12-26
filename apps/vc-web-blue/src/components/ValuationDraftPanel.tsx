@@ -1,4 +1,4 @@
-import { samplePath } from "../sample";
+import { samplePath, publicSite } from "../sample";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useActor } from "../actor";
 import { ApiRequestError, vcApi, type DdWorkflowDto, type DraftFieldDto, type DraftFieldKey, type DraftMultipleBasis, type DraftScenarioDto, type DraftValueKind, type ValuationDraftDto } from "../api";
@@ -135,6 +135,10 @@ export function ValuationDraftPanel({ dealId, zh, version, onInspectEvidence, on
     return vcApi.valuationDraftSource(dealId, { materialId: id });
   }, zh ? `已读取「${file.name}」。数值先放在原值一栏，还没有人确认。` : `Read "${file.name}". Values are listed as stated, not confirmed.`);
 
+  if (publicSite) return <section className="vl-draft">
+    <a className="btn-secondary" download href="/cases/valuation-template.xlsx">{zh ? "下载估值模板" : "Download valuation template"}</a>
+    <p className="muted-copy">{zh ? "可在模型中调整假设。材料导入和审批请使用本地完整版。" : "Edit assumptions in the model. Import and approval are available in the full workspace."}</p>
+  </section>;
   if (unavailable) {
     return <section className="panel" style={{ padding: 18, ...small }}>{zh ? "估值草稿需要重启后端才能使用。" : "Restart the backend to use the valuation draft."}</section>;
   }

@@ -4,7 +4,9 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 
 import { useActor } from "./actor";
 
-import { sample } from "./sample";
+import { webTrial } from "../../vc-web/src/case-mode";
+import { TrialNotice, TrialExpiry } from "../../vc-web/src/components/WebStart";
+import { publicSite, sample } from "./sample";
 import { compareDeals, isSample, pipelineCounts, groupOf, type DealScope } from "./pipeline";
 import { vcApi, type RuntimeConfigDto, type DashboardDeal, type ProfilePreview } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
@@ -20,6 +22,7 @@ const DealWorkspace = lazy(() => import("./components/DealWorkspace").then(m => 
 const FundPortfolioSimPanel = lazy(() => import("./components/FundPortfolioSimPanel").then(m => ({ default: m.FundPortfolioSimPanel })));
 const MemoryLedger = lazy(() => import("./components/MemoryLedger").then(m => ({ default: m.MemoryLedger })));
 const FundSettingsPanel = lazy(() => import("./components/FundSettingsPanel").then(m => ({ default: m.FundSettingsPanel })));
+const SiteOverview = lazy(() => import("./components/SiteOverview").then(m => ({ default: m.SiteOverview })));
 const PipelineCharts = lazy(() => import("./components/PipelineCharts").then(m => ({ default: m.PipelineCharts })));
 const DealCompareView = lazy(() => import("./components/DealCompareView").then(m => ({ default: m.DealCompareView })));
 const ChannelIntakeModal = lazy(() => import("./components/ChannelIntakeModal").then(m => ({ default: m.ChannelIntakeModal })));
@@ -47,7 +50,7 @@ function readUrlState() {
   const params = new URLSearchParams(window.location.search);
   const lang = params.get("lang") === "en" ? "en" : "zh";
   const sec = params.get("section");
-  const section: NavSection = sec === "memory" || (!sample && sec === "settings") || sec === "portfolio" ? sec : "deals";
+  const section: NavSection = (!publicSite && sec === "memory") || (!sample && !webTrial && sec === "settings") || sec === "portfolio" ? sec : "deals";
   const dealId = params.get("deal") || null;
   return { lang: lang as Locale, section, dealId };
 }
@@ -155,7 +158,7 @@ export function App() {
     const existingTab = new URLSearchParams(window.location.search).get("tab");
     const params = new URLSearchParams();
     if (sample) params.set("sample", sample);
-    if (locale !== "zh") params.set("lang", locale);
+    if (publicSite || locale !== "zh") params.set("lang", locale);
     if (section !== "deals") params.set("section", section);
     if (selectedDealId && section === "deals") {
       params.set("deal", selectedDealId);
@@ -333,7 +336,7 @@ export function App() {
               ["inbox",Inbox,zh?"收件箱":"Inbox"],
               ["portfolio",Landmark,zh?"基金组合模拟":"Portfolio simulator"],
               ["memory",Library,t(locale,"navMemory")],
-            ] as const).filter(([key]) => !sample || key !== "inbox").map(([key,Icon,label])=>
+            ] as const).filter(([key]) => (!sample && !webTrial || key !== "inbox") && (!publicSite || key !== "memory")).map(([key,Icon,label])=>
               <button type="button" key={key} aria-label={label} title={key==="inbox"?(zh?"微信 / 飞书收件箱":"WeChat / Feishu intake"):label}
                 aria-current={section===key?"page":undefined}
                 onClick={()=>{ if(key==="inbox"){setMenuOpen(false);setIntakeOpen(true)}else navigate(key) }}>
@@ -349,7 +352,7 @@ export function App() {
             </button>)}
           </section>}
         </div>
-        {!sample && <><button type="button" className="desk-config" aria-label={t(locale,"navSettings")} title={t(locale,"navSettings")}
+        {!sample && !webTrial && <><button type="button" className="desk-config" aria-label={t(locale,"navSettings")} title={t(locale,"navSettings")}
           aria-current={section==="settings"?"page":undefined} onClick={()=>navigate("settings")}>
           <Settings2 size={17}/><span>{t(locale,"navSettings")}</span>
         </button>
@@ -420,8 +423,14 @@ export function App() {
       </aside>
 
       <main id="main-content" className="main">
-        {sample && <div className="sample-notice">
-          <span>{zh ? "虚构示例 · 仅本地核查，请返回工作区上传资料或启用 AI" : "Fictional sample · Return to your workspace to upload files or enable AI."}</span>
+        {webTrial && <><TrialNotice zh={zh}/><TrialExpiry/></>}
+        {publicSite && <div className="site-strip">
+          <span>{zh ? "互动示例 · 刷新后重置" : "Interactive sample · Reload to reset"}</span>
+          <a href={zh ? "/en" : "/cn"}>{zh ? "English" : "中文"}</a>
+          <a href="https://github.com/OrangQ7/ProofDeck" target="_blank" rel="noopener noreferrer">{zh ? "下载完整版 ↗" : "Get full version ↗"}</a>
+        </div>}
+        {sample && !publicSite && <div className="sample-notice">
+          <span>{webTrial ? (zh ? "虚构示例 · 请返回工作区导入材料" : "Fictional sample · Return to the workspace to import files.") : zh ? "虚构示例 · 仅本地核查，请返回工作区上传资料或启用 AI" : "Fictional sample · Return to your workspace to upload files or enable AI."}</span>
           <a href={zh ? "/" : "/?lang=en"}>{zh ? "返回工作区" : "Exit sample"}</a>
         </div>}
         <Suspense fallback={loading}>
@@ -474,6 +483,10 @@ export function App() {
                     {locale==="zh"?`共 ${counts.all} 个项目 · ${counts.openConflicts} 项冲突待核实`:`${counts.all} deals · ${counts.openConflicts} open conflicts`}
                   </span>}
                 </div>
+                {publicSite && <div className="site-actions">
+                  <a className="btn-secondary" href={"/review?lang="+locale} target="_blank" rel="noopener noreferrer"><Upload size={15}/>{zh ? "核对我的材料" : "Check my files"}</a>
+                  {deals[0] && <button type="button" className="btn-primary" onClick={() => navigate("deals", deals[0].id, undefined, true)}>{zh ? "查看收入差异" : "Review ARR gap"} →</button>}
+                </div>}
                 {!sample && <div className="pipeline-actions">
                   <button type="button" className="btn-secondary"
                     onClick={() => window.location.assign(zh ? "/?sample=cn" : "/?lang=en&sample=uk")}>
@@ -500,7 +513,9 @@ export function App() {
                 </div>}
               </header>
 
-              {showOverview && deals.length > 0 ? (
+              {showOverview && publicSite && deals[0] ? (
+                <Suspense fallback={loading}><SiteOverview id={deals[0].id} zh={zh} open={()=>navigate("deals",deals[0].id,undefined,true)} /></Suspense>
+              ) : showOverview && deals.length > 0 ? (
                 <section className="overview-tray pd-overview" aria-label={locale === "zh" ? "组合概览" : "Portfolio overview"}>
                   <PortfolioSnapshot locale={locale} counts={counts} filter={filter} onFilter={next=>{setFilter(next);setQuery("");
                       if(window.innerWidth<=760) document.getElementById("deal-grid")?.scrollIntoView({block:"start"});

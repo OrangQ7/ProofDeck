@@ -8,6 +8,8 @@ const labels: Record<string, [string, string]> = {
   tension: ["待核查的差异", "Potential tension"], consistent: ["可以相互解释", "Reconciled"],
   objection: ["反对理由", "Bear case"], rebuttal: ["什么能消除疑虑", "Counterevidence"],
   answer: ["分析", "Analysis"], gap: ["证据不足", "Evidence gap"],
+  local_matches: ["已按关键词匹配原文，点击引文可核对出处。", "Keyword matches. Open a passage to check its source."],
+  no_matches: ["没有匹配的原文，请换个关键词。", "No matching passages. Try a different keyword."],
   empty: ["暂无可分析的原文。请检查文件解析状态与 AI 授权。", "No eligible text. Check parsing and permissions."],
   one_file: ["跨文件核查需要至少两份有可读原文的材料。", "Cross-checking needs readable text from two files."],
   offline: ["离线检索结果。需要生成分析时，请在「基金与模型设置」中启用 AI。", "Local results. To generate an analysis, enable AI in Fund & Model Settings."],

@@ -7,6 +7,7 @@
     "node": ">=22.16"
   },
   "scripts": {
+    "build": "node --import tsx scripts/build-site.mjs",
     "eval:recovery": "node --import tsx --require ./scripts/offline-only.cjs apps/gateway/eval/recovery.ts",
     "eval:diagnose": "node --import tsx --require ./scripts/offline-only.cjs scripts/eval-diagnose.mjs",
     "rc:verify": "node scripts/rc.mjs",

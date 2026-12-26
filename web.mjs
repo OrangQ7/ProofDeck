@@ -12,7 +12,7 @@ import react from '@vitejs/plugin-react'
 const base=import.meta.dirname
 const dist=join(base,'web-dist')
 export async function compile(){
-  await build({root:join(base,'apps/vc-web'),publicDir:false,envFile:false,configFile:false,plugins:[react()],
+  await build({root:join(base,'apps/vc-web-blue'),publicDir:false,envFile:false,configFile:false,plugins:[react()],
     logLevel:'warn',define:{'import.meta.env.PD_WEB':'true'},build:{outDir:dist,emptyOutDir:true,chunkSizeWarningLimit:1500}})
 }
 const types={'.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.woff2':'font/woff2'}

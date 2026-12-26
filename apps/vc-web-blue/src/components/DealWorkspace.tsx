@@ -45,7 +45,7 @@ import { ProjectBriefSummary } from "./ProjectBriefSummary";
 import { RubricMatrixPanel } from "./RubricMatrixPanel";
 import { decodeEntities, formatFigure, geoLabel, isPublicFilingTitle, materialMeta, metricLabel, noteTagLabel, sourceLabel, stageLabel } from "../text";
 import type { RuntimeConfigDto } from "../api";
-import { sample } from "../sample";
+import { sample, publicSite } from "../sample";
 import { isLocalResult, isSample } from "../pipeline";
 import { confirmCurrentMode, runLabel } from "../screening-mode";
 import { outsideEarlyTemplate, scopeWorkspace } from "../stage-scope";
@@ -738,7 +738,7 @@ export function DealWorkspace({ locale, runtime, onRuntime, dealId, initialTab, 
                             : (locale === "zh" ? "闭环动作：核对原文口径后，直接发给创始人补件。" : "Workflow: verify citations, then request primary breakdown in DRL.")}
                         </span>
                         <div style={{ display: "inline-flex", gap: 6 }}>
-                          <button
+                          {!publicSite && <button
                             type="button"
                             className="btn-secondary"
                             style={{ fontSize: 12, padding: "4px 8px" }}
@@ -753,7 +753,7 @@ export function DealWorkspace({ locale, runtime, onRuntime, dealId, initialTab, 
                             }}
                           >
                             {locale === "zh" ? "判为误报" : "Mark false positive"}
-                          </button>
+                          </button>}
                           {!hasDrl ? (
                             <button
                               type="button"
@@ -1056,6 +1056,7 @@ export function DealWorkspace({ locale, runtime, onRuntime, dealId, initialTab, 
                             </div>
                           </div>
                         </div>
+                        {publicSite ? <a className="btn-secondary" href={"/cases/" + encodeURIComponent(m.title)} target="_blank" rel="noopener noreferrer">PDF ↗</a> :
                         <label className="mat-toggle" title={locale === "zh" ? "允许该文件参与后续离线核对和 AI 初筛" : "Include in local checks and AI screening"}>
                           <input
                             type="checkbox"
@@ -1071,7 +1072,7 @@ export function DealWorkspace({ locale, runtime, onRuntime, dealId, initialTab, 
                             }}
                           />
                           {locale === "zh" ? "纳入初筛" : "Use for screening"}
-                        </label>
+                        </label>}
                       </div>
                     ))}
                   </div>
@@ -1110,7 +1111,7 @@ export function DealWorkspace({ locale, runtime, onRuntime, dealId, initialTab, 
           <section className="panel">
             <div className="panel-head">
               <h2>{locale === "zh" ? "待评估公开线索（未核实）" : "Public Web Leads (Unverified)"}</h2>
-              <button type="button" className="btn-secondary" disabled={ddBusy || Boolean(sample)} onClick={() => void runExternalDd()}>
+              <button type="button" className="btn-secondary" disabled={ddBusy || Boolean(sample) || Boolean(import.meta.env?.PD_WEB)} onClick={() => void runExternalDd()}>
                 {ddBusy ? <Loader2 size={14} className="spin" /> : <Globe size={14} />}
                 {ddBusy ? (locale === "zh" ? "检索公开线索…" : "Searching…") : (locale === "zh" ? "查找公开来源" : "Find public sources")}
               </button>
@@ -1322,7 +1323,7 @@ export function DealWorkspace({ locale, runtime, onRuntime, dealId, initialTab, 
                   {locale === "zh" ? "记录合伙人最终决策" : "Record Partner Decision"}
                 </h2>
               </div>
-              {checkOnly ? (
+              {publicSite ? <p className="muted-copy">{locale === "zh" ? "示例不会保存正式决策，可在下方试写讨论笔记。" : "Use the notes below to explore a decision. Official approvals are available in the full workspace."}</p> : checkOnly ? (
                 <p className="muted-copy">{locale === "zh" ? "仅核对项目不使用初筛决策表。" : "The screening decision form does not apply to check-only deals."}</p>
               ) : !latestRun ? (
                 <p className="muted-copy">{locale === "zh" ? "请先完成一次初筛。" : "Complete a screening run first."}</p>

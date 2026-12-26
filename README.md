@@ -4,6 +4,10 @@
 
 [Download the latest ZIP](https://github.com/OrangQ7/ProofDeck/archive/refs/heads/main.zip) · [中文使用说明](README.zh-CN.md) · [Run the full workspace](#run-the-full-workspace)
 
+## Publish the browser version
+
+Run `npm ci` and `npm run build` from this folder with Node.js 24. Publish **site-dist** only. The [deployment notes](WEB.md) cover Vercel, language links and browser file checks. The public build includes two fictional cases. **Check my files** reads documents in your browser and exports a text memo. The full local workspace below supports saved projects and optional AI.
+
 ## Try ProofDeck Blue
 
 Use the interface from the product tour to check a revenue claim and take the open question into an IC memo. Install Node.js 24, extract the ZIP and run these commands in the folder containing `package.json`.

@@ -19,25 +19,37 @@ import "./styles/valuation-lens.css";
 import "./styles/forensics-lens.css";
 import "./styles/returns-lens.css";
 
-import { sample } from "./sample";
+import { sample, publicSite, siteLocale } from "./sample";
 import { openSample } from "./api";
 
 const root = createRoot(document.getElementById("root")!);
 async function start() {
   const url = new URL(window.location.href);
+  if (publicSite) {
+    const lang = siteLocale(url, navigator.language);
+    url.searchParams.set("lang", lang);
+    document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
+    await import("./styles/public-site.css");
+    if (url.pathname === "/review") {
+      const { FileReview } = await import("./FileReview");
+      root.render(<FileReview zh={lang === "zh"} />);
+      return;
+    }
+    window.history.replaceState(null, "", url);
+  }
   const en = url.searchParams.get("lang") === "en";
   if (sample) {
     root.render(<div className="empty-state" role="status">{en ? "Opening sample…" : "正在打开示例…"}</div>);
     try {
       const id = await openSample();
-      if (url.searchParams.has("deal") && url.searchParams.get("deal") !== id) {
+      if ((url.searchParams.has("deal") || publicSite && (url.searchParams.has("tab") || url.pathname === "/demo")) && url.searchParams.get("deal") !== id) {
         url.searchParams.set("deal", id);
         window.history.replaceState(null, "", url);
       }
     } catch {
       root.render(<div className="empty-state" role="alert">
         {en ? "Could not load the sample. " : "示例加载失败。"}
-        <a href={url.href}>{en ? "Retry" : "重试"}</a> · <a href={en ? "/?lang=en" : "/"}>{en ? "Exit sample" : "返回工作区"}</a>
+        <a href={url.href}>{en ? "Retry" : "重试"}</a> · <a href={publicSite ? "/review?lang=" + (en ? "en" : "zh") : en ? "/?lang=en" : "/"}>{publicSite ? (en ? "Check my files" : "核对我的文件") : (en ? "Exit sample" : "返回工作区")}</a>
       </div>);
       return;
     }

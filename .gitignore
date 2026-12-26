@@ -10,3 +10,5 @@ data/
 uploads/
 ProofDeck-UK.html
 web-dist/
+site-dist/
+.vercel/
