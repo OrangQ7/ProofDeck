@@ -2,7 +2,7 @@
 
 **Trace a pitch deck's revenue claim to the original page, compare it with signed contracts, and take the open question into an investment committee memo.**
 
-[Download the latest ZIP](https://github.com/OrangQ7/ProofDeck/archive/refs/heads/main.zip) · [中文使用说明](README.zh-CN.md) · [Run the full workspace](#run-the-full-workspace)
+[Try the live demo](https://proofdeck-uk.vercel.app/en) · [Download the latest ZIP](https://github.com/OrangQ7/ProofDeck/archive/refs/heads/main.zip) · [中文使用说明](README.zh-CN.md) · [Run the full workspace](#run-the-full-workspace)
 
 ## Publish the browser version
 

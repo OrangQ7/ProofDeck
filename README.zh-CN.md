@@ -2,7 +2,7 @@
 
 **从路演材料里的一个收入数字，查到原文、对照财务说明，再把尚未核实的问题写进投委会简报。**
 
-[下载最新版 ZIP](https://github.com/OrangQ7/ProofDeck/archive/refs/heads/main.zip) · [English](README.md)
+[在线体验中文示例](https://proofdeck-uk.vercel.app/cn) · [下载最新版 ZIP](https://github.com/OrangQ7/ProofDeck/archive/refs/heads/main.zip) · [English](README.md)
 
 ## 发布浏览器版
 

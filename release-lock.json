@@ -1,8 +1,8 @@
 {
   "format": 1,
   "release": "RC10-Blue",
-  "id": "RC10-Blue-784f71123a9b",
-  "sourceSHA256": "784f71123a9b587af84058879dd9691141ca6aab2ae3310aac0606da360b5233",
+  "id": "RC10-Blue-15ea4ceef048",
+  "sourceSHA256": "15ea4ceef048da8755a1b1ca1ff1a5b3d3c2b7625cb1222e47e37e17f36746cf",
   "baseline": {
     "repository": "OrangQ7/ProofDeck",
     "commit": "fcc71d42e6b884e1f1836f6098bdaa7856ebe22d",
@@ -46,8 +46,8 @@
     "NOTICE": "1d38ea5bad3db3ea504f27c184c1d6f3bb263fd64fb6b3b7a99c509c1d83be08",
     "ProofDeck-CN-Offline.html": "5bf65a2aeb94440dea4412f9138032412236b2d41565509bbdd04f2fb7712346",
     "ProofDeck-Demo.html": "310ae7474b396dbf4ac253aa2b03bb759229e1de6fbd91d2dbc760960b04f117",
-    "README.md": "a18984f3fb2e3c9ea93af88d6d647761f32e8651f1c837cdb28323e7c3c2a29d",
-    "README.zh-CN.md": "dd1d46b83ec595eeb960b71e91cc86e2a5b8beb71599741207477974c18f5647",
+    "README.md": "e587ac2e6996e4bd6c606462e8036d8ab368cc75ffa8d2f13117495a83db3d4f",
+    "README.zh-CN.md": "302d05044b59262ff597406fa911c6881354d4b83eec5423cee65e9b8bb99e54",
     "START-HERE.md": "0acdec3c16119db8f8a8bce04ef6c7e4c067536f5ad675659329009569957a92",
     "Start-ProofDeck.cmd": "ee01c1e24f11d4d0d026a835b79665f08349b6a32d3da34f8f7bf915bb95992d",
     "WEB.md": "75efb1d1561e7e4fa99ec150ca88b4263cb7153576aa6a797d0e2dde94de79e8",
